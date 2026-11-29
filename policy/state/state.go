@@ -32,10 +32,11 @@ const (
 
 // Store reads and writes node-local state under a directory.
 type Store struct {
-	dir    string
-	mu     sync.Mutex
-	lock   *fslock.Lock
-	closed bool
+	dir      string
+	mu       sync.Mutex
+	lock     *fslock.Lock
+	closed   bool
+	inFlight *applyJournalEnvelope
 }
 
 const (

@@ -3,6 +3,7 @@ package dataplane
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
@@ -16,7 +17,7 @@ type ServiceRef = model.ServiceRef
 
 type Runtime struct {
 	recipient        model.Session
-	observer         Observer
+	observer         atomic.Pointer[Observer]
 	observedHash     string
 	identity         spiffe.Source
 	timeout          time.Duration
@@ -99,9 +100,20 @@ func (r *Runtime) SetRecipient(recipient model.Session) {
 
 func (r *Runtime) Recipient() model.Session { r.mu.Lock(); defer r.mu.Unlock(); return r.recipient }
 
-func (r *Runtime) SetObserver(observer Observer) { r.mu.Lock(); r.observer = observer; r.mu.Unlock() }
+func (r *Runtime) SetObserver(observer Observer) {
+	if observer == nil {
+		r.observer.Store(nil)
+		return
+	}
+	r.observer.Store(&observer)
+}
 
-func (r *Runtime) Observer() Observer { r.mu.Lock(); defer r.mu.Unlock(); return r.observer }
+func (r *Runtime) Observer() Observer {
+	if p := r.observer.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
 
 func (r *Runtime) CommitInputPlan(p *model.Plan) { r.mu.Lock(); r.inputPlan = p; r.mu.Unlock() }
 
