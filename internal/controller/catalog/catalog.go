@@ -1,7 +1,7 @@
 package catalog
 
 import (
-	"encoding/json"
+	"bytes"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -18,10 +18,13 @@ func Ranges(tenant string) []store.Range {
 }
 
 type Catalog struct {
-	Services map[string]model.ServiceRecord
-	Grants   []model.BindGrant
-	Access   []model.ServiceAccess
-	Groups   map[string]model.WorkloadGroup
+	Services        map[string]model.ServiceRecord
+	Grants          []model.BindGrant
+	Access          []model.ServiceAccess
+	Groups          map[string]model.WorkloadGroup
+	accessByService map[string][]model.ServiceAccess
+	ownersByService map[string][]spiffeid.ID
+	ownerSet        map[string]map[spiffeid.ID]struct{}
 }
 
 // Decode requires all catalog ranges from the same View, including loaded-empty
@@ -121,7 +124,43 @@ func Decode(view store.View, tenant string) (Catalog, error) {
 		})
 		c.Services[name] = service
 	}
+	c.buildIndexes(tenant)
 	return c, nil
+}
+
+func (c *Catalog) buildIndexes(tenant string) {
+	if len(c.Access) > 0 {
+		c.accessByService = make(map[string][]model.ServiceAccess, len(c.Services))
+		for _, rule := range c.Access {
+			if rule.Tenant == tenant {
+				c.accessByService[rule.Service] = append(c.accessByService[rule.Service], rule)
+			}
+		}
+	}
+	if len(c.Grants) > 0 {
+		c.ownerSet = make(map[string]map[spiffeid.ID]struct{}, len(c.Services))
+		c.ownersByService = make(map[string][]spiffeid.ID, len(c.Services))
+		for _, g := range c.Grants {
+			if g.Tenant != tenant {
+				continue
+			}
+			set := c.ownerSet[g.Service]
+			if set == nil {
+				set = make(map[spiffeid.ID]struct{})
+				c.ownerSet[g.Service] = set
+			}
+			for _, owner := range c.members(g.Workload) {
+				if _, exists := set[owner]; !exists {
+					set[owner] = struct{}{}
+					c.ownersByService[g.Service] = append(c.ownersByService[g.Service], owner)
+				}
+			}
+		}
+		for service, owners := range c.ownersByService {
+			sort.Slice(owners, func(i, j int) bool { return owners[i].String() < owners[j].String() })
+			c.ownersByService[service] = owners
+		}
+	}
 }
 
 // DecodeBindGrant is shared by the full compiler and the lease admission index.
@@ -158,6 +197,13 @@ func DecodeEndpoint(obj store.Object) (model.EndpointRecord, error) {
 }
 
 func (c Catalog) CanBind(tenant, service, workload string) bool {
+	if c.ownerSet != nil {
+		if id, err := spiffeid.FromString(workload); err == nil {
+			_, ok := c.ownerSet[service][id]
+			return ok
+		}
+		return false
+	}
 	for _, g := range c.Grants {
 		if g.Tenant == tenant && g.Service == service && c.matches(g.Workload, workload) {
 			return true
@@ -169,7 +215,10 @@ func (c Catalog) CanBind(tenant, service, workload string) bool {
 // TopologyChanged excludes lease-only renewal and generation tombstones. A
 // signed plan renewal can refresh deadlines without rebuilding its topology.
 func TopologyChanged(before, after store.Object) bool {
-	if before.Key == after.Key && before.Key.Kind == model.EndpointKind {
+	if before.Key != after.Key {
+		return true
+	}
+	if before.Key.Kind == model.EndpointKind {
 		a, aerr := DecodeEndpoint(before)
 		b, berr := DecodeEndpoint(after)
 		if aerr != nil || berr != nil {
@@ -182,20 +231,7 @@ func TopologyChanged(before, after store.Object) bool {
 		a.RetainUntil, b.RetainUntil = time.Time{}, time.Time{}
 		return !reflect.DeepEqual(a, b)
 	}
-	if before.Key != after.Key || before.Key.Kind != model.ServiceKind {
-		return true
-	}
-	var a, b model.ServiceRecord
-	if json.Unmarshal(before.Data, &a) != nil || json.Unmarshal(after.Data, &b) != nil {
-		return true
-	}
-	for i := range a.Status.Endpoints {
-		a.Status.Endpoints[i].LeaseExpiresAt = time.Time{}
-	}
-	for i := range b.Status.Endpoints {
-		b.Status.Endpoints[i].LeaseExpiresAt = time.Time{}
-	}
-	return !reflect.DeepEqual(a, b)
+	return !bytes.Equal(before.Data, after.Data)
 }
 
 func DecodeWorkloadGroup(obj store.Object) (model.WorkloadGroup, error) {

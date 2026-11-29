@@ -26,20 +26,35 @@ func (r *Runtime) HTTPHandler(ref ServiceRef, next http.Handler) http.Handler {
 		id, ok := PeerFromContext(req.Context())
 		p := r.CurrentPlan()
 		observer := r.Observer()
-		if in := r.Inbound(p, ref); in != nil {
-			l7 := in.RequiresL7
+		ci := r.compiledInbound(p, ref)
+		var l7 bool
+		if ci != nil {
+			l7 = ci.hasL7
+		} else if in := Inbound(p, ref); in != nil {
+			l7 = in.RequiresL7
 			for _, rule := range in.Allow {
-				l7 = l7 || rule.L7 != nil
-			}
-			if l7 && !model.CanonicalRequestPath(req.URL.Path, req.URL.RawPath) {
-				if observer != nil {
-					observer.ConnDenied(model.DirectionInbound, ref, id, "mesh: non-canonical request path")
+				if rule.L7 != nil {
+					l7 = true
+					break
 				}
-				http.Error(w, "service access denied", http.StatusForbidden)
-				return
 			}
 		}
-		if !ok || !Fresh(p) || !r.AllowedInbound(p, ref, id, true, req) {
+		if l7 && !model.CanonicalRequestPath(req.URL.Path, req.URL.RawPath) {
+			if observer != nil {
+				observer.ConnDenied(model.DirectionInbound, ref, id, "mesh: non-canonical request path")
+			}
+			http.Error(w, "service access denied", http.StatusForbidden)
+			return
+		}
+		allowed := false
+		if ok && Fresh(p) {
+			if ci != nil {
+				allowed = allowedCompiledInbound(ci, id, true, true, req.Method, req.URL.Path)
+			} else {
+				allowed = allowedInbound(Inbound(p, ref), id, true, true, req.Method, req.URL.Path)
+			}
+		}
+		if !allowed {
 			if observer != nil {
 				observer.ConnDenied(model.DirectionInbound, ref, id, model.ErrDenied.Error())
 			}

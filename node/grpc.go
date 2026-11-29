@@ -3,8 +3,6 @@ package node
 import (
 	"context"
 	"net"
-	"net/http"
-	"net/url"
 
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"google.golang.org/grpc"
@@ -93,8 +91,7 @@ func (n *Node) GRPCAuthorizer(service ServiceRef) (grpc.UnaryServerInterceptor, 
 			return status.Error(codes.Unauthenticated, "wrong mesh service")
 		}
 		plan := n.runtime.CurrentPlan()
-		req := &http.Request{Method: "POST", URL: &url.URL{Path: method}}
-		if !dataplane.Fresh(plan) || !n.runtime.AllowedInbound(plan, service, info.ID, true, req) {
+		if !dataplane.Fresh(plan) || !n.runtime.AllowedInboundMethodPath(plan, service, info.ID, true, true, "POST", method) {
 			return status.Error(codes.PermissionDenied, "service access denied")
 		}
 		return nil
