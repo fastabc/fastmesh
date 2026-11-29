@@ -49,6 +49,7 @@ func (s *Store) SaveApplyPending(snap *snapshot.Snapshot, materials []material.R
 	if err := s.writeAtomic(applyJournalFile, data); err != nil {
 		return errors.Join(err, s.clearApplyJournal())
 	}
+	s.inFlight = &journal
 	return nil
 }
 
@@ -58,9 +59,15 @@ func (s *Store) SaveApplyPending(snap *snapshot.Snapshot, materials []material.R
 func (s *Store) CommitApply() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	journal, err := s.loadApplyJournalEnvelope()
-	if err != nil {
-		return err
+	var journal applyJournalEnvelope
+	if s.inFlight != nil {
+		journal = *s.inFlight
+	} else {
+		var err error
+		journal, err = s.loadApplyJournalEnvelope()
+		if err != nil {
+			return err
+		}
 	}
 	if journal.Decision == ApplyDecisionCommitted {
 		return nil
@@ -74,10 +81,15 @@ func (s *Store) CommitApply() error {
 		return err
 	}
 	renamed, err := s.writeAtomicClassified(applyJournalFile, data)
-	if err != nil && renamed {
-		return errors.Join(ErrCommitDecisionUncertain, err)
+	if err != nil {
+		s.inFlight = nil
+		if renamed {
+			return errors.Join(ErrCommitDecisionUncertain, err)
+		}
+		return err
 	}
-	return err
+	s.inFlight = &journal
+	return nil
 }
 
 // CompleteApply checkpoints the committed journal as the conventional
@@ -86,9 +98,15 @@ func (s *Store) CommitApply() error {
 func (s *Store) CompleteApply() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	journal, err := s.loadApplyJournalEnvelope()
-	if err != nil {
-		return err
+	var journal applyJournalEnvelope
+	if s.inFlight != nil {
+		journal = *s.inFlight
+	} else {
+		var err error
+		journal, err = s.loadApplyJournalEnvelope()
+		if err != nil {
+			return err
+		}
 	}
 	if journal.Decision != ApplyDecisionCommitted {
 		return fmt.Errorf("state: cannot complete %q apply journal", journal.Decision)
@@ -100,6 +118,7 @@ func (s *Store) CompleteApply() error {
 	if err := s.writeAtomic(snapshotFile, data); err != nil {
 		return err
 	}
+	s.inFlight = nil
 	return s.clearApplyJournal()
 }
 
@@ -107,6 +126,7 @@ func (s *Store) CompleteApply() error {
 func (s *Store) ClearApplyJournal() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.inFlight = nil
 	return s.clearApplyJournal()
 }
 

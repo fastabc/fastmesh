@@ -37,3 +37,12 @@ func ReadEnrollmentIdentity(dir string) ([]byte, error) {
 	}
 	return data, err
 }
+
+// StatEnrollmentIdentity returns metadata for cache invalidation on renewal.
+func StatEnrollmentIdentity(dir string) (os.FileInfo, error) {
+	info, err := os.Stat(filepath.Join(dir, enrollmentFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	return info, err
+}

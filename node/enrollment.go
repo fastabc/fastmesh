@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
@@ -42,14 +43,46 @@ type enrollmentRecord struct {
 	Response *bootstrap.Response `json:"response,omitempty"`
 }
 
-type enrollmentSource struct{ dir string }
+type cachedEnrollment struct {
+	modTime time.Time
+	size    int64
+	svid    spiffe.SVID
+}
 
-func (s enrollmentSource) GetSVID(context.Context) (spiffe.SVID, error) {
+type enrollmentSource struct {
+	dir    string
+	mu     sync.RWMutex
+	cached *cachedEnrollment
+}
+
+func (s *enrollmentSource) GetSVID(context.Context) (spiffe.SVID, error) {
+	info, err := state.StatEnrollmentIdentity(s.dir)
+	if err != nil {
+		return spiffe.SVID{}, err
+	}
+	s.mu.RLock()
+	if s.cached != nil && s.cached.modTime.Equal(info.ModTime()) && s.cached.size == info.Size() {
+		svid := s.cached.svid
+		s.mu.RUnlock()
+		return svid, nil
+	}
+	s.mu.RUnlock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cached != nil && s.cached.modTime.Equal(info.ModTime()) && s.cached.size == info.Size() {
+		return s.cached.svid, nil
+	}
 	record, err := loadEnrollment(s.dir)
 	if err != nil {
 		return spiffe.SVID{}, err
 	}
-	return record.svid()
+	svid, err := record.svid()
+	if err != nil {
+		return spiffe.SVID{}, err
+	}
+	s.cached = &cachedEnrollment{modTime: info.ModTime(), size: info.Size(), svid: svid}
+	return svid, nil
 }
 
 // Join enrolls a workload and returns the identity and Controller settings for
@@ -118,7 +151,7 @@ func Join(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 			return Config{}, err
 		}
 	}
-	return Config{StateDir: opts.StateDir, Identity: enrollmentSource{dir}, Tenant: resp.Tenant,
+	return Config{StateDir: opts.StateDir, Identity: &enrollmentSource{dir: dir}, Tenant: resp.Tenant,
 		TrustDomain: resp.TrustDomain, Controllers: resp.Controllers, AllowedControllerIDs: resp.AllowedControllerIDs}, nil
 }
 
