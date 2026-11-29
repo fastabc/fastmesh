@@ -17,7 +17,7 @@ func TestNodeCloseDrainsHTTPAndStopsSelectingTerminatingInstance(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
-	_, err := server.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	_, err := server.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-release
 		_, _ = io.WriteString(w, "drained")
@@ -102,7 +102,7 @@ func TestNodeCloseDrainsHTTPAndStopsSelectingTerminatingInstance(t *testing.T) {
 func TestExistingV1EnrollmentNegotiatesV1WithoutChangingNodeID(t *testing.T) {
 	client, server, _, ctx := startNodePair(t, true)
 	ref := ServiceRef{Service: "payments", Port: "api"}
-	_, err := server.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "v1") }))
+	_, err := server.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "v1") }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestNodeCloseForcesHTTPConnectionClosedAtDrainTimeout(t *testing.T) {
 		case <-time.After(time.Second):
 		}
 	})
-	_, err := server.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	_, err := server.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		defer close(handled)
 		close(started)
 		<-release

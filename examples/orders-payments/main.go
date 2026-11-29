@@ -116,7 +116,7 @@ func run(ctx context.Context, role, dir, address, requestPath, listen, advertise
 	}
 	service := node.ServiceRef{Service: "payments", Port: "api"}
 	if role == "payments" {
-		listener, err := n.HTTPHandler(ctx, service, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { _, _ = io.WriteString(w, "paid\n") }))
+		listener, err := n.ServeHTTP(ctx, service, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { _, _ = io.WriteString(w, "paid\n") }))
 		if err != nil {
 			return err
 		}

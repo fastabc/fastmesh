@@ -103,7 +103,7 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 	}
 	orders, payments := newNode(ordersSource, t.TempDir()), newNode(paymentsSource, t.TempDir())
 	ref := ServiceRef{Service: "payments", Port: "api"}
-	listener, err := payments.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	listener, err := payments.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if peer, ok := PeerFromContext(req.Context()); !ok || peer != ordersID {
 			t.Errorf("HTTPHandler peer=%s verified=%v", peer, ok)
 		}
@@ -240,7 +240,7 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restarted.Close() })
-	listener, err = restarted.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { _, _ = io.WriteString(w, "paid") }))
+	listener, err = restarted.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { _, _ = io.WriteString(w, "paid") }))
 	if err != nil {
 		t.Fatal(err)
 	}

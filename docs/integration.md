@@ -12,7 +12,7 @@ addresses, `AllowedControllerIDs` with exact identities, and `TrustDomain` and
 its own `StateDir`; concurrent owners are rejected.
 
 Call `node.New(cfg)` and `Start(ctx)`. Select a `node.ServiceRef{Service: ..., Port: ...}`.
-Providers use `Listen`, `HTTPHandler` or `NewGRPCServer`; consumers use `Dial`,
+Providers use `Listen`, `ServeHTTP` or `NewGRPCServer`; consumers use `Dial`,
 `HTTPClient` or `GRPCDialOptions`. Wait for availability with `WaitService` where needed.
 Always close the Node and client idle connections. `ConnectTimeout` bounds an
 attempt; `DialTimeout` bounds the overall dial; `DrainTimeout` bounds listener
