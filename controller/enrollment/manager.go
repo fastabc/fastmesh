@@ -19,7 +19,7 @@ import (
 
 const (
 	KindJoinToken      = "JoinToken"
-	tokenPrefix        = "fgjt"
+	tokenPrefix        = "fmboot"
 	managedTokenPrefix = "fmjoin"
 )
 

@@ -47,9 +47,6 @@ func (c *Client) afterApply(ctx context.Context, version string, node *discovery
 	if c.cfg.ControlContact != nil {
 		c.cfg.ControlContact(c.address, nil)
 	}
-	if c.cfg.OnContact != nil {
-		c.cfg.OnContact()
-	}
 	return nil
 }
 

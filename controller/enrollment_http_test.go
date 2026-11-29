@@ -181,7 +181,7 @@ func testManagedEnrollment(t *testing.T, backing interface {
 	}
 	defer conn.Close()
 	legacy := discoveryv1.NewBootstrapClient(conn)
-	rewritten := "fgjt" + strings.TrimPrefix(token.Raw, "fmjoin")
+	rewritten := "fmboot" + strings.TrimPrefix(token.Raw, "fmjoin")
 	if _, err := legacy.Register(ctx, &discoveryv1.RegisterRequest{JoinToken: rewritten}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("managed token accepted by legacy enrollment: %v", err)
 	}

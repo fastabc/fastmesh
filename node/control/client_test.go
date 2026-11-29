@@ -39,7 +39,7 @@ func (s *deltaStream) Send(r *discoveryv1.DeltaDiscoveryRequest) error {
 func TestTypeDispatchAndContactFollowSuccessfulApply(t *testing.T) {
 	var applied, contacts int
 	var applyErr error
-	client := New(Config{TypeURL: model.PlanTypeURL, Node: func() *discoveryv1.Node { return &discoveryv1.Node{Id: "orders"} }, OnContact: func() { contacts++ }, Appliers: map[string]Applier{model.PlanTypeURL: {
+	client := New(Config{TypeURL: model.PlanTypeURL, Node: func() *discoveryv1.Node { return &discoveryv1.Node{Id: "orders"} }, ControlContact: func(string, error) { contacts++ }, Appliers: map[string]Applier{model.PlanTypeURL: {
 		Loaded: func() bool { return true }, Current: func() string { return "old" },
 		Full: func(context.Context, *discoveryv1.DiscoveryResponse) error { applied++; return applyErr },
 	}}})
@@ -93,7 +93,7 @@ func TestDeltaAfterApplyAndRecovery(t *testing.T) {
 			}
 			return hookErr
 		},
-		OnContact: func() { contacts++ },
+		ControlContact: func(string, error) { contacts++ },
 	})
 	stream := &deltaStream{}
 	ctx := context.Background()
