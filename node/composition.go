@@ -104,10 +104,10 @@ func (a composedInput) Snapshot() *snapshot.Snapshot {
 	if current.Revision == "" {
 		return nil
 	}
-	copy := *current
-	copy.MeshPlan = nil
-	copy.MeshPlanEnvelope = nil
-	return &copy
+	cloned := *current
+	cloned.MeshPlan = nil
+	cloned.MeshPlanEnvelope = nil
+	return &cloned
 }
 func (a composedInput) Current() snapshot.Revision {
 	if s := a.Snapshot(); s != nil {

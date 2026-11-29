@@ -133,8 +133,8 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 		if err := built.sign(ctx); err != nil {
 			return err
 		}
-		nonce := nonce()
-		response := codec.response(built, nonce, typeURL, session.Node)
+		pushNonce := newNonce()
+		response := codec.response(built, pushNonce, typeURL, session.Node)
 		if typeURL == model.PlanTypeURL && proto.Size(any(response).(proto.Message)) > model.MaxPlanEnvelopeBytes {
 			return status.Error(codes.ResourceExhausted, model.ErrPlanTooLarge.Error())
 		}
@@ -143,7 +143,7 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 		}
 		state.lastSent = version
 		state.pending = pendingPush{
-			nonce:         nonce,
+			nonce:         pushNonce,
 			revision:      built.Revision,
 			inputRevision: built.InputRevision,
 			sentAt:        time.Now(),
