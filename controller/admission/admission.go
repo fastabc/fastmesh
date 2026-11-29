@@ -93,13 +93,8 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 	if requestedTenant != "" && requestedTenant != node.Tenant {
 		return node, status.Error(codes.PermissionDenied, "tenant does not match node registration")
 	}
-	if readOnly && node.ManagedLabels[s.cellLabel()] != s.Region {
-		return node, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller region")
-	}
-	if !readOnly {
-		if err := s.admitRegion(ctx, node); err != nil {
-			return node, err
-		}
+	if err := s.verifyRegion(node); err != nil {
+		return node, err
 	}
 	if node.Ephemeral && (s.ContactObjects != nil || !readOnly) {
 		objects := s.ContactObjects
@@ -161,77 +156,12 @@ func (s *Admission) readNode(ctx context.Context, nodeID string) (model.Node, er
 	return node, nil
 }
 
-// admitRegion decides whether this cell serves a node, and claims it if nobody
-// has.
-//
-// Two cells serving one node would both build its
-// snapshots and both hold its runtime state, and which one it obeyed would come
-// down to which stream it happened to have open. The rule is symmetric and has
-// no middle: a cell serves the nodes of its own region, and an unregioned
-// control plane - the old single cell - serves the nodes nobody has claimed.
-//
-// A node with no region is adopted rather than refused, and the claim is
-// written down. Otherwise splitting one control plane into cells would mean
-// labelling every existing node by hand before any of them could be served,
-// and an unclaimed node is exactly what a second cell must not find later.
-func (s *Admission) admitRegion(ctx context.Context, node model.Node) error {
+func (s *Admission) verifyRegion(node model.Node) error {
 	nodeRegion := node.ManagedLabels[s.cellLabel()]
-	if nodeRegion == s.Region {
-		return nil
-	}
-	if nodeRegion != "" {
+	if nodeRegion != s.Region {
 		return status.Errorf(codes.FailedPrecondition,
 			"node %s belongs to region %q; this control plane is the cell for %q",
 			node.ID, nodeRegion, s.Region)
-	}
-	if s.Region == "" {
-		return nil
-	}
-	return s.claimNode(ctx, node)
-}
-
-// claimNode writes this cell's region onto a node that had none.
-//
-// The write is conditional on the version it read: two cells racing to adopt
-// the same unclaimed node must not both believe they won, and the loser has to
-// find out here rather than by serving a node another cell is also serving.
-func (s *Admission) claimNode(ctx context.Context, node model.Node) error {
-	object, err := s.Objects.GetObject(ctx, model.NodeKey(node.ID))
-	if err != nil {
-		// A node with no object is one the enrolment path has not written yet.
-		// Serving it is what the unregioned control plane did before regions
-		// existed, and refusing here would strand an agent mid-enrolment.
-		return nil
-	}
-	var current model.Node
-	if err := json.Unmarshal(object.Data, &current); err != nil {
-		return nil
-	}
-	if claimed := current.ManagedLabels[s.cellLabel()]; claimed != "" {
-		if claimed == s.Region {
-			return nil
-		}
-		return status.Errorf(codes.FailedPrecondition,
-			"node %s was claimed by region %q while this cell (%q) was adopting it",
-			node.ID, claimed, s.Region)
-	}
-	if current.ManagedLabels == nil {
-		current.ManagedLabels = make(map[string]string, 1)
-	}
-	current.ManagedLabels[s.cellLabel()] = s.Region
-	data, err := json.Marshal(current)
-	if err != nil {
-		return nil
-	}
-	updated := store.Object{
-		Key: model.NodeKey(node.ID), Data: data,
-		ResourceVersion: object.ResourceVersion,
-	}
-	if _, err := s.Objects.PutObject(ctx, updated); err != nil {
-		// Losing the race means another cell claimed it in between. Serving it
-		// anyway is the one outcome this function exists to prevent.
-		return status.Errorf(codes.FailedPrecondition,
-			"node %s could not be claimed for region %q: %v", node.ID, s.Region, err)
 	}
 	return nil
 }

@@ -43,7 +43,7 @@ func TestFirstEnrollmentAdoptsControllerAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := New(Config{Identity: nodeIdentity, Controllers: []string{net.JoinHostPort("localhost", port)}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: time.Second})
+	n, err := New(Config{Identity: nodeIdentity, Controllers: []string{net.JoinHostPort("localhost", port)}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

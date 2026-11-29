@@ -39,7 +39,7 @@ func TestEnrollmentResponseLossSurvivesRestart(t *testing.T) {
 		}
 		return result, err
 	}))
-	dv.RegisterBootstrapServer(gs, &admission.Bootstrap{Objects: backing, Tokens: tokens, DevInsecure: true})
+	dv.RegisterBootstrapServer(gs, &admission.Bootstrap{Tokens: tokens, DevInsecure: true})
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = gs.Serve(lis) }()
 	defer gs.Stop()

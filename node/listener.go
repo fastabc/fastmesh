@@ -78,6 +78,9 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 		n.mu.Unlock()
 		cancel()
 		_ = l.Close()
+		deregCtx, deregCancel := context.WithTimeout(context.Background(), n.cfg.ConnectTimeout)
+		b.deregisterBestEffort(deregCtx, b.generation)
+		deregCancel()
 		return nil, net.ErrClosed
 	}
 	n.bindings[ref] = b
@@ -227,19 +230,31 @@ func (b *Listener) close(ctx context.Context) error {
 		// A failed publish may have committed remotely. Try the newly reserved
 		// generation and the previous one; catalog CAS prevents deleting a newer
 		// replacement while cleaning up either possible outcome.
-		for _, generation := range []uint64{b.generation, previous} {
-			for _, conn := range b.node.conns {
-				_, err := catalogv1.NewCatalogClient(conn).DeregisterEndpoint(ctx, &catalogv1.EndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: generation})
-				if err == nil {
-					break
-				}
-			}
-		}
+		b.deregisterBestEffort(ctx, b.generation, previous)
 		b.node.mu.Lock()
 		delete(b.node.bindings, b.listener.Service())
 		b.node.mu.Unlock()
 	})
 	return b.err
+}
+
+func (b *Listener) deregisterBestEffort(ctx context.Context, generations ...uint64) {
+	for _, generation := range generations {
+		if generation == 0 {
+			continue
+		}
+		for _, conn := range b.node.conns {
+			_, err := catalogv1.NewCatalogClient(conn).DeregisterEndpoint(ctx, &catalogv1.EndpointRequest{
+				NodeId:     b.node.nodeID,
+				Service:    b.listener.Service().Service,
+				InstanceId: b.instance,
+				Generation: generation,
+			})
+			if err == nil {
+				break
+			}
+		}
+	}
 }
 
 func (n *Node) Listen(ctx context.Context, service ServiceRef) (*Listener, error) {

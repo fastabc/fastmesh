@@ -61,11 +61,36 @@ func (c *Controller) removeNodeEndpoints(ctx context.Context, n model.Node) erro
 		if json.Unmarshal(obj.Data, &r) != nil || r.NodeID != n.ID {
 			continue
 		}
-		if err := store.DeleteObjectIfVersion(ctx, c.objects, obj.Key, obj.ResourceVersion); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := c.deleteNodeEndpoint(ctx, obj.Key, n.ID, obj.ResourceVersion); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *Controller) deleteNodeEndpoint(ctx context.Context, key store.ObjectKey, nodeID string, version int64) error {
+	for range 4 {
+		err := store.DeleteObjectIfVersion(ctx, c.objects, key, version)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		latest, getErr := c.objects.GetObject(ctx, key)
+		if errors.Is(getErr, store.ErrNotFound) {
+			return nil
+		}
+		if getErr != nil {
+			return getErr
+		}
+		var r model.EndpointRecord
+		if json.Unmarshal(latest.Data, &r) != nil || r.NodeID != nodeID {
+			return nil
+		}
+		version = latest.ResourceVersion
+	}
+	return store.ErrConflict
 }
 func (c *Controller) expireNode(ctx context.Context, obj store.Object) error {
 	var n model.Node

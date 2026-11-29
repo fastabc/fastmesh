@@ -154,6 +154,7 @@ func (c *Cache) release(key cacheKey, p *pendingProjection) {
 
 func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProjection, now time.Time, validity time.Duration, record func(time.Duration, error)) {
 	started := time.Now()
+	var compileElapsed time.Duration
 	var p projection
 	compiled := false
 	err := ctx.Err()
@@ -168,6 +169,7 @@ func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProject
 			c.mu.Unlock()
 			err = ctx.Err()
 			if err == nil {
+				compileStarted := time.Now()
 				compiled = true
 				var decoded catalog.Catalog
 				decoded, err = key.snapshot.Catalog()
@@ -180,6 +182,7 @@ func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProject
 						err = model.ErrPlanTooLarge
 					}
 				}
+				compileElapsed = time.Since(compileStarted)
 			}
 			<-c.slots
 			c.mu.Lock()
@@ -187,7 +190,6 @@ func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProject
 			c.mu.Unlock()
 		}
 	}
-	elapsed := time.Since(started)
 	c.mu.Lock()
 	c.pending--
 	pending.value, pending.err, pending.complete = p, err, true
@@ -225,7 +227,7 @@ func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProject
 	close(pending.ready)
 	c.mu.Unlock()
 	if compiled && record != nil {
-		record(elapsed, err)
+		record(compileElapsed, err)
 	}
 	close(pending.observed)
 }
