@@ -44,7 +44,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if a.Loaded() {
 		t.Fatal("unloaded plan reported ready")
 	}
-	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: 100, NotAfter: time.Now().Add(time.Minute), AccessSet: true, EndpointsSet: true}
+	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: 100, NotAfter: time.Now().Add(time.Minute)}
 	if typeURL == model.PlanTypeURL {
 		p.TypeURL = typeURL
 	}

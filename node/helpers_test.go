@@ -84,7 +84,7 @@ func installPlan(t testing.TB, r *dataplane.Runtime, p model.Plan) {
 }
 
 func runtimePlans(clientID, serverID spiffeid.ID) (model.Plan, model.Plan) {
-	base := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute), AccessSet: true, EndpointsSet: true}
+	base := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 	base.Inbound = []model.InboundService{{Service: "payments", Port: model.ServicePort{Name: "api", Number: 8443, Protocol: "tcp"}, Allow: []model.InboundAllow{{Source: clientID}}}}
 	client := base
 	client.NodeID, client.Workload, client.Inbound = "client", clientID, nil

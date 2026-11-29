@@ -55,7 +55,7 @@ func TestCompositionSerializesIndependentInputsAndRestoresTuple(t *testing.T) {
 	}
 	gateway := HostApplier(n)
 	mesh := composedInput{n.composition, true}
-	plan := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: "gateway", Workload: spiffeid.RequireFromString(identity.svid.ID.String()), InputRevision: 1, NotAfter: time.Now().Add(time.Minute), AccessSet: true, EndpointsSet: true}
+	plan := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: "gateway", Workload: spiffeid.RequireFromString(identity.svid.ID.String()), InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 	plan.Hash = plan.ContentHash()
 	signedInput := func(p model.Plan) *snapshot.Snapshot {
 		t.Helper()
