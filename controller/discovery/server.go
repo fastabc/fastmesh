@@ -129,7 +129,7 @@ func (s *Server) recordAck(ok bool) {
 func nodeVersion(n *discoveryv1.Node) string {
 	return n.GetIntent() + ":" + strconv.FormatUint(n.GetGeneration(), 10) + ":" + n.GetObservedIntent() + ":" + strconv.FormatUint(n.GetObservedGeneration(), 10)
 }
-func nonce() string { var b [8]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+func newNonce() string { var b [8]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 
 func (s *Server) authorize(ctx context.Context, id, tenant, typeURL string) (Session, error) {
 	session, err := s.cfg.Authorize(ctx, id, tenant)
