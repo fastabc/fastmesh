@@ -10,7 +10,7 @@ import (
 
 // Compile projects an already decoded immutable tenant catalog.
 func Compile(c Catalog, revision int64, recipient model.Session, now time.Time, validity time.Duration) (model.Plan, error) {
-	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: revision, NotAfter: now.Add(validity).UTC(), AccessSet: true, EndpointsSet: true, Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
+	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
 	if recipient.Workload.IsZero() || recipient.NodeID == "" || validity <= 0 {
 		return p, model.ErrInvalid
 	}

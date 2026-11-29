@@ -49,8 +49,6 @@ type Plan struct {
 	NotAfter        time.Time         `json:"not_after"`
 	Inbound         []InboundService  `json:"inbound"`
 	Outbound        []OutboundService `json:"outbound"`
-	AccessSet       bool              `json:"access_set"`
-	EndpointsSet    bool              `json:"endpoints_set"`
 	Hash            string            `json:"hash"`
 }
 
@@ -87,13 +85,13 @@ func (p Plan) Wire() WirePlan {
 }
 
 func (p WirePlan) Plan() Plan {
-	return Plan{TypeURL: PlanTypeURL, Tenant: p.Header.Tenant, NodeID: p.Header.NodeID, Workload: p.Header.Workload, InputRevision: p.Header.InputRevision, NotAfter: p.Header.NotAfter, Hash: p.Header.TopologyHash, Inbound: p.Topology.Inbound, Outbound: p.Topology.Outbound, AccessSet: true, EndpointsSet: true}
+	return Plan{TypeURL: PlanTypeURL, Tenant: p.Header.Tenant, NodeID: p.Header.NodeID, Workload: p.Header.Workload, InputRevision: p.Header.InputRevision, NotAfter: p.Header.NotAfter, Hash: p.Header.TopologyHash, Inbound: p.Topology.Inbound, Outbound: p.Topology.Outbound}
 }
 
 // EnvelopeValid checks the authenticated plan header. Execution entries are
 // checked independently after verification so future protocols fail closed.
 func (p Plan) EnvelopeValid() bool {
-	return p.AccessSet && p.EndpointsSet && ExactName(p.Tenant) && p.NodeID != "" && !p.Workload.IsZero() && p.InputRevision >= 0 && !p.NotAfter.IsZero()
+	return ExactName(p.Tenant) && p.NodeID != "" && !p.Workload.IsZero() && p.InputRevision >= 0 && !p.NotAfter.IsZero()
 }
 
 func (p Plan) Valid() bool {
