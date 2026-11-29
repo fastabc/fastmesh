@@ -179,7 +179,12 @@ func (p *Principal) UnmarshalJSON(b []byte) error {
 	decoder.DisallowUnknownFields()
 	return decoder.Decode((*plain)(p))
 }
-func (p Principal) String() string { return p.ID.String() }
+func (p Principal) String() string {
+	if p.Group != "" {
+		return "group:" + p.Group
+	}
+	return p.ID.String()
+}
 
 type WorkloadGroup struct {
 	Tenant  string        `json:"tenant"`
@@ -204,18 +209,16 @@ func (m HTTPMatch) Valid() bool {
 	if m.Method != "" && len(m.Methods) > 0 || m.Path != "" && m.PathPrefix != "" {
 		return false
 	}
-	for _, method := range append(append([]string{}, m.Methods...), m.Method) {
-		if strings.ContainsAny(method, "*? \t\r\n") {
+	if m.Method != "" && strings.ContainsAny(m.Method, "*? \t\r\n") {
+		return false
+	}
+	for _, method := range m.Methods {
+		if method == "" || strings.ContainsAny(method, "*? \t\r\n") {
 			return false
 		}
 	}
 	for _, path := range []string{m.Path, m.PathPrefix} {
 		if path != "" && (!CanonicalRequestPath(path, "") || strings.ContainsAny(path, "*?\r\n")) {
-			return false
-		}
-	}
-	for _, method := range m.Methods {
-		if method == "" {
 			return false
 		}
 	}
@@ -225,24 +228,38 @@ func (m HTTPMatch) Matches(method, path string) bool {
 	if !m.Valid() {
 		return false
 	}
-	methods := m.Methods
+	return m.MatchesValidated(method, path)
+}
+
+// MatchesValidated evaluates an already-validated HTTPMatch without heap allocations.
+func (m HTTPMatch) MatchesValidated(method, path string) bool {
 	if m.Method != "" {
-		methods = []string{m.Method}
-	}
-	allowed := len(methods) == 0
-	for _, v := range methods {
-		if v == method {
-			allowed = true
+		if m.Method != method {
+			return false
+		}
+	} else if len(m.Methods) > 0 {
+		allowed := false
+		for _, v := range m.Methods {
+			if v == method {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
 		}
 	}
-	if !allowed || (m.Path != "" && m.Path != path) {
+	if m.Path != "" && m.Path != path {
 		return false
 	}
 	if prefix := m.PathPrefix; prefix != "" {
 		if strings.HasSuffix(prefix, "/") {
 			return strings.HasPrefix(path, prefix)
 		}
-		return path == prefix || strings.HasPrefix(path, prefix+"/")
+		if !strings.HasPrefix(path, prefix) {
+			return false
+		}
+		return len(path) == len(prefix) || path[len(prefix)] == '/'
 	}
 	return true
 }
