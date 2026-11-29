@@ -131,6 +131,8 @@ Controller 管理 Service、BindGrant、ServiceAccess 和 WorkloadGroup；提供
 | 测试与 CI | [测试](docs/testing.md) |
 | 发布要求 | [v0.1.0](docs/release.md) |
 
+## 适用边界
+
 需要显式集成 Go SDK。HTTP 授权支持方法和路径，不支持 header/query/body 条件。
 Controller 高可用使用共享 etcd；文件存储仅允许单个独占持有者。
 业务配置的校验、持久化和发布确认由应用负责。

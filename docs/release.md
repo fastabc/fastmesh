@@ -7,6 +7,7 @@ header/topology contract signed over original bytes. Its TypeURL is
 ## Included
 
 - Embedded TCP, HTTP and gRPC with SPIFFE identity.
+- Preprovisioned bootstrap and managed HTTPS CSR enrollment (`node.Join`, `node.RenewEnrollment`, `spiffe.X509Issuer`).
 - Controller catalog, group authorization, independent Endpoint leases and discovery.
 - Durable Node apply/recovery and revision fences.
 - Memory, exclusively owned file, and shared-etcd storage.
