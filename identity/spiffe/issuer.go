@@ -30,21 +30,28 @@ func (s X509Issuer) IssueSVID(ctx context.Context, id spiffeid.ID, key crypto.Pu
 		return nil, errors.New("spiffe: SVID issuer requires a CA chain, key and positive TTL")
 	}
 	now := time.Now()
+	notBefore := now.Add(-time.Minute)
 	expiry := now.Add(s.TTL)
 	for _, ca := range s.Chain {
 		if ca == nil || !ca.IsCA || ca.KeyUsage&x509.KeyUsageCertSign == 0 || now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
 			return nil, errors.New("spiffe: invalid or expired issuing CA")
 		}
+		if ca.NotBefore.After(notBefore) {
+			notBefore = ca.NotBefore
+		}
 		if ca.NotAfter.Before(expiry) {
 			expiry = ca.NotAfter
 		}
+	}
+	if !notBefore.Before(expiry) {
+		return nil, errors.New("spiffe: issuing CA validity window exhausted")
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, err
 	}
 	leaf := &x509.Certificate{
-		SerialNumber: serial.Add(serial, big.NewInt(1)), NotBefore: now.Add(-time.Minute), NotAfter: expiry,
+		SerialNumber: serial.Add(serial, big.NewInt(1)), NotBefore: notBefore, NotAfter: expiry,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		URIs:        []*url.URL{id.URL()},

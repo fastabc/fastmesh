@@ -26,6 +26,7 @@ func (n *Node) HTTPHandler(ctx context.Context, service ServiceRef, next http.Ha
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
+		_ = l.Close()
 		return nil, net.ErrClosed
 	}
 	l.httpServer = server

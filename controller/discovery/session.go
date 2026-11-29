@@ -212,9 +212,14 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 				return err
 			}
 		case <-heartbeat.C:
-			// Reauthorize even while an unacknowledged response blocks pushes.
-			if _, err := s.authorize(ctx, node.GetId(), tenant, typeURL); err != nil {
-				return err
+			// Reauthorize even while an unacknowledged response blocks pushes,
+			// without double-authorizing on the normal idle heartbeat path.
+			if state.pending.nonce != "" {
+				if _, err := s.authorize(ctx, node.GetId(), tenant, typeURL); err != nil {
+					return err
+				}
+				state.dirty = true
+				continue
 			}
 			if err := push(true); err != nil {
 				return err

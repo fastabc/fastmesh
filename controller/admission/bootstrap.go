@@ -17,8 +17,6 @@ import (
 
 type Bootstrap struct {
 	discoveryv1.UnimplementedBootstrapServer
-	// Deprecated: Register uses the atomic store owned by Tokens.
-	Objects             store.ObjectStore
 	Tokens              *enrollment.Manager
 	DevInsecure         bool
 	Region, TrustDomain string

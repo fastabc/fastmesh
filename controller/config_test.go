@@ -98,3 +98,29 @@ func TestControllerRequiresRevisionWatches(t *testing.T) {
 		t.Fatalf("unsupported backend: %v", err)
 	}
 }
+
+func TestWithDiscoveryPreservesWithBuilder(t *testing.T) {
+	st := memory.New()
+	called := false
+	builder := discovery.BuilderFunc(func(context.Context, discovery.BuildRequest) (discovery.Artifact, error) {
+		called = true
+		return discovery.Artifact{Revision: "ext-1"}, nil
+	})
+	c, err := New(
+		Config{ID: "test", Objects: st, Leases: st, DevInsecure: true},
+		WithBuilder(builder),
+		WithDiscovery(discovery.Config{MaxStreams: 64}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.cfg.discovery.MaxStreams != 64 {
+		t.Fatalf("MaxStreams = %d, want 64", c.cfg.discovery.MaxStreams)
+	}
+	if _, err := c.build(context.Background(), discovery.BuildRequest{TypeURL: "example.ext.v1"}); err != nil {
+		t.Fatalf("custom builder lost after WithDiscovery: %v", err)
+	}
+	if !called {
+		t.Fatal("custom builder was not invoked")
+	}
+}

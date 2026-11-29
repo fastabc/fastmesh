@@ -84,15 +84,19 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 		return err
 	}
 	sig := snapshot.Signature{Algorithm: signature.Algorithm, KeyID: signature.KeyId, Value: signature.Value, CertChain: signature.CertChain}
-	var p model.Plan
-	var envelope *snapshot.SignedMeshPlan
 	body := resources[0].GetResource().GetValue()
 	if err := verify.PlanBody(ctx, typeURL, body, sig, v); err != nil {
 		return err
 	}
-	p, err = planwire.DecodePlan(resources[0])
-	if err == nil {
-		err = verify.PlanRecipient(p, a.cfg.Recipient, highWater, time.Now())
+	p, err := planwire.DecodePlan(resources[0])
+	if err != nil {
+		return err
+	}
+	if err := verify.PlanRecipient(p, a.cfg.Recipient, highWater, time.Now()); err != nil {
+		return err
+	}
+	if revision != p.Hash {
+		return errors.New("mesh: envelope revision mismatch")
 	}
 	sig.Value = append([]byte(nil), sig.Value...)
 	chain := make([][]byte, len(sig.CertChain))
@@ -100,13 +104,7 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 		chain[i] = append([]byte(nil), cert...)
 	}
 	sig.CertChain = chain
-	envelope = &snapshot.SignedMeshPlan{TypeURL: typeURL, Body: append([]byte(nil), body...), Signature: sig}
-	if err != nil {
-		return err
-	}
-	if revision != p.Hash {
-		return errors.New("mesh: envelope revision mismatch")
-	}
+	envelope := &snapshot.SignedMeshPlan{TypeURL: typeURL, Body: append([]byte(nil), body...), Signature: sig}
 	if current != nil && current.MeshPlan != nil {
 		old := current.MeshPlan
 		if old.RestoreNotAfter.IsZero() && p.TypeURL == old.TypeURL && p.InputRevision == old.InputRevision && p.Hash == old.Hash && !p.NotAfter.After(old.NotAfter) {

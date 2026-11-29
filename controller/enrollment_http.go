@@ -228,7 +228,7 @@ func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Reque
 			return model.Node{}, err
 		}
 		now := time.Now().UTC()
-		capabilities := req.Capabilities
+		capabilities := slices.Clone(req.Capabilities)
 		if !slices.Contains(capabilities, model.PlanCapability) {
 			capabilities = append(capabilities, model.PlanCapability)
 		}

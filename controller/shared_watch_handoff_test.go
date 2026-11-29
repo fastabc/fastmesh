@@ -312,7 +312,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	}
 }
 
-func TestOnlyLeaderDiscoveryCanClaimUnassignedRegion(t *testing.T) {
+func TestDiscoveryRejectsUnassignedRegion(t *testing.T) {
 	ctx := context.Background()
 	s := memory.New()
 	node := model.Node{ID: "unclaimed", Tenant: "default", SpiffeID: "spiffe://test/workload", Intent: "active"}
@@ -334,16 +334,24 @@ func TestOnlyLeaderDiscoveryCanClaimUnassignedRegion(t *testing.T) {
 	}
 	before, _ := s.GetObject(ctx, model.NodeKey(node.ID))
 	if _, err := follower.authorizeDiscovery(ctx, node.ID, node.Tenant); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("follower claimed region: %v", err)
+		t.Fatalf("follower admitted unassigned region: %v", err)
+	}
+	if _, err := leader.authorizeDiscovery(ctx, node.ID, node.Tenant); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("leader silently claimed unassigned region: %v", err)
 	}
 	after, _ := s.GetObject(ctx, model.NodeKey(node.ID))
 	if before.ResourceVersion != after.ResourceVersion {
-		t.Fatal("follower wrote node")
+		t.Fatal("discovery mutated unassigned node")
 	}
-	if _, err := leader.authorizeDiscovery(ctx, node.ID, node.Tenant); err != nil {
+	node.ManagedLabels = map[string]string{model.CellLabel: "east"}
+	data, _ = json.Marshal(node)
+	if _, err := s.PutObject(ctx, store.Object{Key: model.NodeKey(node.ID), Data: data, ResourceVersion: after.ResourceVersion}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := leader.authorizeDiscovery(ctx, node.ID, node.Tenant); err != nil {
+		t.Fatalf("leader refused assigned region: %v", err)
+	}
 	if _, err := follower.authorizeDiscovery(ctx, node.ID, node.Tenant); err != nil {
-		t.Fatalf("follower refused leader-claimed region: %v", err)
+		t.Fatalf("follower refused assigned region: %v", err)
 	}
 }
