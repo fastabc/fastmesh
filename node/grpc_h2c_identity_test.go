@@ -169,7 +169,7 @@ func TestH2CReusesConnectionAndServingKeepsGeneration(t *testing.T) {
 	}
 	waitForPortProtocol(t, client, server, ctx, "grpc")
 	var calls atomic.Int32
-	lis, err := server.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	lis, err := server.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 2 {
 			t.Errorf("protocol=%s", r.Proto)
 		}
@@ -392,7 +392,7 @@ func TestObserverAndStatusTrackAppliedPolicyAndRenewal(t *testing.T) {
 	}
 	defer client.Close()
 	ref := ServiceRef{Service: "payments", Port: "api"}
-	lis, err := server.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "paid") }))
+	lis, err := server.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "paid") }))
 	if err != nil {
 		t.Fatal(err)
 	}

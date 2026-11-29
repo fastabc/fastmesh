@@ -121,7 +121,7 @@ the SPIFFE identity source, Controller addresses and identity allowlist, trust
 domain, tenant, join token and exclusive state directory.
 
 Call `node.New` with the configuration, then `Start` to connect over SPIFFE mTLS
-and apply a signed plan. Bind a service with `Listen`, `HTTPHandler` or
+and apply a signed plan. Bind a service with `Listen`, `ServeHTTP` or
 `NewGRPCServer`; clients use `Dial`, `HTTPClient` or `GRPCDialOptions`. Always call `Close`.
 The Controller owns Services, BindGrants, ServiceAccess rules and WorkloadGroups.
 Providers register independent Endpoint leases through the authenticated Catalog API.

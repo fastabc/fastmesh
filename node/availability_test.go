@@ -49,7 +49,7 @@ func TestExplicitClientWaitsForLateEndpoint(t *testing.T) {
 	if err := client.WaitService(short, ref); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("missing endpoint=%v", err)
 	}
-	lis, err := server.HTTPHandler(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	lis, err := server.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	if err != nil {
 		t.Fatal(err)
 	}

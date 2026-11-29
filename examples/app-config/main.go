@@ -148,7 +148,7 @@ func runConfigServer(ctx context.Context, o options) error {
 	if err := provider.Start(ctx); err != nil {
 		return err
 	}
-	bound, err := provider.HTTPHandler(ctx, node.ServiceRef{Service: "app-config", Port: "http"}, configHandler(o.config))
+	bound, err := provider.ServeHTTP(ctx, node.ServiceRef{Service: "app-config", Port: "http"}, configHandler(o.config))
 	if err != nil {
 		return err
 	}

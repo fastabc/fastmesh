@@ -9,10 +9,10 @@ import (
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 )
 
-// HTTPHandler binds an HTTP-only listener and serves next after per-request
+// ServeHTTP binds an HTTP-only listener and serves handler after per-request
 // authorization. Close the returned listener to unpublish the endpoint.
-func (n *Node) HTTPHandler(ctx context.Context, service ServiceRef, next http.Handler) (*Listener, error) {
-	if next == nil {
+func (n *Node) ServeHTTP(ctx context.Context, service ServiceRef, handler http.Handler) (*Listener, error) {
+	if handler == nil {
 		return nil, errors.New("mesh node: HTTP handler required")
 	}
 	l, err := n.listen(ctx, service, true)
@@ -22,7 +22,7 @@ func (n *Node) HTTPHandler(ctx context.Context, service ServiceRef, next http.Ha
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	server := &http.Server{Protocols: protocols, Handler: n.runtime.HTTPHandler(service, next), ConnContext: dataplane.PeerContext, ReadHeaderTimeout: n.cfg.ConnectTimeout}
+	server := &http.Server{Protocols: protocols, Handler: n.runtime.HTTPHandler(service, handler), ConnContext: dataplane.PeerContext, ReadHeaderTimeout: n.cfg.ConnectTimeout}
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()

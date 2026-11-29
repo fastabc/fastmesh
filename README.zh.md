@@ -108,7 +108,7 @@ if err != nil {
 地址及身份白名单、信任域、租户、首次注册 token 和独占状态目录。
 
 调用 `node.New` 和 `Start`，通过 SPIFFE mTLS 连接 Controller 并应用签名计划。
-服务端使用 `Listen`、`HTTPHandler` 或 `NewGRPCServer`，客户端使用 `Dial`、
+服务端使用 `Listen`、`ServeHTTP` 或 `NewGRPCServer`，客户端使用 `Dial`、
 `HTTPClient` 或 `GRPCDialOptions`，退出时调用 `Close`。
 
 Controller 管理 Service、BindGrant、ServiceAccess 和 WorkloadGroup；提供方通过
