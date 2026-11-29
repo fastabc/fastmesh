@@ -3,7 +3,9 @@
 FastMesh has two runtime owners: an embedded Node for each application and a
 Controller for coordination. The Controller is outside the application data path.
 
-1. Bootstrap binds an enrolled Node ID to the authenticated workload and tenant.
+1. Enrollment binds a Node ID to the authenticated workload and tenant—either via
+   mTLS Bootstrap for preprovisioned certificates or managed HTTPS CSR enrollment
+   (`node.Join` / `controller.WithEnrollment`), which issues a short-lived SVID.
 2. The Controller reads a coherent object View and watches complete revision batches.
 3. Its tenant index compiles recipient-specific service bindings, inbound permissions,
    authorized owners and live endpoints. A bounded cache reuses topology on heartbeats.
@@ -17,14 +19,15 @@ Controller for coordination. The Controller is outside the application data path
 
 | Package | Responsibility |
 | --- | --- |
-| `node` | Application clients, handlers, lifecycle, readiness and bounded shutdown |
+| `node` | Application clients, handlers, managed enrollment, lifecycle, readiness and bounded shutdown |
 | `controller` | Leadership, catalog mutation, enrollment, reconciliation and discovery |
 | `model` | Service, access, group, endpoint, Node and plan contracts |
-| `identity/spiffe` | Identity source, SVID and trust bundle validation |
+| `identity/spiffe` | Identity source, SVID issuance (`X509Issuer`) and trust bundle validation |
 | `policy` | Snapshot signatures, verification, transactional apply and durable state |
 | `store` | Object CAS, coherent View, revisions, watches, leases and backend contracts |
 | `internal/node/dataplane` | Peer transport, authorization and connection reconciliation |
 | `internal/controller` | Catalog compiler, endpoint lifecycle, index, expiry and plan cache |
+| `internal/protocol` | Managed HTTPS enrollment (`bootstrap`) and wire plan (`planwire`) codecs |
 | `api` | Protobuf Discovery, Bootstrap and Catalog contracts |
 
 ## Persistence and failure behavior
