@@ -24,7 +24,7 @@ func TestManagerCreateValidateRevokeWithMemoryStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)
 	}
-	if !strings.HasPrefix(created.Raw, "fgjt.") {
+	if !strings.HasPrefix(created.Raw, "fmboot.") {
 		t.Fatalf("raw token %q missing prefix", created.Raw)
 	}
 	validated, err := m.Validate(context.Background(), created.Raw)

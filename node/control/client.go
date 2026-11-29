@@ -27,7 +27,6 @@ type Config struct {
 	Node           func() *discoveryv1.Node
 	DialOptions    func(context.Context) ([]grpc.DialOption, error)
 	Backoff        time.Duration
-	OnContact      func()
 	ControlContact func(string, error)
 	AfterApply     func(context.Context, string, *discoveryv1.Node, error) error
 	// StopOnError lets a caller handle a terminal subscription negotiation error.
