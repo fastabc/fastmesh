@@ -48,7 +48,7 @@ func TestCompositionSerializesIndependentInputsAndRestoresTuple(t *testing.T) {
 	}
 	projection := &composedTestProjection{}
 	pipeline := apply.NewPipeline(apply.NewHolder(), st)
-	cfg := Config{Identity: identity, Controllers: []string{"127.0.0.1:1"}, AllowedControllerIDs: []string{controller.svid.ID.String()}, Tenant: "default", StateDir: t.TempDir()}
+	cfg := Config{Identity: identity, ControllerAddrs: []string{"127.0.0.1:1"}, AllowedControllerIDs: []string{controller.svid.ID.String()}, Tenant: "default", StateDir: t.TempDir()}
 	n, err := New(cfg, WithProjection(pipeline, st, projection))
 	if err != nil {
 		t.Fatal(err)

@@ -17,7 +17,7 @@ import (
 
 type Config struct {
 	Identity                                 spiffe.Source
-	Controllers, AllowedControllerIDs        []string
+	ControllerAddrs, AllowedControllerIDs    []string
 	TrustDomain, Tenant, JoinToken, StateDir string
 	// ListenAddress is the local bind IP and port; port zero requests an
 	// ephemeral port. Wildcard binds require a concrete AdvertiseAddress.
@@ -57,7 +57,7 @@ type Node struct {
 }
 
 func New(cfg Config, options ...Option) (*Node, error) {
-	if cfg.Identity == nil || len(cfg.Controllers) == 0 || len(cfg.AllowedControllerIDs) == 0 || cfg.StateDir == "" || !model.ExactName(cfg.Tenant) {
+	if cfg.Identity == nil || len(cfg.ControllerAddrs) == 0 || len(cfg.AllowedControllerIDs) == 0 || cfg.StateDir == "" || !model.ExactName(cfg.Tenant) {
 		return nil, errors.New("mesh node: identity, controllers, controller allowlist, state directory and tenant required")
 	}
 	if cfg.ConnectTimeout <= 0 {

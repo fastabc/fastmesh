@@ -112,7 +112,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 	defer clients.Wait()
 	defer cancel()
 	for id, name := range streamTenants {
-		n, err := newPlanTestNode(t, Config{Identity: identity, Tenant: name, Controllers: []string{"unused"}, AllowedControllerIDs: []string{signer.svid.ID.String()}, TrustDomain: "test", StateDir: t.TempDir()})
+		n, err := newPlanTestNode(t, Config{Identity: identity, Tenant: name, ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{signer.svid.ID.String()}, TrustDomain: "test", StateDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}

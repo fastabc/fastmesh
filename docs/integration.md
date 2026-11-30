@@ -6,7 +6,7 @@ and [application configuration](../examples/app-config/README.md).
 
 ## Node
 
-Supply `node.Config.Identity` with a SPIFFE Source, `Controllers` with reachable
+Supply `node.Config.Identity` with a SPIFFE Source, `ControllerAddrs` with reachable
 addresses, `AllowedControllerIDs` with exact identities, and `TrustDomain` and
 `Tenant` for admission. `JoinToken` is used for initial enrollment. Give each Node
 its own `StateDir`; concurrent owners are rejected.
@@ -48,8 +48,8 @@ Node and authenticated workload, and renew without changing topology.
 ## Managed enrollment for new nodes
 
 Managed enrollment lets an application start a Node with a server-authenticated
-HTTPS endpoint and a short-lived token. The Node generates its key locally.
-The Controller signs the assigned SPIFFE identity and returns the Node ID,
+HTTPS endpoint and a short-lived token. The Node generates its ECDSA P-256 key
+locally. The Controller signs the assigned SPIFFE identity and returns the Node ID,
 Controller addresses and identity allowlist, trust domain, tenant and mesh
 trust bundle. Subsequent control and mesh connections use SPIFFE mTLS.
 
@@ -65,7 +65,8 @@ For embedded controllers, set `Config.ControllerAddrs` to advertised gRPC
 addresses.
 
 Mount `mesh.EnrollmentHandler()` on the host's HTTPS server. Configure a
-server certificate that matches the enrollment URL. For renewal, configure
+server certificate that matches the enrollment URL. The handler accepts ECDSA
+P-256 certificate signing requests. For renewal, configure
 `tls.RequestClientCert` on that listener and pass the actual TLS connection
 through to the handler. The initial POST works without a client certificate.
 The handler verifies renewal certificates against the mesh trust bundle.

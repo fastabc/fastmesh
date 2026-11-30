@@ -159,7 +159,7 @@ func (n *Node) enroll(ctx context.Context, workload spiffeid.ID, opts []grpc.Dia
 					_ = old.Close()
 				}
 				n.conns = discovered
-				n.cfg.Controllers = append([]string(nil), registration.ControllerAddresses...)
+				n.cfg.ControllerAddrs = append([]string(nil), registration.ControllerAddresses...)
 			}
 			break
 		}
@@ -210,7 +210,7 @@ func (n *Node) newControlConfig(recipient model.Session, ready chan<- struct{}) 
 	return adsConfig, nil
 }
 func (n *Node) runControl(cfg control.Config) {
-	err := control.New(cfg).Run(n.ctx, n.cfg.Controllers)
+	err := control.New(cfg).Run(n.ctx, n.cfg.ControllerAddrs)
 	n.mu.Lock()
 	n.runErr = err
 	if errors.Is(err, apply.ErrRecoveryRequired) {
@@ -249,7 +249,7 @@ func (n *Node) prepareSession() (model.Session, error) {
 	if err != nil {
 		return model.Session{}, err
 	}
-	conns, err := n.openControllers(n.cfg.Controllers, opts)
+	conns, err := n.openControllers(n.cfg.ControllerAddrs, opts)
 	if err != nil {
 		return model.Session{}, err
 	}
