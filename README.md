@@ -128,6 +128,8 @@ Providers register independent Endpoint leases through the authenticated Catalog
 Close client idle connections when finished, and close a shared identity Source
 after the Nodes using it have stopped. Observer callbacks must return promptly.
 
+## Documentation
+
 | Goal | Guide |
 | --- | --- |
 | Example overview | [Independent deployment directories](examples/README.md) |
