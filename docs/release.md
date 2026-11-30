@@ -1,4 +1,4 @@
-# v0.1.0 release preparation
+# v0.2.0 release preparation
 
 This is the initial release baseline. The supported mesh plan is a single v1
 header/topology contract signed over original bytes. Its TypeURL is
@@ -15,7 +15,7 @@ header/topology contract signed over original bytes. Its TypeURL is
 
 Use fresh state for this baseline. There is no old plan projection, capability
 downgrade, inline endpoint migration, unversioned snapshot reader or YAML object
-coercion. Protocol version v1 and module version v0.1.0 are separate identifiers.
+coercion. Protocol version v1 and module version v0.2.0 are separate identifiers.
 
 ## Release gate
 
@@ -24,6 +24,6 @@ smoke, real-etcd tests without skips, fuzz seeds, protobuf regeneration without 
 and the CI vulnerability scan. Review the diff and security/recovery behavior.
 Record actual local results in [review](review.md); CI still has to validate Linux.
 
-A release is published only after these checks and creation of the `v0.1.0` tag.
+A release is published only after these checks and creation of the `v0.2.0` tag.
 This document and changelog do not create a tag or publish a module. Go API changes
 remain possible during v0; consumers should pin a released tag.
