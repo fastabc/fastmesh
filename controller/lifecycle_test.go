@@ -129,10 +129,10 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, "payments", model.BindGrant{Tenant: "acme", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "payments", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutServiceAccess(ctx, "self", model.ServiceAccess{Tenant: "acme", Service: "payments", Source: model.Principal{ID: owner}}); err != nil {
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "acme", Name: "self", Service: "payments", Source: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
 	catalogClient := catalogv1.NewCatalogClient(conn)

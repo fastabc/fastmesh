@@ -225,10 +225,10 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 		if _, err := backing.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: s.Tenant, Kind: model.ServiceKind, Name: s.Name}, Data: data}); err != nil {
 			b.Fatal(err)
 		}
-		if err := c.PutBindGrant(ctx, s.Name, model.BindGrant{Tenant: s.Tenant, Service: s.Name, Workload: model.Principal{ID: controllerIDToID(ownerIdentity)}}); err != nil {
+		if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: s.Tenant, Name: s.Name, Service: s.Name, Workload: model.Principal{ID: controllerIDToID(ownerIdentity)}}); err != nil {
 			b.Fatal(err)
 		}
-		if err := c.PutServiceAccess(ctx, s.Name, model.ServiceAccess{Tenant: s.Tenant, Service: s.Name, Source: model.Principal{ID: controllerIDToID(workloadIdentity)}}); err != nil {
+		if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: s.Tenant, Name: s.Name, Service: s.Name, Source: model.Principal{ID: controllerIDToID(workloadIdentity)}}); err != nil {
 			b.Fatal(err)
 		}
 	}

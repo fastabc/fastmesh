@@ -79,10 +79,10 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 	if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "payments", RequiresL7: true, Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "http"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, "payments", model.BindGrant{Tenant: "default", Service: "payments", Workload: model.Principal{ID: paymentsID}}); err != nil {
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "payments", Service: "payments", Workload: model.Principal{ID: paymentsID}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutServiceAccess(ctx, "orders", model.ServiceAccess{Tenant: "default", Service: "payments", Source: model.Principal{ID: ordersID}, L7: &model.HTTPMatch{Method: "GET", Path: "/pay"}}); err != nil {
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders", Service: "payments", Source: model.Principal{ID: ordersID}, L7: &model.HTTPMatch{Method: "GET", Path: "/pay"}}); err != nil {
 		t.Fatal(err)
 	}
 	newNode := func(identity spiffe.Source, dir string) *Node {
