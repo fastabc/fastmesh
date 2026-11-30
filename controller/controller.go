@@ -65,7 +65,7 @@ type Controller struct {
 	elector           *election.Elector
 	ownsElection      bool
 	admission         *admission.Admission
-	tokens            *enrollment.Manager
+	enrollment        *enrollment.Manager
 	endpoints         *endpoint.Manager
 	index             *index.Index
 	plans             plancache.Cache
@@ -137,7 +137,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 		return store.FenceToken{Name: c.elector.LeaseName(), Holder: c.elector.Holder(), Token: c.elector.Lease().Token}
 	})
 	c.admission = &admission.Admission{Objects: c.objects, DevInsecure: cfg.DevInsecure, Region: cfg.Region, CellLabel: cfg.CellLabel, ContactObjects: cfg.Objects, ContactInterval: min(time.Second, cfg.EphemeralTTL/3)}
-	c.tokens = enrollment.New(c.objects)
+	c.enrollment = enrollment.New(c.objects)
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
 	c.endpoints = &endpoint.Manager{Objects: c.objects, Viewer: viewer, TTL: cfg.EndpointTTL, CanBind: func(ctx context.Context, tenant, service, workload string) (bool, error) {

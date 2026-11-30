@@ -21,6 +21,10 @@ const (
 	BindGrantKind      = "mesh.BindGrant"
 	ServiceAccessKind  = "mesh.ServiceAccess"
 	CatalogStatusOwner = "mesh-catalog"
+
+	ProtocolTCP  = "tcp"
+	ProtocolHTTP = "http"
+	ProtocolGRPC = "grpc"
 )
 
 var ErrInvalid = errors.New("mesh: invalid catalog object")
