@@ -60,3 +60,24 @@ func TestDocumentationLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestReadmeSectionParity(t *testing.T) {
+	countH2 := func(path string) int {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("../..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(line, "## ") {
+				count++
+			}
+		}
+		return count
+	}
+	en, zh := countH2("README.md"), countH2("README.zh.md")
+	if en != zh {
+		t.Fatalf("README section drift: README.md has %d H2 headings, README.zh.md has %d", en, zh)
+	}
+}
