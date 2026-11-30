@@ -85,7 +85,7 @@ func (c *Controller) CreateEnrollmentToken(ctx context.Context, req enrollment.M
 	if _, err := enrollmentWorkload(req.WorkloadID, svid, ids); err != nil {
 		return enrollment.CreateResponse{}, err
 	}
-	return c.tokens.CreateManaged(ctx, req, c.cfg.Region)
+	return c.enrollment.CreateManaged(ctx, req, c.cfg.Region)
 }
 
 // RevokeEnrollmentToken invalidates a token and prevents retrieval of a prior
@@ -97,7 +97,7 @@ func (c *Controller) RevokeEnrollmentToken(ctx context.Context, id string) error
 	if err := c.requireLeader(); err != nil {
 		return err
 	}
-	return c.tokens.RevokeManaged(ctx, id)
+	return c.enrollment.RevokeManaged(ctx, id)
 }
 
 func (c *Controller) enrollmentIdentity(ctx context.Context) (spiffe.SVID, []string, error) {
@@ -222,7 +222,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Request, csr *x509.CertificateRequest,
 	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error),
 ) (model.Node, [][]byte, error) {
-	return c.tokens.RegisterManaged(ctx, req.Token, c.cfg.Region, csr, func(tok enrollment.Token, identity enrollment.ManagedIdentity) (model.Node, error) {
+	return c.enrollment.RegisterManaged(ctx, req.Token, c.cfg.Region, csr, func(tok enrollment.Token, identity enrollment.ManagedIdentity) (model.Node, error) {
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return model.Node{}, err

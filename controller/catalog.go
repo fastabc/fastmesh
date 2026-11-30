@@ -13,7 +13,7 @@ import (
 // These are local administration APIs. Applications exposing remote management
 // must authorize callers before invoking them, e.g. via product grpcRegistrars.
 func (c *Controller) CreateJoinToken(ctx context.Context, req enrollment.CreateRequest) (enrollment.CreateResponse, error) {
-	return c.tokens.Create(ctx, req)
+	return c.enrollment.Create(ctx, req)
 }
 
 func (c *Controller) PutService(ctx context.Context, service model.Service) error {
