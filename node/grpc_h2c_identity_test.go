@@ -159,10 +159,7 @@ func testGRPCAuthorization(t *testing.T, safe bool) {
 func TestH2CReusesConnectionAndServingKeepsGeneration(t *testing.T) {
 	client, server, c, ctx := startNodePair(t, false)
 	ref := ServiceRef{Service: "payments", Port: "api"}
-	hc, err := client.HTTPClientWithProtocol(ref, "grpc")
-	if err != nil {
-		t.Fatal(err)
-	}
+	hc := client.HTTPClient(ref, WithHTTPVersion(HTTP2))
 	defer hc.CloseIdleConnections()
 	if err := c.PutService(ctx, model.Service{Tenant: "default", Name: ref.Service, Ports: []model.ServicePort{{Name: ref.Port, Protocol: "grpc"}}}); err != nil {
 		t.Fatal(err)

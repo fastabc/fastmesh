@@ -5,6 +5,7 @@ import (
 	"net"
 
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
+	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -16,7 +17,7 @@ import (
 // GRPCAuthorizer interceptors to enforce per-method L7 permissions.
 func (n *Node) GRPCListen(ctx context.Context, service ServiceRef) (*Listener, error) {
 	in := n.runtime.Inbound(n.runtime.CurrentPlan(), service)
-	if in == nil || in.Port.Protocol != "grpc" {
+	if in == nil || in.Port.Protocol != model.ProtocolGRPC {
 		return nil, ErrDenied
 	}
 	return n.listen(ctx, service, true)

@@ -15,23 +15,21 @@ import (
 func TestExplicitClientBeforePlanAndProtocolMismatch(t *testing.T) {
 	n := &Node{runtime: dataplane.New(nil, time.Second)}
 	ref := ServiceRef{Service: "payments", Port: "api"}
-	client, err := n.HTTPClientWithProtocol(ref, "grpc")
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := n.HTTPClient(ref, WithHTTPVersion(HTTP2))
 	defer client.CloseIdleConnections()
-	_, err = client.Get("http://payments/pay")
+	_, err := client.Get("http://payments/pay")
 	if !errors.Is(err, ErrPlanUnavailable) {
 		t.Fatal(err)
 	}
 	p, _ := runtimePlans(spiffeid.RequireFromString("spiffe://test/client"), spiffeid.RequireFromString("spiffe://test/server"))
-	p.Outbound = []model.OutboundService{{Service: ref.Service, Port: model.ServicePort{Name: ref.Port, Protocol: "http"}}}
+	p.Outbound = []model.OutboundService{{Service: ref.Service, Port: model.ServicePort{Name: ref.Port, Protocol: model.ProtocolHTTP}}}
 	installPlan(t, n.runtime, p)
 	_, err = client.Get("http://payments/pay")
 	if !errors.Is(err, ErrProtocolMismatch) {
 		t.Fatal(err)
 	}
-	if _, err = n.HTTPClientWithProtocol(ref, "invalid"); !errors.Is(err, ErrProtocolMismatch) {
+	bad := n.HTTPClient(ref, WithHTTPVersion(HTTPVersion(99)))
+	if _, err = bad.Get("http://payments/pay"); !errors.Is(err, ErrProtocolMismatch) {
 		t.Fatal(err)
 	}
 }
@@ -39,10 +37,7 @@ func TestExplicitClientBeforePlanAndProtocolMismatch(t *testing.T) {
 func TestExplicitClientWaitsForLateEndpoint(t *testing.T) {
 	client, server, _, ctx := startNodePair(t, false)
 	ref := ServiceRef{Service: "payments", Port: "api"}
-	hc, err := client.HTTPClientWithProtocol(ref, "http")
-	if err != nil {
-		t.Fatal(err)
-	}
+	hc := client.HTTPClient(ref, WithHTTPVersion(HTTP1))
 	defer hc.CloseIdleConnections()
 	short, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer stop()
