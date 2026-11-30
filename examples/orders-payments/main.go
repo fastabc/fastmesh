@@ -125,10 +125,7 @@ func run(ctx context.Context, role, dir, address, requestPath, listen, advertise
 		<-ctx.Done()
 		return nil
 	}
-	client, err := n.HTTPClientWithProtocol(service, "http")
-	if err != nil {
-		return err
-	}
+	client := n.HTTPClient(service, node.WithHTTPVersion(node.HTTP1))
 	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := n.WaitService(requestCtx, service); err != nil {

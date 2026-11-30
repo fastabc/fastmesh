@@ -102,6 +102,10 @@ func (r *Runtime) Inbound(p *model.Plan, ref ServiceRef) *model.InboundService {
 	return Inbound(p, ref)
 }
 
+func (r *Runtime) Outbound(p *model.Plan, ref ServiceRef) *model.OutboundService {
+	return r.outbound(p, ref)
+}
+
 func (r *Runtime) outbound(p *model.Plan, ref ServiceRef) *model.OutboundService {
 	if p == nil {
 		return nil

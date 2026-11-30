@@ -120,7 +120,7 @@ func (s Service) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, p := range s.Ports {
-		if !ExactName(p.Name) || seen[p.Name] || (p.Protocol != "tcp" && p.Protocol != "http" && p.Protocol != "grpc") || (s.RequiresL7 && p.Protocol != "http" && p.Protocol != "grpc") {
+		if !ExactName(p.Name) || seen[p.Name] || (p.Protocol != ProtocolTCP && p.Protocol != ProtocolHTTP && p.Protocol != ProtocolGRPC) || (s.RequiresL7 && p.Protocol != ProtocolHTTP && p.Protocol != ProtocolGRPC) {
 			return ErrInvalid
 		}
 		seen[p.Name] = true

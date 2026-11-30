@@ -7,7 +7,33 @@ import (
 	"net/http"
 
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
+	"github.com/fastabc/fastmesh/model"
 )
+
+// HTTPVersion selects the HTTP wire protocol carried over mesh mTLS.
+type HTTPVersion uint8
+
+const (
+	// HTTPAuto selects HTTP/1.1 or unencrypted HTTP/2 from the active plan.
+	HTTPAuto HTTPVersion = iota
+	// HTTP1 pins the client to HTTP/1.1 for "http" service ports.
+	HTTP1
+	// HTTP2 pins the client to h2c over mesh mTLS for "grpc" service ports.
+	HTTP2
+)
+
+// HTTPClientOption configures a mesh-scoped HTTP client.
+type HTTPClientOption func(*httpClientConfig)
+
+type httpClientConfig struct {
+	version HTTPVersion
+}
+
+// WithHTTPVersion pins the client transport independently of plan timing and
+// enforces port protocol compatibility on every RoundTrip.
+func WithHTTPVersion(v HTTPVersion) HTTPClientOption {
+	return func(c *httpClientConfig) { c.version = v }
+}
 
 // ServeHTTP binds an HTTP-only listener and serves handler after per-request
 // authorization. Close the returned listener to unpublish the endpoint.
@@ -36,29 +62,47 @@ func (n *Node) ServeHTTP(ctx context.Context, service ServiceRef, handler http.H
 }
 
 // HTTPClient is scoped to service; both HTTP and HTTPS URLs use authenticated
-// mesh connections. The caller owns the standard transport's idle lifecycle.
-func (n *Node) HTTPClient(service ServiceRef) *http.Client {
-	protocol := "http"
-	p := n.runtime.CurrentPlan()
-	if p != nil {
-		for _, out := range p.Outbound {
-			if out.Service == service.Service && out.Port.Name == service.Port && out.Port.Protocol == "grpc" {
-				protocol = "grpc"
-			}
+// mesh connections. Pass WithHTTPVersion to construct a pooled client before a
+// plan arrives and enforce the declared port protocol on each request.
+// The caller owns the standard transport's idle lifecycle.
+func (n *Node) HTTPClient(service ServiceRef, opts ...HTTPClientOption) *http.Client {
+	var cfg httpClientConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if cfg.version != HTTPAuto {
+		protocol, ok := httpVersionProtocol(cfg.version)
+		if !ok {
+			return &http.Client{Transport: errRoundTripper{err: ErrProtocolMismatch}}
+		}
+		transport := n.httpTransport(service, protocol)
+		return &http.Client{Transport: &protocolTransport{Transport: transport, node: n, ref: service, protocol: protocol}}
+	}
+	protocol := model.ProtocolHTTP
+	if p := n.runtime.CurrentPlan(); p != nil {
+		if out := n.runtime.Outbound(p, service); out != nil && out.Port.Protocol == model.ProtocolGRPC {
+			protocol = model.ProtocolGRPC
 		}
 	}
 	return &http.Client{Transport: n.httpTransport(service, protocol)}
 }
 
-// HTTPClientWithProtocol constructs a pooled client independently of plan timing.
-// protocol is "http" for HTTP/1 or "grpc" for h2c over mesh mTLS.
-func (n *Node) HTTPClientWithProtocol(ref ServiceRef, protocol string) (*http.Client, error) {
-	if protocol != "http" && protocol != "grpc" {
-		return nil, ErrProtocolMismatch
+func httpVersionProtocol(v HTTPVersion) (string, bool) {
+	switch v {
+	case HTTP1:
+		return model.ProtocolHTTP, true
+	case HTTP2:
+		return model.ProtocolGRPC, true
+	default:
+		return "", false
 	}
-	transport := n.httpTransport(ref, protocol)
-	return &http.Client{Transport: &protocolTransport{Transport: transport, node: n, ref: ref, protocol: protocol}}, nil
 }
+
+type errRoundTripper struct{ err error }
+
+func (e errRoundTripper) RoundTrip(*http.Request) (*http.Response, error) { return nil, e.err }
 
 type protocolTransport struct {
 	*http.Transport
@@ -72,21 +116,20 @@ func (t *protocolTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if !dataplane.Fresh(p) {
 		return nil, ErrPlanUnavailable
 	}
-	for _, out := range p.Outbound {
-		if out.Service == t.ref.Service && out.Port.Name == t.ref.Port {
-			if out.Port.Protocol != t.protocol {
-				return nil, ErrProtocolMismatch
-			}
-			return t.Transport.RoundTrip(req)
-		}
+	out := t.node.runtime.Outbound(p, t.ref)
+	if out == nil {
+		return nil, ErrServiceUnavailable
 	}
-	return nil, ErrServiceUnavailable
+	if out.Port.Protocol != t.protocol {
+		return nil, ErrProtocolMismatch
+	}
+	return t.Transport.RoundTrip(req)
 }
 
 func (n *Node) httpTransport(ref ServiceRef, protocol string) *http.Transport {
 	protocols := new(http.Protocols)
-	protocols.SetHTTP1(protocol == "http")
-	protocols.SetUnencryptedHTTP2(protocol == "grpc")
+	protocols.SetHTTP1(protocol == model.ProtocolHTTP)
+	protocols.SetUnencryptedHTTP2(protocol == model.ProtocolGRPC)
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) { return n.Dial(ctx, ref) }
 	return &http.Transport{Protocols: protocols, DialContext: dial, DialTLSContext: dial}
 }

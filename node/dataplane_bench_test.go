@@ -76,10 +76,7 @@ func BenchmarkMeshTransport(b *testing.B) {
 		srv := &http.Server{ConnContext: dataplane.PeerContext, Handler: server.runtime.HTTPHandler(ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))}
 		go srv.Serve(lis)
 		b.Cleanup(func() { srv.Close() })
-		hc, err := client.HTTPClientWithProtocol(ref, "http")
-		if err != nil {
-			b.Fatal(err)
-		}
+		hc := client.HTTPClient(ref, WithHTTPVersion(HTTP1))
 		b.Cleanup(hc.CloseIdleConnections)
 		call := func() {
 			resp, err := hc.Get("http://payments/pay")
