@@ -72,8 +72,8 @@ go.work.sum
 /logs
 logs/CHANGELOG.md
 
-# Docs
+# Docs (local-only; never commit or force-add into git)
 /docs/archive
 /docs/superpowers
-/docs/plans/*
+/docs/plans/
 /docs/reviews

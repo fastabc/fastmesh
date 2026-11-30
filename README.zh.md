@@ -5,7 +5,7 @@
 FastMesh 是可嵌入 Go 应用的通信 SDK，提供经过 SPIFFE 身份认证的 TCP、HTTP 和 gRPC。
 Controller 下发签名的发现与授权计划；业务流量在 Node 之间直连。
 
-当前准备发布 **v0.1.0**，只提供一个计划协议：`fastmesh.plan.v1`。
+当前准备发布 **v0.2.0**，只提供一个计划协议：`fastmesh.plan.v1`。
 以当前源码为准，Go 工具链版本见 [go.mod](go.mod)。
 
 ## 架构与适用范围
@@ -72,7 +72,7 @@ curl -fsS http://127.0.0.1:8081/config
 
 setup 需要新目录，为四个进程生成各自独立的部署目录及有效期 24 小时的演示凭据。更新和部署方法见
 [应用配置示例](examples/app-config/README.md)。发布标签后可用
-`go get github.com/fastabc/fastmesh@v0.1.0` 安装。
+`go get github.com/fastabc/fastmesh@v0.2.0` 安装。
 
 ## 接入
 
@@ -129,7 +129,7 @@ Controller 管理 Service、BindGrant、ServiceAccess 和 WorkloadGroup；提供
 | 身份、授权、恢复 | [安全](docs/security.md) |
 | 协议与代码生成 | [API](api/README.md) |
 | 测试与 CI | [测试](docs/testing.md) |
-| 发布要求 | [v0.1.0](docs/release.md) |
+| 发布要求 | [v0.2.0](docs/release.md) |
 
 ## 适用边界
 

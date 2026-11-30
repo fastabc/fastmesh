@@ -1,4 +1,32 @@
-# v0.1.0 code review and validation
+# v0.2.0 code review and validation
+
+## Deep audit and phased refactor on 2026-11-29
+
+The review covered `master@137ff6e` (including managed HTTPS CSR enrollment and
+the simplified discovery ACK state machine) and delivered Phases 0–4:
+
+- **Correctness and security fixes**: removed the legacy `admission.claimNode`
+  silent error-swallowing shim in favor of strict read-only region validation;
+  fixed listener and remote endpoint leaks during concurrent `Node.Close()`;
+  prevented `controller.WithDiscovery` from clobbering `WithBuilder`; eliminated
+  double authorization on idle discovery heartbeats; clamped `spiffe.X509Issuer`
+  `NotBefore` to the issuing CA chain; added bounded CAS conflict retries to
+  `RevokeNode`; separated `plancache` compile timing from queue wait; and moved
+  plan validation ahead of body/signature cloning.
+- **Performance optimizations**: pre-indexed `Catalog` grants and access rules
+  by service; precomputed per-source inbound allow indexes and `hasL7` on
+  `executionState`; added zero-allocation `HTTPMatch.MatchesValidated` and
+  `AllowedInboundMethodPath` (reducing 1,000 services × 1,000 rules runtime
+  authorization on Apple M5 Pro / Go 1.27.4 from 272.1 ns to 23.5 ns at 0 allocs);
+  made `Runtime.Observer()` lock-free; added stat-based SVID caching for managed
+  enrollment; and cached in-flight apply journals in `policy/state`.
+- **API, naming and doc parity**: removed `Bootstrap.Objects`, `Plan.AccessSet`,
+  `Plan.EndpointsSet`, `control.Config.OnContact`, and the legacy `fgjt` token
+  prefix (`fmboot`); renamed `Node.HTTPHandler` to `ServeHTTP`,
+  `node.Config.Controllers` to `ControllerAddrs`, and unified `HTTPClient` with
+  typed `HTTPVersion` options and O(1) outbound lookup; symmetrized
+  `PutBindGrant`/`PutServiceAccess` with `Name` on the model structs; and added
+  automated English/Chinese README section parity checks in `test/release`.
 
 ## Follow-up validation on 2026-11-18
 
@@ -79,4 +107,4 @@ they remain available to external consumers. Removed orphaned test helpers.
 Linux CI, its pinned etcd 3.7.2 service, and scheduled fuzz durations still need to
 run on the reviewed commit. Local short fuzzing does not replace scheduled fuzzing.
 No tag, remote push or release publication was performed. See
-[release criteria](release.md) before creating `v0.1.0`.
+[release criteria](release.md) before creating `v0.2.0`.

@@ -6,7 +6,7 @@ FastMesh is an embeddable Go SDK for authenticated TCP, HTTP and gRPC between
 services. Controllers distribute signed authorization and discovery plans;
 application traffic travels directly between Nodes.
 
-The next release is **v0.1.0**, with one plan contract: `fastmesh.plan.v1`.
+The next release is **v0.2.0**, with one plan contract: `fastmesh.plan.v1`.
 This checkout is the source of truth. Use the Go toolchain declared in [go.mod](go.mod).
 
 ## Architecture and scope
@@ -80,7 +80,7 @@ curl -fsS http://127.0.0.1:8081/config
 Setup requires a new directory and creates four independent deployment directories with demo credentials valid for 24 hours.
 See the [configuration example](examples/app-config/README.md) for updates and deployment.
 After the release tag is published, applications can install it with
-`go get github.com/fastabc/fastmesh@v0.1.0`.
+`go get github.com/fastabc/fastmesh@v0.2.0`.
 
 ## Integration
 
@@ -142,7 +142,7 @@ after the Nodes using it have stopped. Observer callbacks must return promptly.
 | Trust, authorization and recovery | [Security](docs/security.md) |
 | Wire contracts and generation | [API](api/README.md) |
 | Local and CI checks | [Testing](docs/testing.md) |
-| Release criteria | [v0.1.0](docs/release.md) |
+| Release criteria | [v0.2.0](docs/release.md) |
 
 ## Boundaries
 
