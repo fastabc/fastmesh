@@ -31,7 +31,7 @@ func TestSecondNodeOnSameStateDirFailsToStart(t *testing.T) {
 
 func TestFailedStartReleasesStateOwnership(t *testing.T) {
 	controller, identity, _ := lifecycleIdentities(t)
-	cfg := Config{Identity: identity, Controllers: []string{"127.0.0.1:1"}, AllowedControllerIDs: []string{controller.svid.ID.String()}, Tenant: "default", StateDir: t.TempDir(), ConnectTimeout: time.Millisecond}
+	cfg := Config{Identity: identity, ControllerAddrs: []string{"127.0.0.1:1"}, AllowedControllerIDs: []string{controller.svid.ID.String()}, Tenant: "default", StateDir: t.TempDir(), ConnectTimeout: time.Millisecond}
 	n, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestComposedNodeDoesNotCloseHostState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	n, err := New(Config{Identity: identity, Controllers: []string{"127.0.0.1:1"}, AllowedControllerIDs: []string{controller.svid.ID.String()}, Tenant: "default", StateDir: dir}, WithProjection(apply.NewPipeline(apply.NewHolder(), st), st, &composedTestProjection{}))
+	n, err := New(Config{Identity: identity, ControllerAddrs: []string{"127.0.0.1:1"}, AllowedControllerIDs: []string{controller.svid.ID.String()}, Tenant: "default", StateDir: dir}, WithProjection(apply.NewPipeline(apply.NewHolder(), st), st, &composedTestProjection{}))
 	if err != nil {
 		t.Fatal(err)
 	}

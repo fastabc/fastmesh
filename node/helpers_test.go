@@ -142,7 +142,7 @@ func startNodePairWithObserver(t *testing.T, preEnrolled bool, observer controll
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, err := newPlanTestNode(t, Config{Identity: identity, Controllers: []string{lis.Addr().String()}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 2 * time.Second})
+		n, err := newPlanTestNode(t, Config{Identity: identity, ControllerAddrs: []string{lis.Addr().String()}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 2 * time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}

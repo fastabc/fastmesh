@@ -152,7 +152,7 @@ func Join(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 		}
 	}
 	return Config{StateDir: opts.StateDir, Identity: &enrollmentSource{dir: dir}, Tenant: resp.Tenant,
-		TrustDomain: resp.TrustDomain, Controllers: resp.Controllers, AllowedControllerIDs: resp.AllowedControllerIDs}, nil
+		TrustDomain: resp.TrustDomain, ControllerAddrs: resp.Controllers, AllowedControllerIDs: resp.AllowedControllerIDs}, nil
 }
 
 // RenewEnrollment uses the current SVID and key to renew a managed identity

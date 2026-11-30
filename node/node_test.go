@@ -91,7 +91,7 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, err := New(Config{Identity: identity, Controllers: []string{address}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: dir, ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 50 * time.Millisecond})
+		n, err := New(Config{Identity: identity, ControllerAddrs: []string{address}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: dir, ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 50 * time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
 		}

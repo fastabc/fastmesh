@@ -67,7 +67,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		}
 		return &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.Hash, Resources: []*discoveryv1.Resource{{Name: p.NodeID, Version: p.Hash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: raw}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	}
-	cfg := Config{Identity: identity, Tenant: p.Tenant, Controllers: []string{"unused"}, AllowedControllerIDs: []string{controllerID.svid.ID.String()}, StateDir: t.TempDir()}
+	cfg := Config{Identity: identity, Tenant: p.Tenant, ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{controllerID.svid.ID.String()}, StateDir: t.TempDir()}
 	n, err := newPlanTestNode(t, cfg)
 	if err != nil {
 		t.Fatal(err)

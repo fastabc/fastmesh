@@ -108,7 +108,7 @@ func run(ctx context.Context, role, dir, address, listen, advertise string) erro
 	if err != nil {
 		return err
 	}
-	n, err := node.New(node.Config{Identity: source, Controllers: []string{address}, AllowedControllerIDs: []string{id("controller").String()}, TrustDomain: domain, Tenant: "default", JoinToken: strings.TrimSpace(string(token)), StateDir: filepath.Join(dir, "state"), ListenAddress: listen, AdvertiseAddress: advertise, ConnectTimeout: time.Second, DrainTimeout: time.Second})
+	n, err := node.New(node.Config{Identity: source, ControllerAddrs: []string{address}, AllowedControllerIDs: []string{id("controller").String()}, TrustDomain: domain, Tenant: "default", JoinToken: strings.TrimSpace(string(token)), StateDir: filepath.Join(dir, "state"), ListenAddress: listen, AdvertiseAddress: advertise, ConnectTimeout: time.Second, DrainTimeout: time.Second})
 	if err != nil {
 		return err
 	}

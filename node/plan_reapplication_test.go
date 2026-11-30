@@ -12,7 +12,7 @@ import (
 func TestAuthenticatedStoredPlanReapplicationPreservesPointer(t *testing.T) {
 	_, signer, identity := historicalIdentities(t)
 	record, _ := historicalRecord(t, signer, "orders", identity)
-	n, err := newPlanTestNode(t, Config{Identity: identity, Controllers: []string{"unused"}, AllowedControllerIDs: []string{signer.svid.ID.String()}, Tenant: record.Tenant, StateDir: t.TempDir()})
+	n, err := newPlanTestNode(t, Config{Identity: identity, ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{signer.svid.ID.String()}, Tenant: record.Tenant, StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

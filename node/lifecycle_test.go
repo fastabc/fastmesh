@@ -43,7 +43,7 @@ func TestFirstEnrollmentAdoptsControllerAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := New(Config{Identity: nodeIdentity, Controllers: []string{net.JoinHostPort("localhost", port)}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 5 * time.Second})
+	n, err := New(Config{Identity: nodeIdentity, ControllerAddrs: []string{net.JoinHostPort("localhost", port)}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +51,8 @@ func TestFirstEnrollmentAdoptsControllerAddresses(t *testing.T) {
 	if err := n.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(n.cfg.Controllers, []string{advertised}) {
-		t.Fatalf("controllers = %v, want %v", n.cfg.Controllers, advertised)
+	if !slices.Equal(n.cfg.ControllerAddrs, []string{advertised}) {
+		t.Fatalf("controllers = %v, want %v", n.cfg.ControllerAddrs, advertised)
 	}
 	if len(n.conns) != 1 || n.conns[0].Target() != advertised {
 		t.Fatalf("connections were not replaced with registration addresses")

@@ -249,7 +249,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 	defer cancel()
 	for i := range workload.Streams {
 		id := fmt.Sprintf("node-%d", i)
-		n, err := newPlanTestNode(b, Config{Identity: workloadIdentity, Tenant: "default", Controllers: []string{"unused"}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", StateDir: b.TempDir()})
+		n, err := newPlanTestNode(b, Config{Identity: workloadIdentity, Tenant: "default", ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", StateDir: b.TempDir()})
 		if err != nil {
 			b.Fatal(err)
 		}

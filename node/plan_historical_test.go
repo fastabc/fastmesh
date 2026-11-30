@@ -132,7 +132,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				cfg := Config{Identity: workload, Controllers: []string{lis.Addr().String()}, AllowedControllerIDs: []string{current.svid.ID.String()}, TrustDomain: "test", Tenant: "default", StateDir: t.TempDir(), ConnectTimeout: time.Second}
+				cfg := Config{Identity: workload, ControllerAddrs: []string{lis.Addr().String()}, AllowedControllerIDs: []string{current.svid.ID.String()}, TrustDomain: "test", Tenant: "default", StateDir: t.TempDir(), ConnectTimeout: time.Second}
 				st := fixture.OpenState(t, cfg.StateDir)
 				var options []Option
 				if composed {

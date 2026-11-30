@@ -68,7 +68,7 @@ func run(ctx context.Context, o options) error {
 
 func newNode(o options, name, token string) (*node.Node, error) {
 	return node.New(node.Config{
-		Identity: fileIdentity{dir: o.dir, role: name}, Controllers: []string{o.controller},
+		Identity: fileIdentity{dir: o.dir, role: name}, ControllerAddrs: []string{o.controller},
 		AllowedControllerIDs: []string{id("controller").String()}, TrustDomain: domain,
 		Tenant: "default", JoinToken: token, StateDir: filepath.Join(o.dir, "state"),
 		ListenAddress: o.listen, AdvertiseAddress: o.advertise,
