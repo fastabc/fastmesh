@@ -130,10 +130,10 @@ func startNodePairWithObserver(t *testing.T, preEnrolled bool, observer controll
 	if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "http"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, "payments", model.BindGrant{Tenant: "default", Service: "payments", Workload: model.Principal{ID: serverID}}); err != nil {
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "payments", Service: "payments", Workload: model.Principal{ID: serverID}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutServiceAccess(ctx, "orders", model.ServiceAccess{Tenant: "default", Service: "payments", Source: model.Principal{ID: clientID}}); err != nil {
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders", Service: "payments", Source: model.Principal{ID: clientID}}); err != nil {
 		t.Fatal(err)
 	}
 	newNode := func(identity lifecycleIdentity) *Node {

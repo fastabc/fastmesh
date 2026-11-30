@@ -28,7 +28,7 @@ func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, model.
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, "payments", model.BindGrant{Tenant: "acme", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "payments", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
 	return c, s, session
@@ -74,7 +74,7 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "other", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, "other", model.BindGrant{Tenant: "acme", Service: "other", Workload: model.Principal{ID: session.Workload}}); err != nil {
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "other", Service: "other", Workload: model.Principal{ID: session.Workload}}); err != nil {
 		t.Fatal(err)
 	}
 	req.Service = "other"

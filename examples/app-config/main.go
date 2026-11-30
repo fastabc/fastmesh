@@ -107,11 +107,11 @@ func runController(ctx context.Context, o options) error {
 	if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "app-config", RequiresL7: true, Ports: []model.ServicePort{{Name: "http", Protocol: "http"}}}); err != nil {
 		return err
 	}
-	if err := c.PutBindGrant(ctx, "config-provider", model.BindGrant{Tenant: "default", Service: "app-config", Workload: model.Principal{ID: id("config-server")}}); err != nil {
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "config-provider", Service: "app-config", Workload: model.Principal{ID: id("config-server")}}); err != nil {
 		return err
 	}
 	for _, name := range []string{"app-1", "app-2"} {
-		if err := c.PutServiceAccess(ctx, name, model.ServiceAccess{Tenant: "default", Service: "app-config", Port: "http", Source: model.Principal{ID: id(name)}, L7: &model.HTTPMatch{Method: "GET", Path: "/config"}}); err != nil {
+		if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: name, Service: "app-config", Port: "http", Source: model.Principal{ID: id(name)}, L7: &model.HTTPMatch{Method: "GET", Path: "/config"}}); err != nil {
 			return err
 		}
 	}

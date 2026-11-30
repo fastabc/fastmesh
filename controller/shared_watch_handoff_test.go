@@ -118,10 +118,10 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	if err := leader.PutService(ctx, service); err != nil {
 		t.Fatal(err)
 	}
-	if err := leader.PutBindGrant(ctx, "owner", model.BindGrant{Tenant: "acme", Service: service.Name, Workload: model.Principal{ID: owner}}); err != nil {
+	if err := leader.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "owner", Service: service.Name, Workload: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := leader.PutServiceAccess(ctx, "self", model.ServiceAccess{Tenant: "acme", Service: service.Name, Source: model.Principal{ID: owner}}); err != nil {
+	if err := leader.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "acme", Name: "self", Service: service.Name, Source: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
 	manager := endpoint.Manager{Objects: leader.objects, Viewer: backing}

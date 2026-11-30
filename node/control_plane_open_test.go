@@ -88,10 +88,10 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 			if _, err := backing.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: name, Kind: model.ServiceKind, Name: service}, Data: data}); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.PutBindGrant(ctx, service, model.BindGrant{Tenant: name, Service: service, Workload: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
+			if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: name, Name: service, Service: service, Workload: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.PutServiceAccess(ctx, service, model.ServiceAccess{Tenant: name, Service: service, Source: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
+			if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: name, Name: service, Service: service, Source: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
 				t.Fatal(err)
 			}
 		}

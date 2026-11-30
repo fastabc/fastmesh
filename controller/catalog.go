@@ -25,18 +25,18 @@ func (c *Controller) PutService(ctx context.Context, service model.Service) erro
 	return err
 }
 
-func (c *Controller) PutBindGrant(ctx context.Context, name string, grant model.BindGrant) error {
+func (c *Controller) PutBindGrant(ctx context.Context, grant model.BindGrant) error {
 	if err := grant.Validate(); err != nil {
 		return err
 	}
-	return c.putDesired(ctx, grant.Tenant, model.BindGrantKind, name, grant)
+	return c.putDesired(ctx, grant.Tenant, model.BindGrantKind, grant.Name, grant)
 }
 
-func (c *Controller) PutServiceAccess(ctx context.Context, name string, access model.ServiceAccess) error {
+func (c *Controller) PutServiceAccess(ctx context.Context, access model.ServiceAccess) error {
 	if err := access.Validate(); err != nil {
 		return err
 	}
-	return c.putDesired(ctx, access.Tenant, model.ServiceAccessKind, name, access)
+	return c.putDesired(ctx, access.Tenant, model.ServiceAccessKind, access.Name, access)
 }
 
 func (c *Controller) putDesired(ctx context.Context, tenant, kind, name string, spec any) error {

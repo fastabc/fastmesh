@@ -53,6 +53,7 @@ type HTTPMatch struct {
 // empty HTTP match fields cover every method or path at an HTTP enforcement point.
 type ServiceAccess struct {
 	Tenant  string     `json:"tenant"`
+	Name    string     `json:"name,omitempty"`
 	Source  Principal  `json:"source"`
 	Service string     `json:"service"`
 	Port    string     `json:"port,omitempty"`
@@ -61,6 +62,7 @@ type ServiceAccess struct {
 
 type BindGrant struct {
 	Tenant   string    `json:"tenant"`
+	Name     string    `json:"name,omitempty"`
 	Service  string    `json:"service"`
 	Workload Principal `json:"workload"`
 }

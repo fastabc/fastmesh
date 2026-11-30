@@ -71,7 +71,7 @@ func testGRPCAuthorization(t *testing.T, safe bool) {
 		t.Fatal(err)
 	}
 	id := spiffeid.RequireFromString("spiffe://test/orders")
-	if err := c.PutServiceAccess(ctx, "orders", model.ServiceAccess{Tenant: "default", Service: ref.Service, Source: model.Principal{ID: id}, L7: &model.HTTPMatch{Method: "POST", Path: healthpb.Health_Check_FullMethodName}}); err != nil {
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders", Service: ref.Service, Source: model.Principal{ID: id}, L7: &model.HTTPMatch{Method: "POST", Path: healthpb.Health_Check_FullMethodName}}); err != nil {
 		t.Fatal(err)
 	}
 	waitForPortProtocol(t, client, server, ctx, "grpc")
@@ -117,7 +117,7 @@ func testGRPCAuthorization(t *testing.T, safe bool) {
 		t.Fatalf("denied stream=%v", err)
 	}
 	// Revoke just Check, preserving the established transport for Watch.
-	if err := c.PutServiceAccess(ctx, "orders", model.ServiceAccess{Tenant: "default", Service: ref.Service, Source: model.Principal{ID: id}, L7: &model.HTTPMatch{Methods: []string{"POST"}, PathPrefix: healthpb.Health_Watch_FullMethodName}}); err != nil {
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders", Service: ref.Service, Source: model.Principal{ID: id}, L7: &model.HTTPMatch{Methods: []string{"POST"}, PathPrefix: healthpb.Health_Watch_FullMethodName}}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, ctx, func() bool {
@@ -135,7 +135,7 @@ func testGRPCAuthorization(t *testing.T, safe bool) {
 		t.Fatal(err)
 	}
 	// A stream established while authorized must recheck before its next send.
-	if err := c.PutServiceAccess(ctx, "orders", model.ServiceAccess{Tenant: "default", Service: ref.Service, Source: model.Principal{ID: id}, L7: &model.HTTPMatch{Method: "POST", Path: healthpb.Health_Check_FullMethodName}}); err != nil {
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders", Service: ref.Service, Source: model.Principal{ID: id}, L7: &model.HTTPMatch{Method: "POST", Path: healthpb.Health_Check_FullMethodName}}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, ctx, func() bool {

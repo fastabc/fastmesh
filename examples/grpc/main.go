@@ -85,10 +85,10 @@ func run(ctx context.Context, role, dir, address, listen, advertise string) erro
 		if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "payments", RequiresL7: true, Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "grpc"}}}); err != nil {
 			return err
 		}
-		if err := c.PutBindGrant(ctx, "payments", model.BindGrant{Tenant: "default", Service: "payments", Workload: model.Principal{ID: id("payments")}}); err != nil {
+		if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "payments", Service: "payments", Workload: model.Principal{ID: id("payments")}}); err != nil {
 			return err
 		}
-		if err := c.PutServiceAccess(ctx, "orders-payments", model.ServiceAccess{Tenant: "default", Service: "payments", Source: model.Principal{ID: id("orders")}, L7: &model.HTTPMatch{Method: "POST", Path: healthpb.Health_Check_FullMethodName}}); err != nil {
+		if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders-payments", Service: "payments", Source: model.Principal{ID: id("orders")}, L7: &model.HTTPMatch{Method: "POST", Path: healthpb.Health_Check_FullMethodName}}); err != nil {
 			return err
 		}
 		token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default", TTL: time.Hour})
