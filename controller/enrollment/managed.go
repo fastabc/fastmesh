@@ -16,6 +16,7 @@ type ManagedTokenRequest struct {
 	Tenant, NodeName, WorkloadID string
 	Description                  string
 	TTL                          time.Duration
+	Ephemeral                    bool
 }
 
 // ManagedIdentity holds the server-assigned identity and cell of a managed token.
@@ -39,7 +40,7 @@ func (m *Manager) CreateManaged(ctx context.Context, req ManagedTokenRequest, re
 		req.TTL = 15 * time.Minute
 	}
 	return m.create(ctx, CreateRequest{
-		Tenant: req.Tenant, Description: req.Description, TTL: req.TTL, MaxUses: 1,
+		Tenant: req.Tenant, Description: req.Description, TTL: req.TTL, MaxUses: 1, Ephemeral: req.Ephemeral,
 	}, &ManagedIdentity{NodeName: req.NodeName, WorkloadID: id.String(), Region: region})
 }
 

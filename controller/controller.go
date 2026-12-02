@@ -136,7 +136,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	c.objects = store.FencedFunc(cfg.Objects, cfg.Leases, func() store.FenceToken {
 		return store.FenceToken{Name: c.elector.LeaseName(), Holder: c.elector.Holder(), Token: c.elector.Lease().Token}
 	})
-	c.admission = &admission.Admission{Objects: c.objects, DevInsecure: cfg.DevInsecure, Region: cfg.Region, CellLabel: cfg.CellLabel, ContactObjects: cfg.Objects, ContactInterval: min(time.Second, cfg.EphemeralTTL/3)}
+	c.admission = &admission.Admission{Objects: c.objects, DevInsecure: cfg.DevInsecure, Region: cfg.Region, CellLabel: cfg.CellLabel, ContactInterval: min(time.Second, cfg.EphemeralTTL/3)}
 	c.enrollment = enrollment.New(c.objects)
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL

@@ -83,6 +83,6 @@ func (m *Manager) allowed(ctx context.Context, tenant, service, workload string)
 	return c.CanBind(tenant, service, workload), nil
 }
 
-func (m *Manager) tombstone(e model.Endpoint, now time.Time) model.EndpointRecord {
-	return model.EndpointRecord{Endpoint: e, RemovedAt: now, RetainUntil: now.Add(2*m.ttl() + m.rpcDeadline())}
+func (m *Manager) tombstone(nodeID string, e model.Endpoint, now time.Time) model.EndpointRecord {
+	return model.EndpointRecord{NodeID: nodeID, Endpoint: e, RemovedAt: now, RetainUntil: now.Add(2*m.ttl() + m.rpcDeadline())}
 }

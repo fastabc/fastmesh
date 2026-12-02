@@ -6,12 +6,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
 
-const KindRegistration = "NodeRegistration"
+const (
+	KindRegistration       = "NodeRegistration"
+	defaultRegistrationTTL = 24 * time.Hour
+)
 
 // Register consumes a token and creates the complete Node in one transaction.
 // build is trusted controller code and may be called again after a CAS conflict.
@@ -26,9 +30,24 @@ func (m *Manager) Register(ctx context.Context, raw, workload, requestID string,
 	return node, err
 }
 
-type managedResult struct {
-	NodeID string   `json:"node_id"`
-	Chain  [][]byte `json:"chain"`
+type registrationRecord struct {
+	NodeID    string    `json:"node_id"`
+	Chain     [][]byte  `json:"chain,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+}
+
+func decodeRegistrationRecord(data []byte, managed bool) (registrationRecord, error) {
+	var rec registrationRecord
+	if err := json.Unmarshal(data, &rec); err == nil && rec.NodeID != "" {
+		return rec, nil
+	}
+	if !managed {
+		var nodeID string
+		if err := json.Unmarshal(data, &nodeID); err == nil && nodeID != "" {
+			return registrationRecord{NodeID: nodeID}, nil
+		}
+	}
+	return registrationRecord{}, errors.New("enrollment: invalid registration record")
 }
 
 func (m *Manager) register(ctx context.Context, raw, workload, requestID string, managed *managedRegistration, build func(storedToken) (model.Node, error)) (model.Node, [][]byte, error) {
@@ -82,12 +101,8 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		if requestID != "" {
 			result, err := m.objects.GetObject(ctx, resultKey)
 			if err == nil {
-				var committed managedResult
-				var target any = &committed.NodeID
-				if managed != nil {
-					target = &committed
-				}
-				if err := json.Unmarshal(result.Data, target); err != nil {
+				committed, err := decodeRegistrationRecord(result.Data, managed != nil)
+				if err != nil {
 					return model.Node{}, nil, err
 				}
 				saved, err := m.objects.GetObject(ctx, model.NodeKey(committed.NodeID))
@@ -132,7 +147,11 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		}
 		changes := []store.ObjectChange{{Object: obj}, {Object: store.Object{Key: model.NodeKey(node.ID), Data: nodeData}}}
 		if requestID != "" {
-			var result any = node.ID
+			expiresAt := tok.ExpiresAt
+			if expiresAt.IsZero() {
+				expiresAt = m.clock().UTC().Add(defaultRegistrationTTL)
+			}
+			result := registrationRecord{NodeID: node.ID, ExpiresAt: expiresAt}
 			if managed != nil {
 				if issuedFor != workload {
 					chain, err = managed.issue(ctx, workload, managed.key)
@@ -145,7 +164,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 				if err := m.validate(tok, secret, false); err != nil {
 					return model.Node{}, nil, err
 				}
-				result = managedResult{NodeID: node.ID, Chain: chain}
+				result.Chain = chain
 			}
 			data, _ := json.Marshal(result)
 			changes = append(changes, store.ObjectChange{Object: store.Object{Key: resultKey, Data: data}})
@@ -161,4 +180,52 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		return node, chain, nil
 	}
 	return model.Node{}, nil, store.ErrConflict
+}
+
+// PruneExpired removes expired JoinToken and NodeRegistration records.
+func (m *Manager) PruneExpired(ctx context.Context) error {
+	now := m.clock().UTC()
+	tokens, err := m.objects.ListObjects(ctx, model.SystemTenant, KindJoinToken)
+	if err != nil {
+		return err
+	}
+	for _, obj := range tokens {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		stored, err := decodeStored(obj.Data)
+		if err != nil || stored.ExpiresAt.IsZero() || now.Before(stored.ExpiresAt) {
+			continue
+		}
+		if err := store.DeleteObjectIfVersion(ctx, m.objects, obj.Key, obj.ResourceVersion); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if _, fenced := store.LeaderHint(err); fenced {
+				return err
+			}
+			if !errors.Is(err, store.ErrConflict) {
+				return err
+			}
+		}
+	}
+	regs, err := m.objects.ListObjects(ctx, model.SystemTenant, KindRegistration)
+	if err != nil {
+		return err
+	}
+	for _, obj := range regs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rec, err := decodeRegistrationRecord(obj.Data, true)
+		if err != nil || rec.ExpiresAt.IsZero() || now.Before(rec.ExpiresAt) {
+			continue
+		}
+		if err := store.DeleteObjectIfVersion(ctx, m.objects, obj.Key, obj.ResourceVersion); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if _, fenced := store.LeaderHint(err); fenced {
+				return err
+			}
+			if !errors.Is(err, store.ErrConflict) {
+				return err
+			}
+		}
+	}
+	return nil
 }

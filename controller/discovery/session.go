@@ -120,7 +120,7 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 			return err
 		}
 		version := built.Revision + ":" + nodeVersion(session.Node)
-		skipped := (!force && version == state.lastSent) || version == state.nacked
+		skipped := !force && (version == state.lastSent || version == state.nacked)
 		if codec.delta {
 			skipped = !force && version == state.acked
 		}

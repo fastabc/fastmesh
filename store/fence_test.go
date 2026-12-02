@@ -15,11 +15,11 @@ func TestFencedWriteRejectedAfterTakeover(t *testing.T) {
 
 	ctx := context.Background()
 	st := memory.New()
-	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	first, ok, err := st.AcquireLease(ctx, store.LeaseRequest{
 		Name:   "controller",
 		Holder: "c1",
-		TTL:    time.Second,
+		TTL:    time.Minute,
 		Now:    now,
 	})
 	if err != nil || !ok {
@@ -36,8 +36,8 @@ func TestFencedWriteRejectedAfterTakeover(t *testing.T) {
 		Name:       "controller",
 		Holder:     "c2",
 		LeaderHint: "controller-b:7443",
-		TTL:        time.Second,
-		Now:        now.Add(2 * time.Second),
+		TTL:        time.Minute,
+		Now:        now.Add(2 * time.Minute),
 	})
 	if err != nil || !ok {
 		t.Fatalf("AcquireLease c2 ok=%v err=%v, want takeover", ok, err)
@@ -64,6 +64,34 @@ func TestFencedWriteRejectedAfterTakeover(t *testing.T) {
 	}
 }
 
+func TestFencedWriteRejectedAfterLeaseExpiry(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	st := memory.New()
+	expiredAt := time.Now().UTC().Add(-2 * time.Second)
+	lease, ok, err := st.AcquireLease(ctx, store.LeaseRequest{
+		Name:       "controller",
+		Holder:     "c1",
+		LeaderHint: "controller-a:7443",
+		TTL:        time.Second,
+		Now:        expiredAt,
+	})
+	if err != nil || !ok {
+		t.Fatalf("AcquireLease ok=%v err=%v, want acquired", ok, err)
+	}
+	c1 := store.Fenced(st, st, "controller", "c1", lease.Token)
+	key := store.ObjectKey{Tenant: store.DefaultTenant, Kind: "Route", Name: "expired"}
+	_, err = c1.PutObject(ctx, store.Object{Key: key, Data: []byte(`{"path":"/expired"}`)})
+	var notLeader *store.NotLeaderError
+	if !errors.As(err, &notLeader) {
+		t.Fatalf("expired fenced PutObject err=%v, want *store.NotLeaderError", err)
+	}
+	if _, err := st.GetObject(ctx, key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expired fenced PutObject wrote object: err=%v", err)
+	}
+}
+
 func TestFencedWatchObjectsDelegates(t *testing.T) {
 	t.Parallel()
 
@@ -72,8 +100,8 @@ func TestFencedWatchObjectsDelegates(t *testing.T) {
 	lease, ok, err := st.AcquireLease(ctx, store.LeaseRequest{
 		Name:   "controller",
 		Holder: "c1",
-		TTL:    time.Second,
-		Now:    time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC),
+		TTL:    time.Minute,
+		Now:    time.Now().UTC(),
 	})
 	if err != nil || !ok {
 		t.Fatalf("AcquireLease ok=%v err=%v, want acquired", ok, err)

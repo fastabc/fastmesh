@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -21,7 +22,7 @@ func TestRevisionWatchWrappers(t *testing.T) {
 	t.Run("fenced", func(t *testing.T) {
 		backend := memory.New()
 		ctx := context.Background()
-		lease, ok, err := backend.AcquireLease(ctx, store.LeaseRequest{Name: "controller", Holder: "owner"})
+		lease, ok, err := backend.AcquireLease(ctx, store.LeaseRequest{Name: "controller", Holder: "owner", TTL: time.Minute})
 		if err != nil || !ok {
 			t.Fatalf("lease: %v %v", ok, err)
 		}

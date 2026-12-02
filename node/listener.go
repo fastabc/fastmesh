@@ -62,13 +62,14 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 	}
 	id := sha256.Sum256([]byte(n.nodeID + "\x00" + ref.Service + "\x00" + ref.Port))
 	b := &Listener{listener: l, node: n, instance: fmt.Sprintf("mesh-%x", id[:16]), serving: true, done: make(chan struct{})}
-	if _, err := b.register(ctx, false); err != nil {
-		_ = l.Close()
-		return nil, err
-	}
 	lease, err := b.register(ctx, true)
 	if err != nil {
 		_ = l.Close()
+		if b.generation > 0 {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), n.cfg.ConnectTimeout)
+			b.deregisterBestEffort(cleanupCtx, b.generation)
+			cancel()
+		}
 		return nil, err
 	}
 	bctx, cancel := context.WithCancel(n.ctx)
@@ -239,10 +240,12 @@ func (b *Listener) close(ctx context.Context) error {
 }
 
 func (b *Listener) deregisterBestEffort(ctx context.Context, generations ...uint64) {
+	var last uint64
 	for _, generation := range generations {
-		if generation == 0 {
+		if generation == 0 || generation == last {
 			continue
 		}
+		last = generation
 		for _, conn := range b.node.conns {
 			_, err := catalogv1.NewCatalogClient(conn).DeregisterEndpoint(ctx, &catalogv1.EndpointRequest{
 				NodeId:     b.node.nodeID,
@@ -251,7 +254,7 @@ func (b *Listener) deregisterBestEffort(ctx context.Context, generations ...uint
 				Generation: generation,
 			})
 			if err == nil {
-				break
+				return
 			}
 		}
 	}

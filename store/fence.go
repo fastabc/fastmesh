@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type fencedStore struct {
 	inner  ObjectStore
@@ -101,11 +104,14 @@ func (s fencedStore) check(ctx context.Context) error {
 		return ErrConflict
 	}
 	token := s.source()
+	if token.Name == "" || token.Holder == "" || token.Token <= 0 {
+		return ErrConflict
+	}
 	lease, err := s.leases.GetLease(ctx, token.Name)
 	if err != nil {
 		return err
 	}
-	if lease.Holder != token.Holder || lease.Token != token.Token {
+	if lease.Holder != token.Holder || lease.Token != token.Token || !lease.ExpiresAt.After(time.Now().UTC()) {
 		return &NotLeaderError{Hint: lease.LeaderHint}
 	}
 	return nil

@@ -118,6 +118,9 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	next := snapshot.Snapshot{Tenant: p.Tenant, NodeID: p.NodeID, Revision: snapshot.Revision(p.Hash)}
 	if current != nil {
 		next = *current
+		next.Tenant = p.Tenant
+		next.NodeID = p.NodeID
+		next.Revision = snapshot.Revision(p.Hash)
 	}
 	next.MeshPlan = &p
 	next.MeshPlanEnvelope = envelope

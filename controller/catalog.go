@@ -65,12 +65,39 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 		if json.Unmarshal(obj.Data, &record) != nil || record.Endpoint.Service != name {
 			continue
 		}
-		deleteErr := store.DeleteObjectIfVersion(ctx, c.objects, obj.Key, obj.ResourceVersion)
-		if deleteErr != nil && !errors.Is(deleteErr, store.ErrNotFound) && !errors.Is(deleteErr, store.ErrConflict) {
+		if deleteErr := c.deleteServiceEndpoint(ctx, obj.Key, name, obj.ResourceVersion); deleteErr != nil {
 			return deleteErr
 		}
 	}
 	return err
+}
+
+func (c *Controller) deleteServiceEndpoint(ctx context.Context, key store.ObjectKey, service string, version int64) error {
+	for range 8 {
+		err := store.DeleteObjectIfVersion(ctx, c.objects, key, version)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		if _, fenced := store.LeaderHint(err); fenced {
+			return err
+		}
+		latest, getErr := c.objects.GetObject(ctx, key)
+		if errors.Is(getErr, store.ErrNotFound) {
+			return nil
+		}
+		if getErr != nil {
+			return getErr
+		}
+		var record model.EndpointRecord
+		if json.Unmarshal(latest.Data, &record) != nil || record.Endpoint.Service != service {
+			return nil
+		}
+		version = latest.ResourceVersion
+	}
+	return store.ErrConflict
 }
 func (c *Controller) DeleteBindGrant(ctx context.Context, tenant, name string) error {
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.BindGrantKind, Name: name})

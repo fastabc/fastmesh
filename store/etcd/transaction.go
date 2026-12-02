@@ -34,19 +34,21 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 	}
 	var cmps []clientv3.Cmp
 	if token != nil {
-		if token.Name == "" || token.Holder == "" || token.Token == 0 {
+		if token.Name == "" || token.Holder == "" || token.Token <= 0 {
 			return store.ErrConflict
 		}
-		lease, revision, err := s.getLeaseWithRevision(ctx, s.leaseKey(token.Name))
-		if err != nil {
-			return err
-		}
-		if lease.Holder != token.Holder || lease.Token != token.Token {
-			return &store.NotLeaderError{Hint: lease.LeaderHint}
-		}
-		cmps = append(cmps, clientv3.Compare(clientv3.ModRevision(s.leaseKey(token.Name)), "=", revision), clientv3.Compare(clientv3.LeaseValue(s.leaseKey(token.Name)), "=", token.Token))
+		cmps = append(cmps, clientv3.Compare(clientv3.LeaseValue(s.leaseKey(token.Name)), "=", token.Token))
 	}
 	if len(changes) == 0 {
+		if token != nil {
+			lease, err := s.GetLease(ctx, token.Name)
+			if err != nil {
+				return err
+			}
+			if lease.Holder != token.Holder || lease.Token != token.Token {
+				return &store.NotLeaderError{Hint: lease.LeaderHint}
+			}
+		}
 		return nil
 	}
 	ops := make([]clientv3.Op, 0, len(changes))
@@ -70,6 +72,9 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 		return err
 	}
 	if !result.Succeeded {
+		if token != nil {
+			return s.conflictError(ctx, *token)
+		}
 		return store.ErrConflict
 	}
 	return nil

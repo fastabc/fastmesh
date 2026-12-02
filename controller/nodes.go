@@ -38,18 +38,36 @@ func (c *Controller) RevokeNode(ctx context.Context, id string) error {
 		}
 		return err
 	}
-	obj, err := c.objects.GetObject(ctx, model.NodeKey(id))
-	if err != nil {
-		return err
+	for range 8 {
+		obj, err := c.objects.GetObject(ctx, model.NodeKey(id))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var n model.Node
+		if err = json.Unmarshal(obj.Data, &n); err != nil {
+			return err
+		}
+		if n.Tenant == "" {
+			n.Tenant = model.DefaultTenant
+		}
+		if err = c.removeNodeEndpoints(ctx, n); err != nil {
+			return err
+		}
+		err = store.DeleteObjectIfVersion(ctx, c.objects, obj.Key, obj.ResourceVersion)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		if _, fenced := store.LeaderHint(err); fenced {
+			return err
+		}
 	}
-	var n model.Node
-	if err = json.Unmarshal(obj.Data, &n); err != nil {
-		return err
-	}
-	if err = c.removeNodeEndpoints(ctx, n); err != nil {
-		return err
-	}
-	return store.DeleteObjectIfVersion(ctx, c.objects, obj.Key, obj.ResourceVersion)
+	return store.ErrConflict
 }
 func (c *Controller) removeNodeEndpoints(ctx context.Context, n model.Node) error {
 	objects, err := c.objects.ListObjects(ctx, n.Tenant, model.EndpointKind)
@@ -109,14 +127,16 @@ func (c *Controller) expireNode(ctx context.Context, obj store.Object) error {
 	}
 	// Atomically disable only the expired version. A newer authenticated contact
 	// or operator update supersedes this scheduled task.
-	n = model.ApplyNodeIntent(n, model.IntentDisabled, nil)
-	var err error
-	obj.Data, err = json.Marshal(n)
-	if err != nil {
-		return err
-	}
-	if _, err = c.objects.PutObject(ctx, obj); err != nil {
-		return err
+	if n.Intent != model.IntentDisabled {
+		n = model.ApplyNodeIntent(n, model.IntentDisabled, nil)
+		var err error
+		obj.Data, err = json.Marshal(n)
+		if err != nil {
+			return err
+		}
+		if _, err = c.objects.PutObject(ctx, obj); err != nil {
+			return err
+		}
 	}
 	return c.RevokeNode(ctx, n.ID)
 }

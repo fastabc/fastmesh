@@ -34,5 +34,10 @@ func (c *Controller) reconcile(ctx context.Context) error {
 			return err
 		}
 	}
+	if c.enrollment != nil {
+		if err := c.enrollment.PruneExpired(ctx); err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
 	return nil
 }

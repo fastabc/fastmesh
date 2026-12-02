@@ -59,9 +59,7 @@ func (m *Manager) Deregister(ctx context.Context, session model.Session, service
 		if !record.RemovedAt.IsZero() || record.Endpoint.Generation != generation || generation == 0 {
 			return ErrGeneration
 		}
-		id := record.NodeID
-		*record = m.tombstone(record.Endpoint, now)
-		record.NodeID = id
+		*record = m.tombstone(record.NodeID, record.Endpoint, now)
 		return nil
 	})
 	return err

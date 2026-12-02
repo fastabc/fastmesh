@@ -195,10 +195,13 @@ func (s fencedObjectStore) fenceToken(ctx context.Context) (store.FenceToken, er
 	return token, nil
 }
 
-func (s fencedObjectStore) conflictError(ctx context.Context, token store.FenceToken) error {
+func (s *Store) conflictError(ctx context.Context, token store.FenceToken) error {
 	lease, err := s.GetLease(ctx, token.Name)
 	if err == nil && (lease.Holder != token.Holder || lease.Token != token.Token) {
 		return &store.NotLeaderError{Hint: lease.LeaderHint}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return &store.NotLeaderError{}
 	}
 	return store.ErrConflict
 }

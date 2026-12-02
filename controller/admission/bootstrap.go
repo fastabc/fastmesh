@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
@@ -70,8 +71,12 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 		if s.Region != "" {
 			node.ManagedLabels = map[string]string{label: s.Region}
 		}
+		capabilities := slices.Clone(req.GetCapabilities())
+		if !slices.Contains(capabilities, model.PlanCapability) {
+			capabilities = append(capabilities, model.PlanCapability)
+		}
 		node.Status = model.NodeStatus{
-			ReportedLabels: req.GetLabels(), ReportedCapabilities: req.GetCapabilities(),
+			ReportedLabels: req.GetLabels(), ReportedCapabilities: capabilities,
 			AgentVersion: req.GetAgentVersion(), Runtime: req.GetRuntime(), JoinedAt: s.now(), LastContact: s.now(),
 		}
 		return node, nil

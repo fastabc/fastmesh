@@ -307,12 +307,21 @@ func (s fencedObjectStore) DeleteObjectIfVersion(ctx context.Context, key store.
 			clientv3.Compare(clientv3.ModRevision(objectKey), "=", resourceVersion),
 		).
 		Then(clientv3.OpDelete(objectKey)).
+		Else(clientv3.OpGet(objectKey)).
 		Commit()
 	if err != nil {
 		return err
 	}
 	if !txn.Succeeded {
-		return s.conflictError(ctx, token)
+		err := s.conflictError(ctx, token)
+		var notLeader *store.NotLeaderError
+		if errors.As(err, &notLeader) {
+			return notLeader
+		}
+		if len(txn.Responses) > 0 && len(txn.Responses[0].GetResponseRange().GetKvs()) == 0 {
+			return store.ErrNotFound
+		}
+		return err
 	}
 	if len(txn.Responses) == 0 || txn.Responses[0].GetResponseDeleteRange().GetDeleted() == 0 {
 		return store.ErrNotFound

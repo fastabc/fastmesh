@@ -234,7 +234,7 @@ func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Reque
 		}
 		node := model.Node{
 			ID: "node-" + hex.EncodeToString(id[:]), Name: identity.NodeName, Tenant: tok.Tenant,
-			SpiffeID: identity.WorkloadID, Intent: model.IntentActive,
+			SpiffeID: identity.WorkloadID, Ephemeral: tok.Ephemeral, Intent: model.IntentActive,
 			Status: model.NodeStatus{JoinedAt: now, LastContact: now, ReportedCapabilities: capabilities,
 				ReportedLabels: req.Labels, AgentVersion: req.AgentVersion, Runtime: req.Runtime},
 		}

@@ -68,10 +68,13 @@ func New(leases store.LeaseStore, cfg Config) *Elector {
 
 // TryAcquire attempts to become active.
 func (e *Elector) TryAcquire(ctx context.Context) (bool, error) {
+	e.mu.RLock()
+	advertise := e.cfg.Advertise
+	e.mu.RUnlock()
 	lease, ok, err := e.leases.AcquireLease(ctx, store.LeaseRequest{
 		Name:       e.cfg.LeaseName,
 		Holder:     e.cfg.Holder,
-		LeaderHint: e.cfg.Advertise,
+		LeaderHint: advertise,
 		TTL:        e.cfg.TTL,
 		Now:        e.cfg.Clock(),
 	})
@@ -90,6 +93,7 @@ func (e *Elector) Renew(ctx context.Context) (bool, error) {
 	e.mu.RLock()
 	active := e.active
 	token := e.lease.Token
+	advertise := e.cfg.Advertise
 	e.mu.RUnlock()
 	if !active {
 		return false, nil
@@ -97,7 +101,7 @@ func (e *Elector) Renew(ctx context.Context) (bool, error) {
 	lease, ok, err := e.leases.RenewLease(ctx, store.LeaseRequest{
 		Name:       e.cfg.LeaseName,
 		Holder:     e.cfg.Holder,
-		LeaderHint: e.cfg.Advertise,
+		LeaderHint: advertise,
 		Token:      token,
 		TTL:        e.cfg.TTL,
 		Now:        e.cfg.Clock(),

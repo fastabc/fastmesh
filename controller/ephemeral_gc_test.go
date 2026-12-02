@@ -72,7 +72,7 @@ func TestEphemeralGCAndNodeEndpointOwnership(t *testing.T) {
 	}
 }
 
-func TestFollowerContactSupersedesScheduledEphemeralExpiry(t *testing.T) {
+func TestFollowerReadSessionDoesNotWriteAndLeaderContactSupersedesExpiry(t *testing.T) {
 	ctx := context.Background()
 	s := memory.New()
 	cfg := Config{ID: "leader", Objects: s, Leases: s, DevInsecure: true, EphemeralTTL: time.Second}
@@ -97,11 +97,23 @@ func TestFollowerContactSupersedesScheduledEphemeralExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Follower read-only session must never perform unfenced writes.
 	if _, err := follower.admission.AuthorizeReadSession(ctx, n.ID, n.Tenant); err != nil {
 		t.Fatal(err)
 	}
+	afterFollower, err := s.GetObject(ctx, old.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterFollower.ResourceVersion != old.ResourceVersion {
+		t.Fatalf("follower read session mutated store: version %d -> %d", old.ResourceVersion, afterFollower.ResourceVersion)
+	}
+	// Leader session updates LastContact via fenced store and supersedes stale expiry.
+	if _, err := leader.admission.AuthorizeSession(ctx, n.ID, n.Tenant); err != nil {
+		t.Fatal(err)
+	}
 	if err := leader.expireNode(ctx, old); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("old expiry did not lose CAS to contact: %v", err)
+		t.Fatalf("old expiry did not lose CAS to leader contact: %v", err)
 	}
 	current, err := s.GetObject(ctx, old.Key)
 	if err != nil {
@@ -111,6 +123,6 @@ func TestFollowerContactSupersedesScheduledEphemeralExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if time.Since(n.Status.LastContact) > time.Second || n.Intent != "active" {
-		t.Fatal("follower contact did not preserve live enrollment")
+		t.Fatal("leader contact did not preserve live enrollment")
 	}
 }

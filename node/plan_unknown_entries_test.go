@@ -70,8 +70,8 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	if !dataplane.AllowedInbound(serving, ServiceRef{Service: "payments", Port: "api"}, controllerIDToID(controllerID), false, nil) {
 		t.Fatal("valid sibling denied")
 	}
-	if len(pipeline.Snapshot().MeshPlan.Inbound) != 3 || pipeline.Snapshot().MeshPlan.Hash != p.Hash {
-		t.Fatal("signed journal input was filtered")
+	if len(pipeline.Snapshot().MeshPlan.Inbound) != 2 || pipeline.Snapshot().MeshPlan.Hash != p.Hash || string(pipeline.Snapshot().MeshPlanEnvelope.Body) != string(body) {
+		t.Fatal("signed journal envelope was altered or unknown protocol was not filtered")
 	}
 	restoredRuntime := dataplane.New(identity, time.Second)
 	restored := apply.NewPipeline(apply.NewHolder(), st)

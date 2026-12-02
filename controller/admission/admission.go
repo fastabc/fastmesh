@@ -36,7 +36,6 @@ func peerSVID(ctx context.Context) (string, *x509.Certificate, error) {
 
 type Admission struct {
 	Objects         store.ObjectStore
-	ContactObjects  store.ObjectStore
 	ContactInterval time.Duration
 	DevInsecure     bool
 	Region          string
@@ -62,9 +61,9 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 	var node model.Node
 	if s.DevInsecure {
 		var err error
-		node, err = s.readNode(ctx, nodeID)
+		node, err = s.readDevNode(ctx, nodeID, requestedTenant)
 		if err != nil {
-			return node, err
+			return node, storeToGRPCError(err)
 		}
 	} else {
 		id, cert, err := peerSVID(ctx)
@@ -73,7 +72,10 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 		}
 		obj, err := s.Objects.GetObject(ctx, model.NodeKey(nodeID))
 		if err != nil {
-			return node, status.Error(codes.PermissionDenied, "node is not enrolled")
+			if errors.Is(err, store.ErrNotFound) {
+				return node, status.Error(codes.PermissionDenied, "node is not enrolled")
+			}
+			return node, storeToGRPCError(err)
 		}
 		if err := json.Unmarshal(obj.Data, &node); err != nil {
 			return node, status.Error(codes.Internal, "invalid node registration")
@@ -96,56 +98,71 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 	if err := s.verifyRegion(node); err != nil {
 		return node, err
 	}
-	if node.Ephemeral && (s.ContactObjects != nil || !readOnly) {
-		objects := s.ContactObjects
-		if objects == nil {
-			objects = s.Objects
-		}
-		interval := s.ContactInterval
-		if interval <= 0 {
-			interval = time.Second
-		}
-		now := time.Now().UTC()
-		if now.Sub(node.Status.LastContact) >= interval {
-			for range 8 {
-				obj, err := objects.GetObject(ctx, model.NodeKey(nodeID))
-				if err != nil {
-					return node, err
-				}
-				var current model.Node
-				if err = json.Unmarshal(obj.Data, &current); err != nil {
-					return node, err
-				}
-				if current.Intent == model.IntentDisabled {
-					return node, status.Error(codes.PermissionDenied, "node is disabled")
-				}
-				reported := current.Status
-				reported.LastContact = now
-				_, err = store.PutStatusIfVersion(ctx, objects, model.NodeStatusOwner, obj.Key, obj.ResourceVersion, reported)
-				if errors.Is(err, store.ErrConflict) {
-					continue
-				}
-				if err != nil {
-					return node, err
-				}
-				break
-			}
+	if node.Ephemeral && !readOnly {
+		if err := s.recordLastContact(ctx, nodeID, node.Status.LastContact); err != nil {
+			return node, err
 		}
 	}
 	return node, nil
 }
 
-func (s *Admission) readNode(ctx context.Context, nodeID string) (model.Node, error) {
+func (s *Admission) recordLastContact(ctx context.Context, nodeID string, lastContact time.Time) error {
+	interval := s.ContactInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	now := time.Now().UTC()
+	if now.Sub(lastContact) < interval {
+		return nil
+	}
+	for range 8 {
+		obj, err := s.Objects.GetObject(ctx, model.NodeKey(nodeID))
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return status.Error(codes.PermissionDenied, "node is not enrolled")
+			}
+			return nil
+		}
+		var current model.Node
+		if err = json.Unmarshal(obj.Data, &current); err != nil {
+			return status.Error(codes.Internal, "invalid node registration")
+		}
+		if current.Intent == model.IntentDisabled {
+			return status.Error(codes.PermissionDenied, "node is disabled")
+		}
+		reported := current.Status
+		reported.LastContact = now
+		_, err = store.PutStatusIfVersion(ctx, s.Objects, model.NodeStatusOwner, obj.Key, obj.ResourceVersion, reported)
+		if errors.Is(err, store.ErrConflict) {
+			if _, fenced := store.LeaderHint(err); fenced {
+				return nil
+			}
+			continue
+		}
+		return nil
+	}
+	return nil
+}
+
+func (s *Admission) readDevNode(ctx context.Context, nodeID, requestedTenant string) (model.Node, error) {
 	obj, err := s.Objects.GetObject(ctx, model.NodeKey(nodeID))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return model.Node{ID: nodeID, Intent: model.IntentActive}, nil
+			tenant := requestedTenant
+			if tenant == "" {
+				tenant = model.DefaultTenant
+			}
+			var labels map[string]string
+			if s.Region != "" {
+				labels = map[string]string{s.cellLabel(): s.Region}
+			}
+			return model.Node{ID: nodeID, Tenant: tenant, ManagedLabels: labels, Intent: model.IntentActive}, nil
 		}
 		return model.Node{}, err
 	}
 	var node model.Node
 	if err := json.Unmarshal(obj.Data, &node); err != nil {
-		return model.Node{}, err
+		return model.Node{}, status.Error(codes.Internal, "invalid node registration")
 	}
 	if node.ID == "" {
 		node.ID = nodeID
@@ -154,6 +171,23 @@ func (s *Admission) readNode(ctx context.Context, nodeID string) (model.Node, er
 		node.Intent = model.IntentActive
 	}
 	return node, nil
+}
+
+func storeToGRPCError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, err.Error())
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, err.Error())
+	default:
+		return status.Error(codes.Unavailable, err.Error())
+	}
 }
 
 func (s *Admission) verifyRegion(node model.Node) error {

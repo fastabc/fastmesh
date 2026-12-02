@@ -62,8 +62,9 @@ func (n *Node) ServeHTTP(ctx context.Context, service ServiceRef, handler http.H
 }
 
 // HTTPClient is scoped to service; both HTTP and HTTPS URLs use authenticated
-// mesh connections. Pass WithHTTPVersion to construct a pooled client before a
-// plan arrives and enforce the declared port protocol on each request.
+// mesh connections. HTTPAuto dynamically selects HTTP/1.1 or h2c from the
+// active plan on each request and rejects non-HTTP/gRPC ports. Pass
+// WithHTTPVersion to pin HTTP/1.1 or h2c explicitly.
 // The caller owns the standard transport's idle lifecycle.
 func (n *Node) HTTPClient(service ServiceRef, opts ...HTTPClientOption) *http.Client {
 	var cfg httpClientConfig
@@ -72,46 +73,31 @@ func (n *Node) HTTPClient(service ServiceRef, opts ...HTTPClientOption) *http.Cl
 			opt(&cfg)
 		}
 	}
-	if cfg.version != HTTPAuto {
-		protocol, ok := httpVersionProtocol(cfg.version)
-		if !ok {
-			return &http.Client{Transport: errRoundTripper{err: ErrProtocolMismatch}}
-		}
-		transport := n.httpTransport(service, protocol)
-		return &http.Client{Transport: &protocolTransport{Transport: transport, node: n, ref: service, protocol: protocol}}
+	if cfg.version != HTTPAuto && cfg.version != HTTP1 && cfg.version != HTTP2 {
+		return &http.Client{Transport: errRoundTripper{err: ErrProtocolMismatch}}
 	}
-	protocol := model.ProtocolHTTP
-	if p := n.runtime.CurrentPlan(); p != nil {
-		if out := n.runtime.Outbound(p, service); out != nil && out.Port.Protocol == model.ProtocolGRPC {
-			protocol = model.ProtocolGRPC
-		}
-	}
-	return &http.Client{Transport: n.httpTransport(service, protocol)}
-}
-
-func httpVersionProtocol(v HTTPVersion) (string, bool) {
-	switch v {
-	case HTTP1:
-		return model.ProtocolHTTP, true
-	case HTTP2:
-		return model.ProtocolGRPC, true
-	default:
-		return "", false
-	}
+	return &http.Client{Transport: &autoTransport{
+		node: n,
+		ref:  service,
+		ver:  cfg.version,
+		h1:   n.httpTransport(service, model.ProtocolHTTP),
+		h2:   n.httpTransport(service, model.ProtocolGRPC),
+	}}
 }
 
 type errRoundTripper struct{ err error }
 
 func (e errRoundTripper) RoundTrip(*http.Request) (*http.Response, error) { return nil, e.err }
 
-type protocolTransport struct {
-	*http.Transport
-	node     *Node
-	ref      ServiceRef
-	protocol string
+type autoTransport struct {
+	node *Node
+	ref  ServiceRef
+	ver  HTTPVersion
+	h1   *http.Transport
+	h2   *http.Transport
 }
 
-func (t *protocolTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	p := t.node.runtime.CurrentPlan()
 	if !dataplane.Fresh(p) {
 		return nil, ErrPlanUnavailable
@@ -120,10 +106,25 @@ func (t *protocolTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if out == nil {
 		return nil, ErrServiceUnavailable
 	}
-	if out.Port.Protocol != t.protocol {
+	switch out.Port.Protocol {
+	case model.ProtocolHTTP:
+		if t.ver == HTTP2 {
+			return nil, ErrProtocolMismatch
+		}
+		return t.h1.RoundTrip(req)
+	case model.ProtocolGRPC:
+		if t.ver == HTTP1 {
+			return nil, ErrProtocolMismatch
+		}
+		return t.h2.RoundTrip(req)
+	default:
 		return nil, ErrProtocolMismatch
 	}
-	return t.Transport.RoundTrip(req)
+}
+
+func (t *autoTransport) CloseIdleConnections() {
+	t.h1.CloseIdleConnections()
+	t.h2.CloseIdleConnections()
 }
 
 func (n *Node) httpTransport(ref ServiceRef, protocol string) *http.Transport {

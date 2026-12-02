@@ -49,7 +49,7 @@ func (m *Manager) ExpireObject(ctx context.Context, obj store.Object) error {
 	if now.Before(record.Endpoint.LeaseExpiresAt) && allowed && serviceErr == nil {
 		return nil
 	}
-	record = m.tombstone(record.Endpoint, now)
+	record = m.tombstone(record.NodeID, record.Endpoint, now)
 	current.Data, err = json.Marshal(record)
 	if err != nil {
 		return err
