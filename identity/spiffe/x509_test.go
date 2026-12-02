@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func TestX509SVIDFromCertificates(t *testing.T) {
@@ -22,7 +24,7 @@ func TestX509SVIDFromCertificates(t *testing.T) {
 	roots.AddCert(rootCert)
 
 	svid, err := X509SVIDFromCertificates([]*x509.Certificate{leafCert}, leafKey, VerifyOptions{
-		TrustDomain: "example.org",
+		TrustDomain: spiffeid.RequireTrustDomainFromString("example.org"),
 		Roots:       roots,
 		CurrentTime: time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC),
 	})
@@ -58,7 +60,7 @@ func TestX509SVIDRejectsTrustDomainMismatch(t *testing.T) {
 
 	rootCert, rootKey := mustRoot(t)
 	leafCert, leafKey := mustLeaf(t, rootCert, rootKey, "spiffe://example.org/example/controller/a")
-	_, err := X509SVIDFromCertificates([]*x509.Certificate{leafCert}, leafKey, VerifyOptions{TrustDomain: "other.org"})
+	_, err := X509SVIDFromCertificates([]*x509.Certificate{leafCert}, leafKey, VerifyOptions{TrustDomain: spiffeid.RequireTrustDomainFromString("other.org")})
 	if !errors.Is(err, ErrTrustDomainMismatch) {
 		t.Fatalf("err=%v want ErrTrustDomainMismatch", err)
 	}

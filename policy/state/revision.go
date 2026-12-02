@@ -16,13 +16,27 @@ func (s *Store) InputRevision() (int64, error) {
 }
 
 func (s *Store) loadInputRevision() (int64, error) {
-	journal, err := s.loadApplyJournalEnvelope()
-	if err == nil && journal.Decision == ApplyDecisionCommitted {
-		return journal.Target.InputRevision, nil
+	if s.persisted != nil {
+		if s.persisted.Decision == ApplyDecisionCommitted {
+			return s.persisted.PendingInputRevision, nil
+		}
+		return s.persisted.LastGoodInputRevision, nil
 	}
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	st, err := s.loadPersistedState()
+	if err == nil {
+		s.persisted = &st
+		if st.Decision == ApplyDecisionCommitted {
+			return st.PendingInputRevision, nil
+		}
+		return st.LastGoodInputRevision, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
 		return 0, err
 	}
+	return s.loadLegacyInputRevision()
+}
+
+func (s *Store) loadLegacyInputRevision() (int64, error) {
 	f, err := os.Open(filepath.Join(s.dir, snapshotFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil

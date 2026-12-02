@@ -24,13 +24,11 @@ func (r *Runtime) admit(c *Conn) error {
 	}
 	if c.outbound {
 		live := false
-		for _, out := range p.Outbound {
-			if out.Service != c.ref.Service || out.Port.Name != c.ref.Port {
-				continue
-			}
+		if out := r.outbound(p, c.ref); out != nil {
 			for _, endpoint := range out.Endpoints {
 				if endpoint.Owner == c.peer && endpoint.InstanceID == c.endpoint.InstanceID && endpoint.Address == c.endpoint.Address && time.Now().Before(endpoint.LeaseExpiresAt) && (endpoint.Serving && (!endpoint.Terminating || allTerminating(out.Endpoints))) {
 					live = true
+					break
 				}
 			}
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
@@ -12,13 +14,13 @@ import (
 	"github.com/fastabc/fastmesh/store"
 )
 
-func (m *Manager) updateEndpoint(ctx context.Context, session model.Session, service, instance string, change func(*model.EndpointRecord, model.Service, time.Time) error) (model.Endpoint, error) {
+func (m *Manager) updateEndpoint(ctx context.Context, session nodesession.Session, service, instance string, change func(*model.EndpointRecord, model.Service, time.Time) error) (model.Endpoint, error) {
 	if !model.ExactName(session.Tenant) || !model.ExactName(service) || !model.ExactName(instance) || session.NodeID == "" || session.Workload.IsZero() {
 		return model.Endpoint{}, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.rpcDeadline())
 	defer cancel()
-	key := model.EndpointKey(session.Tenant, service, session.Workload, instance)
+	key := storekeys.Endpoint(session.Tenant, service, session.Workload, instance)
 	for attempt := 0; attempt < 8; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return model.Endpoint{}, err

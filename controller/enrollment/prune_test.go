@@ -15,6 +15,7 @@ import (
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func TestManagedTokenEphemeralAndPruneExpired(t *testing.T) {
@@ -58,7 +59,7 @@ func TestManagedTokenEphemeralAndPruneExpired(t *testing.T) {
 				ID:        "node-ephemeral-1",
 				Name:      identity.NodeName,
 				Tenant:    tok.Tenant,
-				SpiffeID:  identity.WorkloadID,
+				Workload:  spiffeid.RequireFromString(identity.WorkloadID),
 				Ephemeral: tok.Ephemeral,
 				Intent:    model.IntentActive,
 			}, nil

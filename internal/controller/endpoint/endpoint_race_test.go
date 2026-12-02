@@ -3,6 +3,7 @@ package endpoint_test
 import (
 	"context"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"sync"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestInFlightRenewalCannotOverwriteNewGeneration(t *testing.T) {
 	if _, err := current.Register(ctx, session, next); err != nil {
 		t.Fatal(err)
 	}
-	key := model.EndpointKey(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
 	before, err := backing.GetObject(ctx, key)
 	if err != nil {
 		t.Fatal(err)

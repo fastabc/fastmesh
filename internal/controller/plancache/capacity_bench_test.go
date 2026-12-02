@@ -3,6 +3,7 @@ package plancache
 import (
 	"context"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"runtime"
 	"sync"
 	"testing"
@@ -26,7 +27,7 @@ func BenchmarkCacheCapacity(b *testing.B) {
 				var wg sync.WaitGroup
 				for i := range 32 {
 					wg.Go(func() {
-						recipient := model.Session{Tenant: s.Tenant, NodeID: fmt.Sprint(i), Workload: f.owner}
+						recipient := nodesession.Session{Tenant: s.Tenant, NodeID: fmt.Sprint(i), Workload: f.owner}
 						for range 2 {
 							if _, _, err := c.Resource(context.Background(), s, recipient, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 								b.Error(err)

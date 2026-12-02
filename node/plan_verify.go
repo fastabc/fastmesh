@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/verify"
-	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func (n *Node) verifier(ctx context.Context) (verify.SnapshotVerifier, error) {
@@ -19,13 +19,23 @@ func (n *Node) verifier(ctx context.Context) (verify.SnapshotVerifier, error) {
 	if err != nil {
 		return verify.SnapshotVerifier{}, err
 	}
-	if svid.ID.String() != n.runtime.Recipient().Workload.String() {
+	if svid.ID != n.runtime.Recipient().Workload {
 		return verify.SnapshotVerifier{}, ErrDenied
 	}
 	return v, nil
 }
 
 func (n *Node) snapshotVerifier(ctx context.Context) (verify.SnapshotVerifier, spiffe.SVID, error) {
+	if err := ctx.Err(); err != nil {
+		return verify.SnapshotVerifier{}, spiffe.SVID{}, err
+	}
+	if n.x509Source != nil {
+		roots, svid, err := n.x509Source.BundlePool()
+		if err != nil {
+			return verify.SnapshotVerifier{}, spiffe.SVID{}, err
+		}
+		return verify.SnapshotVerifier{Roots: roots, TrustDomain: svid.ID.TrustDomain(), AllowedControllerIDs: n.cfg.AllowedControllerIDs}, svid, nil
+	}
 	svid, err := n.cfg.Identity.GetSVID(ctx)
 	if err != nil {
 		return verify.SnapshotVerifier{}, spiffe.SVID{}, err
@@ -34,7 +44,7 @@ func (n *Node) snapshotVerifier(ctx context.Context) (verify.SnapshotVerifier, s
 	if err != nil {
 		return verify.SnapshotVerifier{}, spiffe.SVID{}, err
 	}
-	return verify.SnapshotVerifier{Roots: roots, TrustDomain: svid.ID.TrustDomain, AllowedControllerIDs: n.cfg.AllowedControllerIDs}, svid, nil
+	return verify.SnapshotVerifier{Roots: roots, TrustDomain: svid.ID.TrustDomain(), AllowedControllerIDs: n.cfg.AllowedControllerIDs}, svid, nil
 }
 
 // verifyStoredPlan reconstructs execution state from the authenticated input,
@@ -66,15 +76,14 @@ func (n *Node) verifyStoredPlan(ctx context.Context, snap *snapshot.Snapshot) (*
 	if err != nil {
 		return nil, err
 	}
-	workload, err := spiffeid.FromString(svid.ID.String())
-	if err != nil {
-		return nil, err
+	if svid.ID.IsZero() {
+		return nil, spiffe.ErrInvalidSVID
 	}
 	highWater, err := n.state.InputRevision()
 	if err != nil {
 		return nil, err
 	}
-	recipient := model.Session{Tenant: n.cfg.Tenant, NodeID: id, Workload: workload}
+	recipient := nodesession.Session{Tenant: n.cfg.Tenant, NodeID: id, Workload: svid.ID}
 	// Expired input can be restored without admitting new connections. Check
 	// every other header invariant while preserving its original deadline.
 	if err := verify.PlanRecipient(p, recipient, highWater, p.NotAfter.Add(-time.Nanosecond)); err != nil {

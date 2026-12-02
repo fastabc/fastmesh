@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,7 +18,7 @@ import (
 func TestFailedCompileCanRetryFromObserver(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	s := snapshots[0]
-	recipient := model.Session{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := nodesession.Session{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
 	var cache Cache
 	done := make(chan error, 1)
 	go func() {
@@ -54,7 +56,7 @@ func TestConcurrentColdRecipientsShareEachProjection(t *testing.T) {
 			<-start
 			s := snapshots[i%2]
 			typeURL := model.PlanTypeURL
-			_, p, err := cache.Resource(context.Background(), s, model.Session{Tenant: s.Tenant, NodeID: fmt.Sprintf("node-%d", i%4), Workload: f.owner}, typeURL, f.now, time.Minute, func(time.Duration, error) { compiles.Add(1) })
+			_, p, err := cache.Resource(context.Background(), s, nodesession.Session{Tenant: s.Tenant, NodeID: fmt.Sprintf("node-%d", i%4), Workload: f.owner}, typeURL, f.now, time.Minute, func(time.Duration, error) { compiles.Add(1) })
 			if err == nil && (!p.Valid() || len(p.Outbound) != 100 || !p.IsCurrent()) {
 				err = model.ErrInvalid
 			}
@@ -77,7 +79,7 @@ func TestConcurrentColdRecipientsShareEachProjection(t *testing.T) {
 func TestCompileObserverCanReenterSameCacheEntry(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	s := snapshots[0]
-	recipient := model.Session{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := nodesession.Session{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
 	var cache Cache
 	done := make(chan error, 1)
 	go func() {
@@ -102,7 +104,7 @@ func TestCompileObserverCanReenterSameCacheEntry(t *testing.T) {
 func TestConcurrentRecipientCompilesOnceAndObserverDoesNotBlockPeers(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 2, 100)
 	s := snapshots[0]
-	recipient := model.Session{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := nodesession.Session{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
 	var cache Cache
 	var compiles atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
@@ -133,7 +135,7 @@ func TestConcurrentRecipientCompilesOnceAndObserverDoesNotBlockPeers(t *testing.
 		})
 	}
 	wg.Go(func() {
-		_, _, err := cache.Resource(context.Background(), snapshots[1], model.Session{Tenant: snapshots[1].Tenant, NodeID: "other", Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
+		_, _, err := cache.Resource(context.Background(), snapshots[1], nodesession.Session{Tenant: snapshots[1].Tenant, NodeID: "other", Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
 		errs <- err
 	})
 	done := make(chan struct{})
@@ -157,13 +159,13 @@ func TestConcurrentRecipientCompilesOnceAndObserverDoesNotBlockPeers(t *testing.
 func TestOldSnapshotCannotDisplaceNewLeaseOrRevokedCache(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	old := snapshots[0]
-	recipient := model.Session{Tenant: old.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := nodesession.Session{Tenant: old.Tenant, NodeID: "node", Workload: f.owner}
 	var cache Cache
 	compiles := 0
 	record := func(time.Duration, error) { compiles++ }
 	e := f.endpoint(old.Tenant, "service-0")
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	revision := f.put(e.Tenant, model.EndpointKind, model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
 	current := f.capture(e.Tenant, revision)
 	for _, revoke := range []bool{false, true} {
 		if revoke {

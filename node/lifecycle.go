@@ -3,9 +3,11 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
@@ -170,7 +172,7 @@ func (n *Node) enroll(ctx context.Context, workload spiffeid.ID, opts []grpc.Dia
 	}
 	return nil
 }
-func (n *Node) newControlConfig(recipient model.Session, ready chan<- struct{}) (control.Config, error) {
+func (n *Node) newControlConfig(recipient nodesession.Session, ready chan<- struct{}) (control.Config, error) {
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: recipient, Pipeline: n.pipeline, Verifier: n.verifier, HighWater: n.state.InputRevision})
 	if err != nil {
 		return control.Config{}, err
@@ -230,22 +232,22 @@ func (n *Node) awaitUsablePlan(ready <-chan struct{}) error {
 	return nil
 }
 
-func (n *Node) prepareSession() (model.Session, error) {
+func (n *Node) prepareSession() (nodesession.Session, error) {
 	svid, err := n.cfg.Identity.GetSVID(n.ctx)
 	if err != nil {
-		return model.Session{}, err
+		return nodesession.Session{}, err
 	}
-	workload, err := spiffeid.FromString(svid.ID.String())
-	if err != nil {
-		return model.Session{}, err
+	workload := svid.ID
+	if workload.IsZero() {
+		return nodesession.Session{}, spiffe.ErrInvalidSVID
 	}
 	opts, err := n.dialOptions(n.ctx)
 	if err != nil {
-		return model.Session{}, err
+		return nodesession.Session{}, err
 	}
 	conns, err := n.openControllers(n.cfg.ControllerAddrs, opts)
 	if err != nil {
-		return model.Session{}, err
+		return nodesession.Session{}, err
 	}
 	n.conns = conns
 	loadedID, loadErr := n.state.LoadNodeID()
@@ -254,15 +256,15 @@ func (n *Node) prepareSession() (model.Session, error) {
 	n.mu.Unlock()
 	if errors.Is(loadErr, state.ErrNotFound) {
 		if err = n.enroll(n.ctx, workload, opts); err != nil {
-			return model.Session{}, err
+			return nodesession.Session{}, err
 		}
 	} else if loadErr != nil {
-		return model.Session{}, loadErr
+		return nodesession.Session{}, loadErr
 	}
-	recipient := model.Session{Tenant: n.cfg.Tenant, NodeID: n.nodeID, Workload: workload}
+	recipient := nodesession.Session{Tenant: n.cfg.Tenant, NodeID: n.nodeID, Workload: workload}
 	n.runtime.SetRecipient(recipient)
 	if _, err := n.pipeline.Restore(); err != nil {
-		return model.Session{}, err
+		return nodesession.Session{}, err
 	}
 
 	return recipient, nil

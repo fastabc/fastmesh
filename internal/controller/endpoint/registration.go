@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net/netip"
 	"time"
 
@@ -16,7 +17,7 @@ type Registration struct {
 	Serving, Terminating      bool
 }
 
-func (m *Manager) Register(ctx context.Context, session model.Session, req Registration) (model.Endpoint, error) {
+func (m *Manager) Register(ctx context.Context, session nodesession.Session, req Registration) (model.Endpoint, error) {
 	req.Serving = req.Serving || req.Ready
 	req.Ready = req.Serving && !req.Terminating
 	if !model.ExactName(req.InstanceID) || req.Generation == 0 || !req.Address.IsValid() || req.Address.Addr().IsUnspecified() || req.Address.Addr().IsMulticast() || req.Address.Port() == 0 {
@@ -41,7 +42,7 @@ func (m *Manager) Register(ctx context.Context, session model.Session, req Regis
 	})
 }
 
-func (m *Manager) Renew(ctx context.Context, session model.Session, service, instance string, generation uint64) (model.Endpoint, error) {
+func (m *Manager) Renew(ctx context.Context, session nodesession.Session, service, instance string, generation uint64) (model.Endpoint, error) {
 	return m.updateEndpoint(ctx, session, service, instance, func(record *model.EndpointRecord, spec model.Service, now time.Time) error {
 		if !record.RemovedAt.IsZero() || record.Endpoint.Generation != generation || !now.Before(record.Endpoint.LeaseExpiresAt) {
 			return ErrGeneration
@@ -54,7 +55,7 @@ func (m *Manager) Renew(ctx context.Context, session model.Session, service, ins
 	})
 }
 
-func (m *Manager) Deregister(ctx context.Context, session model.Session, service, instance string, generation uint64) error {
+func (m *Manager) Deregister(ctx context.Context, session nodesession.Session, service, instance string, generation uint64) error {
 	_, err := m.updateEndpoint(ctx, session, service, instance, func(record *model.EndpointRecord, _ model.Service, now time.Time) error {
 		if !record.RemovedAt.IsZero() || record.Endpoint.Generation != generation || generation == 0 {
 			return ErrGeneration
@@ -65,7 +66,7 @@ func (m *Manager) Deregister(ctx context.Context, session model.Session, service
 	return err
 }
 
-func (m *Manager) SetServing(ctx context.Context, session model.Session, service, instance string, generation uint64, serving bool) (model.Endpoint, error) {
+func (m *Manager) SetServing(ctx context.Context, session nodesession.Session, service, instance string, generation uint64, serving bool) (model.Endpoint, error) {
 	return m.updateEndpoint(ctx, session, service, instance, func(r *model.EndpointRecord, _ model.Service, now time.Time) error {
 		if !r.RemovedAt.IsZero() || r.Endpoint.Generation != generation || !now.Before(r.Endpoint.LeaseExpiresAt) || r.Endpoint.Terminating {
 			return ErrGeneration

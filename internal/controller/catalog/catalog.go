@@ -3,6 +3,7 @@ package catalog
 import (
 	"bytes"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"log/slog"
 	"reflect"
 	"sort"
@@ -189,7 +190,7 @@ func DecodeEndpoint(obj store.Object) (model.EndpointRecord, error) {
 		return record, err
 	}
 	e := record.Endpoint
-	if !model.ExactName(e.Tenant) || !model.ExactName(e.Service) || !model.ExactName(e.InstanceID) || e.Owner.IsZero() || e.Generation == 0 || obj.Key != model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID) {
+	if !model.ExactName(e.Tenant) || !model.ExactName(e.Service) || !model.ExactName(e.InstanceID) || e.Owner.IsZero() || e.Generation == 0 || obj.Key != storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID) {
 		return record, model.ErrInvalid
 	}
 	if !record.RemovedAt.IsZero() {

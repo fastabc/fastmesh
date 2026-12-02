@@ -34,7 +34,7 @@ func TestDecodePlanBodyIsolatesUnknownL7RuleAndRejectsDuplicateServicePort(t *te
 	p.Hash = p.ContentHash()
 
 	// Inject a second allow rule with an unknown future L7 field ("headers") on the same port.
-	rawWire, err := json.Marshal(p.Wire())
+	rawWire, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
 		t.Fatal(err)
 	}

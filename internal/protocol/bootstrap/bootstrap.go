@@ -9,7 +9,7 @@ import (
 	"encoding/hex"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 const MaxRequestSize = 16 << 10
@@ -42,9 +42,9 @@ func KeyID(spki []byte) string {
 
 // VerifyChain binds a mesh leaf to a key and trust domain. A mesh workload
 // uses its SVID as both client and server.
-func VerifyChain(chain, bundle [][]byte, key crypto.PublicKey, domain string) (*x509.Certificate, string, error) {
+func VerifyChain(chain, bundle [][]byte, key crypto.PublicKey, domain string) (*x509.Certificate, spiffeid.ID, error) {
 	if len(chain) == 0 || len(chain) > 8 || len(bundle) > 32 {
-		return nil, "", spiffe.ErrInvalidSVID
+		return nil, spiffeid.ID{}, spiffe.ErrInvalidSVID
 	}
 	total := 0
 	for _, certs := range [][][]byte{chain, bundle} {
@@ -53,36 +53,31 @@ func VerifyChain(chain, bundle [][]byte, key crypto.PublicKey, domain string) (*
 		}
 	}
 	if total > MaxResponseSize/2 {
-		return nil, "", spiffe.ErrInvalidSVID
+		return nil, spiffeid.ID{}, spiffe.ErrInvalidSVID
 	}
-	leaf, err := x509.ParseCertificate(chain[0])
+	td, err := spiffeid.TrustDomainFromString(domain)
 	if err != nil {
-		return nil, "", err
+		return nil, spiffeid.ID{}, spiffe.ErrInvalidSVID
 	}
-	id, err := x509svid.IDFromCert(leaf)
-	if err != nil || id.TrustDomain().String() != domain {
-		return nil, "", spiffe.ErrInvalidSVID
+	certs, err := spiffe.ParseCertChain(chain)
+	if err != nil {
+		return nil, spiffeid.ID{}, err
 	}
 	expected, err := x509.MarshalPKIXPublicKey(key)
-	if err != nil || !bytes.Equal(leaf.RawSubjectPublicKeyInfo, expected) {
-		return nil, "", spiffe.ErrInvalidSVID
+	if err != nil || !bytes.Equal(certs[0].RawSubjectPublicKeyInfo, expected) {
+		return nil, spiffeid.ID{}, spiffe.ErrInvalidSVID
 	}
 	roots, err := spiffe.BundlePool(spiffe.SVID{Bundle: bundle})
 	if err != nil {
-		return nil, "", err
+		return nil, spiffeid.ID{}, err
 	}
-	intermediates := x509.NewCertPool()
-	for _, der := range chain[1:] {
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, "", err
-		}
-		intermediates.AddCert(cert)
+	id, _, err := spiffe.VerifySVIDChain(certs, spiffe.VerifyOptions{
+		TrustDomain:       td,
+		Roots:             roots,
+		RequiredKeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+	})
+	if err != nil {
+		return nil, spiffeid.ID{}, err
 	}
-	for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth} {
-		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
-			return nil, "", err
-		}
-	}
-	return leaf, id.String(), nil
+	return certs[0], id, nil
 }

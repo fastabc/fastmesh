@@ -44,7 +44,7 @@ func (r *Runtime) AllowedInbound(p *model.Plan, ref ServiceRef, peer spiffeid.ID
 
 // AllowedInboundMethodPath checks inbound authorization without allocating an http.Request.
 func (r *Runtime) AllowedInboundMethodPath(p *model.Plan, ref ServiceRef, peer spiffeid.ID, httpMode, hasRequest bool, method, path string) bool {
-	if ci := r.compiledInbound(p, ref); ci != nil {
+	if ci, handled := r.lookupCompiledInbound(p, ref); handled {
 		return allowedCompiledInbound(ci, peer, httpMode, hasRequest, method, path)
 	}
 	return allowedInbound(Inbound(p, ref), peer, httpMode, hasRequest, method, path)

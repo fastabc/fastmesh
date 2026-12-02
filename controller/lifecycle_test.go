@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"math/big"
 	"net"
 	"net/url"
@@ -65,11 +66,11 @@ func lifecycleIdentities(t *testing.T) (lifecycleIdentity, lifecycleIdentity, *x
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, err := spiffe.ParseID(uri.String())
+		id, err := spiffeid.FromString(uri.String())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return lifecycleIdentity{spiffe.SVID{ID: id, CertChain: [][]byte{der}, Bundle: [][]byte{ca.Raw}, Key: leafKey, NotAfter: leaf.NotAfter}}
+		return lifecycleIdentity{spiffe.SVID{ID: id, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, CertChain: [][]byte{der}, Bundle: [][]byte{ca.Raw}, Key: leafKey}}
 	}
 	return issue("controller", 2), issue("payments", 3), roots
 }
@@ -150,7 +151,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := response.SnapshotSignature
-	if err := verify.PlanBody(ctx, model.PlanTypeURL, response.Snapshot, snapshot.Signature{Algorithm: sig.Algorithm, KeyID: sig.KeyId, Value: sig.Value, CertChain: sig.CertChain}, verify.SnapshotVerifier{Roots: roots, TrustDomain: "test", AllowedControllerIDs: []string{controllerID.svid.ID.String()}}); err != nil {
+	if err := verify.PlanBody(ctx, model.PlanTypeURL, response.Snapshot, snapshot.Signature{Algorithm: sig.Algorithm, KeyID: sig.KeyId, Value: sig.Value, CertChain: sig.CertChain}, verify.SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := planwire.DecodePlanBody(response.Snapshot)
@@ -168,7 +169,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		t.Fatalf("cross-tenant fetch: %v", err)
 	}
 	for {
-		obj, err := backing.GetObject(ctx, model.EndpointKey("acme", "payments", owner, endpoint.InstanceId))
+		obj, err := backing.GetObject(ctx, storekeys.Endpoint("acme", "payments", owner, endpoint.InstanceId))
 		if err != nil {
 			t.Fatal(err)
 		}

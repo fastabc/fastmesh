@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,10 +17,11 @@ import (
 type ServiceRef = model.ServiceRef
 
 type Runtime struct {
-	recipient        model.Session
+	recipient        nodesession.Session
 	observer         atomic.Pointer[Observer]
 	observedHash     string
 	identity         spiffe.Source
+	x509Source       *spiffe.X509Source
 	timeout          time.Duration
 	plan             planHolder
 	verifyStoredPlan func(context.Context, *snapshot.Snapshot) (*model.Plan, error)
@@ -40,7 +42,14 @@ func New(identity spiffe.Source, timeout time.Duration) *Runtime {
 	}
 	zero := make(chan struct{})
 	close(zero)
-	return &Runtime{identity: identity, timeout: timeout, listeners: map[*Listener]struct{}{}, active: map[*Conn]struct{}{}, circuits: map[endpointKey]*breaker.Breaker{}, connections: map[endpointKey]int{}, zero: zero, changed: make(chan struct{})}
+	return &Runtime{identity: identity, x509Source: spiffe.NewX509Source(context.Background(), identity), timeout: timeout, listeners: map[*Listener]struct{}{}, active: map[*Conn]struct{}{}, circuits: map[endpointKey]*breaker.Breaker{}, connections: map[endpointKey]int{}, zero: zero, changed: make(chan struct{})}
+}
+
+func (r *Runtime) tlsSource() *spiffe.X509Source {
+	if r.x509Source != nil {
+		return r.x509Source
+	}
+	return spiffe.NewX509Source(context.Background(), r.identity)
 }
 
 func (r *Runtime) Shutdown(ctx context.Context) error {
@@ -79,13 +88,17 @@ func (r *Runtime) SetStoredPlanVerifier(verify func(context.Context, *snapshot.S
 	r.verifyStoredPlan = verify
 }
 
-func (r *Runtime) SetRecipient(recipient model.Session) {
+func (r *Runtime) SetRecipient(recipient nodesession.Session) {
 	r.mu.Lock()
 	r.recipient = recipient
 	r.mu.Unlock()
 }
 
-func (r *Runtime) Recipient() model.Session { r.mu.Lock(); defer r.mu.Unlock(); return r.recipient }
+func (r *Runtime) Recipient() nodesession.Session {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.recipient
+}
 
 func (r *Runtime) SetObserver(observer Observer) {
 	if observer == nil {

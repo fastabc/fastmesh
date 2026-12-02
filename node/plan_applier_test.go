@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"testing"
 	"time"
 
@@ -26,11 +27,11 @@ func TestPlanApplierPersistsWatermarkAndRejectsInvalidEnvelopes(t *testing.T) {
 func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	ctx := context.Background()
 	controllerID, workloadID, roots := lifecycleIdentities(t)
-	recipient := model.Session{Tenant: "default", NodeID: "node-payments", Workload: spiffeid.RequireFromString(workloadID.svid.ID.String())}
+	recipient := nodesession.Session{Tenant: "default", NodeID: "node-payments", Workload: spiffeid.RequireFromString(workloadID.svid.ID.String())}
 	st := fixture.OpenState(t, t.TempDir())
 	pipeline := apply.NewPipeline(apply.NewHolder(), st)
 	verifier := func(context.Context) (verify.SnapshotVerifier, error) {
-		return verify.SnapshotVerifier{Roots: roots, TrustDomain: "test", AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
+		return verify.SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}
 	newApplier := func(pipeline *apply.Pipeline) *control.PlanApplier {
 		t.Helper()

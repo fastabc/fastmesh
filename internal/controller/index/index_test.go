@@ -3,6 +3,8 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
 	"sync/atomic"
 	"testing"
@@ -59,7 +61,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint := store.Object{Key: model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data}
+	endpoint := store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data}
 	i.apply(store.RevisionBatch{Revision: v.Revision + 1, Events: []store.Event{{Type: store.EventDelete, Object: grant}, {Type: store.EventPut, Object: replacement}, {Type: store.EventPut, Object: endpoint}}})
 	select {
 	case <-events:
@@ -84,7 +86,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	if next.CanBind("api", owner.String()) || !next.CanBind("api", caller.String()) || !old.CanBind("api", owner.String()) {
 		t.Fatal("lease admission index mixed grant revisions")
 	}
-	p, err := catalog.Compile(nextCat, next.Revision, model.Session{Tenant: "default", NodeID: "node", Workload: caller}, time.Now(), time.Minute)
+	p, err := catalog.Compile(nextCat, next.Revision, nodesession.Session{Tenant: "default", NodeID: "node", Workload: caller}, time.Now(), time.Minute)
 	if err != nil || len(p.Outbound) != 1 || len(p.Outbound[0].Endpoints) != 0 || len(p.Outbound[0].Owners) != 1 || p.Outbound[0].Owners[0] != caller {
 		t.Fatalf("new endpoint combined with revoked grant: %+v %v", p, err)
 	}

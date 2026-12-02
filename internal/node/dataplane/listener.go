@@ -12,7 +12,6 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
-	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
 )
 
 func (r *Runtime) Listen(ctx context.Context, ref ServiceRef, address string, httpMode bool) (*Listener, error) {
@@ -21,7 +20,7 @@ func (r *Runtime) Listen(ctx context.Context, ref ServiceRef, address string, ht
 	if !Fresh(p) || in == nil || (in.RequiresL7 && !httpMode) || (httpMode && in.Port.Protocol != "http" && in.Port.Protocol != "grpc") {
 		return nil, model.ErrDenied
 	}
-	native := spiffe.X509Source{Context: context.Background(), Source: r.identity}
+	native := r.tlsSource()
 	cfg := tlsconfig.MTLSServerConfig(native, native, func(peer spiffeid.ID, _ [][]*x509.Certificate) error {
 		p := r.CurrentPlan()
 		if !Fresh(p) || !r.AllowedInbound(p, ref, peer, httpMode, nil) {
@@ -117,7 +116,7 @@ func (l *Listener) handshake(c *Conn, tlsConn *tls.Conn) {
 		_ = c.Close()
 		return
 	}
-	peer, err := x509svid.IDFromCert(tlsConn.ConnectionState().PeerCertificates[0])
+	peer, _, err := spiffe.PeerIDFromTLS(tlsConn.ConnectionState())
 	if err != nil {
 		_ = c.Close()
 		return

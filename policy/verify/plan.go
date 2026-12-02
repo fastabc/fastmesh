@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
@@ -51,7 +53,7 @@ func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapsh
 	if !errors.As(err, &invalid) || invalid.Reason != x509.Expired || invalid.Cert == nil {
 		return time.Time{}, err
 	}
-	certs, parseErr := parseCertChain(sig.CertChain)
+	certs, parseErr := spiffe.ParseCertChain(sig.CertChain)
 	if parseErr != nil || !bytes.Equal(invalid.Cert.Raw, certs[0].Raw) {
 		return time.Time{}, err
 	}
@@ -61,7 +63,6 @@ func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapsh
 		return time.Time{}, err // Expired also describes a not-yet-valid certificate.
 	}
 	at, first := leaf.NotAfter.Add(-time.Nanosecond), leaf.NotBefore
-	intermediates := x509.NewCertPool()
 	for _, cert := range certs[1:] {
 		if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
 			return time.Time{}, err
@@ -72,12 +73,15 @@ func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapsh
 		if cert.NotBefore.After(first) {
 			first = cert.NotBefore
 		}
-		intermediates.AddCert(cert)
 	}
 	if at.Before(first) {
 		return time.Time{}, err
 	}
-	chains, chainErr := leaf.Verify(x509.VerifyOptions{Roots: verifier.Roots, Intermediates: intermediates, CurrentTime: at, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
+	_, chains, chainErr := spiffe.VerifySVIDChain(certs, spiffe.VerifyOptions{
+		TrustDomain: verifier.TrustDomain,
+		Roots:       verifier.Roots,
+		CurrentTime: at,
+	})
 	if chainErr != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", ErrVerificationFailed, chainErr)
 	}
@@ -103,7 +107,7 @@ func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapsh
 }
 
 // PlanRecipient validates the authenticated header after raw verification.
-func PlanRecipient(p model.Plan, recipient model.Session, highWater int64, now time.Time) error {
+func PlanRecipient(p model.Plan, recipient nodesession.Session, highWater int64, now time.Time) error {
 	if !p.EnvelopeValid() || p.Hash == "" {
 		return fmt.Errorf("%w: invalid plan header", ErrVerificationFailed)
 	}

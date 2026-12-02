@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"testing"
 	"time"
 
@@ -40,8 +41,8 @@ func TestEphemeralGCAndNodeEndpointOwnership(t *testing.T) {
 		{ID: "live", Tenant: "default", Ephemeral: true, Status: model.NodeStatus{LastContact: time.Now()}},
 		{ID: "durable", Tenant: "default", Status: model.NodeStatus{LastContact: time.Now().Add(-2 * time.Second)}},
 	} {
-		put(model.NodeKey(n.ID), n)
-		put(model.EndpointKey(n.Tenant, "api", owner, n.ID), model.EndpointRecord{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
+		put(storekeys.Node(n.ID), n)
+		put(storekeys.Endpoint(n.Tenant, "api", owner, n.ID), model.EndpointRecord{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
 	}
 	objects, err := s.ListObjects(ctx, model.SystemTenant, model.NodeKind)
 	if err != nil {
@@ -52,22 +53,22 @@ func TestEphemeralGCAndNodeEndpointOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.GetObject(ctx, model.NodeKey("old")); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetObject(ctx, storekeys.Node("old")); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expired node=%v", err)
 	}
-	if _, err := s.GetObject(ctx, model.EndpointKey("default", "api", owner, "old")); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetObject(ctx, storekeys.Endpoint("default", "api", owner, "old")); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expired endpoint=%v", err)
 	}
 	if err := c.RevokeNode(ctx, "live"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.GetObject(ctx, model.EndpointKey("default", "api", owner, "live")); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetObject(ctx, storekeys.Endpoint("default", "api", owner, "live")); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("revoked endpoint=%v", err)
 	}
-	if _, err := s.GetObject(ctx, model.EndpointKey("default", "api", owner, "durable")); err != nil {
+	if _, err := s.GetObject(ctx, storekeys.Endpoint("default", "api", owner, "durable")); err != nil {
 		t.Fatalf("removed other node of same workload: %v", err)
 	}
-	if _, err := s.GetObject(ctx, model.NodeKey("durable")); err != nil {
+	if _, err := s.GetObject(ctx, storekeys.Node("durable")); err != nil {
 		t.Fatalf("removed durable node: %v", err)
 	}
 }
@@ -93,7 +94,7 @@ func TestFollowerReadSessionDoesNotWriteAndLeaderContactSupersedesExpiry(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := s.PutObject(ctx, store.Object{Key: model.NodeKey(n.ID), Data: data})
+	old, err := s.PutObject(ctx, store.Object{Key: storekeys.Node(n.ID), Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}

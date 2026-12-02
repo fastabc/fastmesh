@@ -2,25 +2,21 @@ package model
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
 	"time"
 
-	"github.com/fastabc/fastmesh/store/key"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 const (
-	WorkloadGroupKind  = "mesh.WorkloadGroup"
-	ServiceKind        = "mesh.Service"
-	EndpointKind       = "mesh.Endpoint"
-	BindGrantKind      = "mesh.BindGrant"
-	ServiceAccessKind  = "mesh.ServiceAccess"
-	CatalogStatusOwner = "mesh-catalog"
+	WorkloadGroupKind = "mesh.WorkloadGroup"
+	ServiceKind       = "mesh.Service"
+	EndpointKind      = "mesh.Endpoint"
+	BindGrantKind     = "mesh.BindGrant"
+	ServiceAccessKind = "mesh.ServiceAccess"
 
 	ProtocolTCP  = "tcp"
 	ProtocolHTTP = "http"
@@ -88,19 +84,6 @@ type EndpointRecord struct {
 	Endpoint    Endpoint  `json:"endpoint"`
 	RemovedAt   time.Time `json:"removed_at,omitempty"`
 	RetainUntil time.Time `json:"retain_until,omitempty"`
-}
-
-func EndpointKey(tenant, service string, owner spiffeid.ID, instance string) key.Key {
-	hash := sha256.Sum256([]byte(owner.String() + "\n" + instance))
-	return key.Key{Tenant: tenant, Kind: EndpointKind, Name: service + "-" + hex.EncodeToString(hash[:])}
-}
-
-// Session is established by controller admission from an enrolled node and
-// its authenticated mTLS peer. It must never be decoded from an RPC body.
-type Session struct {
-	Tenant   string
-	NodeID   string
-	Workload spiffeid.ID
 }
 
 func ExactName(s string) bool {

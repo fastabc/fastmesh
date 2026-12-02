@@ -60,34 +60,6 @@ func (p Plan) InputValid() bool {
 	return p.EnvelopeValid() && p.IsCurrent() && p.Hash != ""
 }
 
-type PlanHeader struct {
-	Tenant        string      `json:"tenant"`
-	NodeID        string      `json:"node_id"`
-	Workload      spiffeid.ID `json:"workload"`
-	InputRevision int64       `json:"input_revision"`
-	NotAfter      time.Time   `json:"not_after"`
-	TopologyHash  string      `json:"topology_hash"`
-}
-
-type PlanTopology struct {
-	Inbound  []InboundService  `json:"inbound"`
-	Outbound []OutboundService `json:"outbound"`
-}
-
-// WirePlan is the raw-body wire contract; Plan remains the execution model.
-type WirePlan struct {
-	Header   PlanHeader   `json:"header"`
-	Topology PlanTopology `json:"topology"`
-}
-
-func (p Plan) Wire() WirePlan {
-	return WirePlan{Header: PlanHeader{Tenant: p.Tenant, NodeID: p.NodeID, Workload: p.Workload, InputRevision: p.InputRevision, NotAfter: p.NotAfter, TopologyHash: p.Hash}, Topology: PlanTopology{Inbound: p.Inbound, Outbound: p.Outbound}}
-}
-
-func (p WirePlan) Plan() Plan {
-	return Plan{TypeURL: PlanTypeURL, Tenant: p.Header.Tenant, NodeID: p.Header.NodeID, Workload: p.Header.Workload, InputRevision: p.Header.InputRevision, NotAfter: p.Header.NotAfter, Hash: p.Header.TopologyHash, Inbound: p.Topology.Inbound, Outbound: p.Topology.Outbound}
-}
-
 // EnvelopeValid checks the authenticated plan header. Execution entries are
 // checked independently after verification so future protocols fail closed.
 func (p Plan) EnvelopeValid() bool {

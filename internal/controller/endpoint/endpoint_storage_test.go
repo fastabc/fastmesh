@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -101,7 +102,7 @@ func TestEndpointExpiryVersionFenceAndTombstoneRetention(t *testing.T) {
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
-	key := model.EndpointKey(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
 	scheduled, err := s.GetObject(ctx, key)
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +156,7 @@ func TestEndpointTopologyIgnoresLeaseAndTombstoneOnlyUpdates(t *testing.T) {
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
-	key := model.EndpointKey(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
 	before, _ := s.GetObject(ctx, key)
 	now = now.Add(time.Second)
 	if _, err := m.Renew(ctx, session, req.Service, req.InstanceID, req.Generation); err != nil {

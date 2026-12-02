@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net"
 	"net/netip"
 	"strings"
@@ -92,9 +94,9 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	defer cancel()
 
 	owner := spiffeid.RequireFromString(identity.svid.ID.String())
-	node := model.Node{ID: "node", Tenant: "acme", SpiffeID: owner.String(), Intent: "active", ManagedLabels: map[string]string{model.CellLabel: "east"}, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}
+	node := model.Node{ID: "node", Tenant: "acme", Workload: owner, Intent: "active", ManagedLabels: map[string]string{model.CellLabel: "east"}, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}
 	data, _ := json.Marshal(node)
-	if _, err := backing.PutObject(ctx, store.Object{Key: model.NodeKey(node.ID), Data: data}); err != nil {
+	if _, err := backing.PutObject(ctx, store.Object{Key: storekeys.Node(node.ID), Data: data}); err != nil {
 		t.Fatal(err)
 	}
 	stores := []*countingStore{{sharedWatchBackend: backing}, {sharedWatchBackend: backing}}
@@ -125,7 +127,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 		t.Fatal(err)
 	}
 	manager := endpoint.Manager{Objects: leader.objects, Viewer: backing}
-	if _, err := manager.Register(ctx, model.Session{Tenant: "acme", NodeID: node.ID, Workload: owner}, endpoint.Registration{Service: service.Name, Port: "api", InstanceID: "one", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true}); err != nil {
+	if _, err := manager.Register(ctx, nodesession.Session{Tenant: "acme", NodeID: node.ID, Workload: owner}, endpoint.Registration{Service: service.Name, Port: "api", InstanceID: "one", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true}); err != nil {
 		t.Fatal(err)
 	}
 	clients := make([]discoveryv1.DiscoveryClient, 2)
@@ -236,7 +238,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 			return false, ctx.Err()
 		}
 	}
-	endpointKey := model.EndpointKey("acme", service.Name, owner, "one")
+	endpointKey := storekeys.Endpoint("acme", service.Name, owner, "one")
 	beforeRenew, err := backing.GetObject(ctx, endpointKey)
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +247,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	var renewErr error
 	go func() {
 		defer close(renewDone)
-		_, renewErr = delayed.Renew(renewCtx, model.Session{Tenant: "acme", NodeID: node.ID, Workload: owner}, service.Name, "one", 1)
+		_, renewErr = delayed.Renew(renewCtx, nodesession.Session{Tenant: "acme", NodeID: node.ID, Workload: owner}, service.Name, "one", 1)
 	}()
 	defer func() { stopRenew(); <-renewDone }()
 	select {
@@ -288,7 +290,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 			}
 		}
 	}
-	if _, err := controllers[1].endpoints.Renew(ctx, model.Session{Tenant: "acme", NodeID: node.ID, Workload: owner}, service.Name, "one", 1); !errors.Is(err, endpoint.ErrDenied) {
+	if _, err := controllers[1].endpoints.Renew(ctx, nodesession.Session{Tenant: "acme", NodeID: node.ID, Workload: owner}, service.Name, "one", 1); !errors.Is(err, endpoint.ErrDenied) {
 		t.Fatalf("new leader renewed revoked binding: %v", err)
 	}
 	// The former leader can now serve the same revoked read projection.
@@ -315,9 +317,9 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 func TestDiscoveryRejectsUnassignedRegion(t *testing.T) {
 	ctx := context.Background()
 	s := memory.New()
-	node := model.Node{ID: "unclaimed", Tenant: "default", SpiffeID: "spiffe://test/workload", Intent: "active"}
+	node := model.Node{ID: "unclaimed", Tenant: "default", Workload: spiffeid.RequireFromString("spiffe://test/workload"), Intent: "active"}
 	data, _ := json.Marshal(node)
-	if _, err := s.PutObject(ctx, store.Object{Key: model.NodeKey(node.ID), Data: data}); err != nil {
+	if _, err := s.PutObject(ctx, store.Object{Key: storekeys.Node(node.ID), Data: data}); err != nil {
 		t.Fatal(err)
 	}
 	leader, err := New(Config{ID: "leader", Region: "east", Objects: s, Leases: s, DevInsecure: true})
@@ -332,20 +334,20 @@ func TestDiscoveryRejectsUnassignedRegion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := s.GetObject(ctx, model.NodeKey(node.ID))
+	before, _ := s.GetObject(ctx, storekeys.Node(node.ID))
 	if _, err := follower.authorizeDiscovery(ctx, node.ID, node.Tenant); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("follower admitted unassigned region: %v", err)
 	}
 	if _, err := leader.authorizeDiscovery(ctx, node.ID, node.Tenant); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("leader silently claimed unassigned region: %v", err)
 	}
-	after, _ := s.GetObject(ctx, model.NodeKey(node.ID))
+	after, _ := s.GetObject(ctx, storekeys.Node(node.ID))
 	if before.ResourceVersion != after.ResourceVersion {
 		t.Fatal("discovery mutated unassigned node")
 	}
 	node.ManagedLabels = map[string]string{model.CellLabel: "east"}
 	data, _ = json.Marshal(node)
-	if _, err := s.PutObject(ctx, store.Object{Key: model.NodeKey(node.ID), Data: data, ResourceVersion: after.ResourceVersion}); err != nil {
+	if _, err := s.PutObject(ctx, store.Object{Key: storekeys.Node(node.ID), Data: data, ResourceVersion: after.ResourceVersion}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := leader.authorizeDiscovery(ctx, node.ID, node.Tenant); err != nil {

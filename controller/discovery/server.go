@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"slices"
 	"strconv"
 	"sync"
@@ -21,7 +22,7 @@ import (
 const defaultCoalesceWindow = 50 * time.Millisecond
 
 type Session struct {
-	Principal model.Session
+	Principal nodesession.Session
 	Node      *discoveryv1.Node
 }
 type BuildRequest struct {
@@ -83,7 +84,7 @@ type Server struct {
 	applied  planObserver
 	mu       sync.Mutex
 	streams  int
-	nodes    map[model.Session]int
+	nodes    map[nodesession.Session]int
 }
 
 func New(cfg Config) *Server {
@@ -105,7 +106,7 @@ func New(cfg Config) *Server {
 	if cfg.MaxStreamsPerNode <= 0 {
 		cfg.MaxStreamsPerNode = 4
 	}
-	s := &Server{cfg: cfg, nodes: make(map[model.Session]int)}
+	s := &Server{cfg: cfg, nodes: make(map[nodesession.Session]int)}
 	s.observer, _ = cfg.Metrics.(StreamObserver)
 	s.applied, _ = cfg.Metrics.(planObserver)
 	return s

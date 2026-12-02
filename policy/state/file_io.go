@@ -16,14 +16,22 @@ func (s *Store) writeAtomic(name string, data []byte) error {
 }
 
 func (s *Store) writeAtomicClassified(name string, data []byte) (renamed bool, err error) {
+	return s.writeFile(name, data, true, true)
+}
+
+func (s *Store) writeFileSynced(name string, data []byte) error {
+	_, err := s.writeFile(name, data, true, false)
+	return err
+}
+
+func (s *Store) writeFileAtomicUnsynced(name string, data []byte) error {
+	_, err := s.writeFile(name, data, false, false)
+	return err
+}
+
+func (s *Store) writeFile(name string, data []byte, syncFile, syncDir bool) (renamed bool, err error) {
 	if s.closed {
 		return false, os.ErrClosed
-	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return false, err
-	}
-	if err := os.Chmod(s.dir, 0o700); err != nil {
-		return false, err
 	}
 	tmp, err := os.CreateTemp(s.dir, name+".tmp-*")
 	if err != nil {
@@ -35,9 +43,11 @@ func (s *Store) writeAtomicClassified(name string, data []byte) (renamed bool, e
 		tmp.Close()
 		return false, err
 	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return false, err
+	if syncFile {
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			return false, err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		return false, err
@@ -49,6 +59,9 @@ func (s *Store) writeAtomicClassified(name string, data []byte) (renamed bool, e
 		return false, err
 	}
 	renamed = true
+	if !syncDir {
+		return true, nil
+	}
 	dir, err := os.Open(s.dir)
 	if err != nil {
 		return true, err
@@ -103,4 +116,8 @@ func readGzipJSON(reader io.Reader, value any) error {
 		return ErrStateTooLarge
 	}
 	return json.Unmarshal(data, value)
+}
+
+func isSafePayloadName(name string) bool {
+	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
 }

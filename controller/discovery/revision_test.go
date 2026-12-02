@@ -2,13 +2,13 @@ package discovery
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -32,7 +32,7 @@ func TestStreamsSkipUnchangedRevisionAndRenewOnHeartbeat(t *testing.T) {
 				}
 				s := New(Config{HeartbeatInterval: interval, CoalesceWindow: time.Millisecond,
 					Authorize: func(_ context.Context, id, _ string) (Session, error) {
-						return Session{Principal: model.Session{Tenant: "default", NodeID: id}, Node: &discoveryv1.Node{Id: id}}, nil
+						return Session{Principal: nodesession.Session{Tenant: "default", NodeID: id}, Node: &discoveryv1.Node{Id: id}}, nil
 					},
 					Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return changes, nil },
 					Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {

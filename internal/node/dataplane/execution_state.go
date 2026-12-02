@@ -7,13 +7,10 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-const (
-	serviceIndexThreshold = 16
-	allowIndexThreshold   = 16
-)
+const allowIndexThreshold = 16
 
 // planHolder publishes a plan and its derived service/rule indexes together.
-// Small plans retain slice lookup. Indexes never enter the signed/persisted model.
+// Indexes never enter the signed/persisted model.
 type planHolder struct {
 	current atomic.Pointer[executionState]
 }
@@ -63,7 +60,7 @@ func (h *planHolder) Store(p *model.Plan) {
 			}
 		}
 	}
-	if len(p.Outbound) >= serviceIndexThreshold {
+	if len(p.Outbound) > 0 {
 		next.outbound = make(map[ServiceRef]*model.OutboundService, len(p.Outbound))
 		for i := range p.Outbound {
 			out := &p.Outbound[i]
@@ -83,22 +80,29 @@ func (h *planHolder) Load() *model.Plan {
 	return nil
 }
 
-func (r *Runtime) compiledInbound(p *model.Plan, ref ServiceRef) *compiledInbound {
+// lookupCompiledInbound returns the compiled entry and handled=true whenever p
+// is nil or matches the currently published executionState. A (nil, true) result
+// indicates an authoritative negative lookup so callers never fall back to O(N)
+// slice scans.
+func (r *Runtime) lookupCompiledInbound(p *model.Plan, ref ServiceRef) (*compiledInbound, bool) {
 	if p == nil {
-		return nil
+		return nil, true
 	}
 	if state := r.plan.current.Load(); state != nil && state.plan == p {
-		return state.inbound[ref]
+		return state.inbound[ref], true
 	}
-	return nil
+	return nil, false
 }
 
 func (r *Runtime) Inbound(p *model.Plan, ref ServiceRef) *model.InboundService {
-	if ci := r.compiledInbound(p, ref); ci != nil {
+	if ci, handled := r.lookupCompiledInbound(p, ref); handled {
+		if ci == nil {
+			return nil
+		}
 		return ci.service
 	}
-	// A host projection or concurrent publication may supply another immutable
-	// plan. Never combine that plan with indexes from a different publication.
+	// A concurrent publication may supply another immutable plan. Never combine
+	// that plan with indexes from a different publication.
 	return Inbound(p, ref)
 }
 
@@ -110,10 +114,8 @@ func (r *Runtime) outbound(p *model.Plan, ref ServiceRef) *model.OutboundService
 	if p == nil {
 		return nil
 	}
-	if len(p.Outbound) >= serviceIndexThreshold {
-		if state := r.plan.current.Load(); state != nil && state.plan == p {
-			return state.outbound[ref]
-		}
+	if state := r.plan.current.Load(); state != nil && state.plan == p {
+		return state.outbound[ref]
 	}
 	for i := range p.Outbound {
 		out := &p.Outbound[i]

@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
 	"testing"
 	"time"
@@ -37,7 +40,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	put(model.ServiceKind, "api", map[string]any{"spec": model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}}})
 	put(model.BindGrantKind, "grant", map[string]any{"spec": model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{ID: owner}}})
 	put(model.ServiceAccessKind, "access", map[string]any{"spec": model.ServiceAccess{Tenant: "default", Service: "api", Source: model.Principal{ID: owner}}})
-	endpoint := put(model.EndpointKind, model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+	endpoint := put(model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
 	idx := index.New(s, s)
 	done := make(chan error, 1)
 	go func() { done <- idx.Run(ctx) }()
@@ -49,13 +52,13 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	var cache Cache
 	compiles := 0
 	record := func(time.Duration, error) { compiles++ }
-	recipient := model.Session{Tenant: "default", NodeID: "node", Workload: owner}
+	recipient := nodesession.Session{Tenant: "default", NodeID: "node", Workload: owner}
 	initial, plan, err := cache.Resource(context.Background(), snap, recipient, model.PlanTypeURL, now, time.Minute, record)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var body struct {
-		Header   model.PlanHeader
+		Header   planwire.Header
 		Topology json.RawMessage
 	}
 	if err := json.Unmarshal(initial.Resource.Value, &body); err != nil {
@@ -67,7 +70,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 			t.Fatal(err)
 		}
 		var renewed struct {
-			Header   model.PlanHeader
+			Header   planwire.Header
 			Topology json.RawMessage
 		}
 		if err := json.Unmarshal(resource.Resource.Value, &renewed); err != nil {

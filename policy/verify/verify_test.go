@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func TestSnapshotVerifierAcceptsSVIDSignature(t *testing.T) {
@@ -28,7 +28,7 @@ func TestSnapshotVerifierAcceptsSVIDSignature(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
 	verifier := SnapshotVerifier{
-		TrustDomain:          spiffe.TrustDomain("example.org"),
+		TrustDomain:          spiffeid.RequireTrustDomainFromString("example.org"),
 		Roots:                roots,
 		AllowedControllerIDs: []string{"spiffe://example.org/example/controller/a"},
 	}
@@ -44,7 +44,7 @@ func TestSnapshotVerifierRejectsTamperedSVIDPayload(t *testing.T) {
 
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	err := (SnapshotVerifier{TrustDomain: "example.org", Roots: roots}).VerifyPayload(context.Background(), []byte("DSSEv1 tampered"), sig)
+	err := (SnapshotVerifier{TrustDomain: spiffeid.RequireTrustDomainFromString("example.org"), Roots: roots}).VerifyPayload(context.Background(), []byte("DSSEv1 tampered"), sig)
 	if !strings.Contains(errString(err), ErrVerificationFailed.Error()) {
 		t.Fatalf("VerifyPayload tampered err=%v want ErrVerificationFailed", err)
 	}
@@ -57,7 +57,7 @@ func TestSnapshotVerifierRejectsUntrustedController(t *testing.T) {
 	roots.AddCert(root)
 	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
 	err := (SnapshotVerifier{
-		TrustDomain:          "example.org",
+		TrustDomain:          spiffeid.RequireTrustDomainFromString("example.org"),
 		Roots:                roots,
 		AllowedControllerIDs: []string{"spiffe://example.org/example/controller/b"},
 	}).VerifyPayload(context.Background(), payload, sig)

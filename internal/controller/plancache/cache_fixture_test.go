@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func newCacheFixture(t testing.TB, tenants, services int) (*cacheFixture, []*ind
 			f.put(tenant, model.BindGrantKind, name, map[string]any{"spec": model.BindGrant{Tenant: tenant, Service: name, Workload: model.Principal{ID: f.owner}}})
 			f.put(tenant, model.ServiceAccessKind, name, map[string]any{"spec": model.ServiceAccess{Tenant: tenant, Service: name, Source: model.Principal{ID: f.owner}}})
 			e := f.endpoint(tenant, name)
-			f.put(tenant, model.EndpointKind, model.EndpointKey(tenant, name, f.owner, "one").Name, model.EndpointRecord{Endpoint: e})
+			f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, name, f.owner, "one").Name, model.EndpointRecord{Endpoint: e})
 		}
 	}
 	f.index = index.New(f.objects, f.objects)

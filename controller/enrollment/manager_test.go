@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,7 @@ func TestManagerCreateRegisterRevokeWithMemoryStore(t *testing.T) {
 		t.Fatalf("raw token %q missing prefix", created.Raw)
 	}
 	build := func(tok Token) (model.Node, error) {
-		return model.Node{ID: "node-1", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+		return model.Node{ID: "node-1", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 	}
 	if _, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "", build); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("Register empty requestID err=%v want ErrInvalidToken", err)
@@ -61,7 +62,7 @@ func TestManagerRejectsExpiredToken(t *testing.T) {
 
 	now = now.Add(2 * time.Second)
 	build := func(tok Token) (model.Node, error) {
-		return model.Node{ID: "node-1", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+		return model.Node{ID: "node-1", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 	}
 	if _, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", build); !errors.Is(err, ErrExpiredToken) {
 		t.Fatalf("Register expired err=%v want ErrExpiredToken", err)

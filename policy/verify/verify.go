@@ -45,11 +45,11 @@ func (v SnapshotVerifier) verifyPayloadAt(ctx context.Context, payload []byte, s
 	if v.Roots == nil {
 		return fmt.Errorf("%w: missing trusted roots", ErrVerificationFailed)
 	}
-	certs, err := parseCertChain(sig.CertChain)
+	certs, err := spiffe.ParseCertChain(sig.CertChain)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrVerificationFailed, err)
 	}
-	svid, err := spiffe.X509SVIDFromCertificates(certs, nil, spiffe.VerifyOptions{
+	id, _, err := spiffe.VerifySVIDChain(certs, spiffe.VerifyOptions{
 		TrustDomain: v.TrustDomain,
 		Roots:       v.Roots,
 		CurrentTime: at,
@@ -57,7 +57,7 @@ func (v SnapshotVerifier) verifyPayloadAt(ctx context.Context, payload []byte, s
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrVerificationFailed, err)
 	}
-	controllerID := svid.ID.String()
+	controllerID := id.String()
 	if sig.KeyID != "" && sig.KeyID != controllerID {
 		return fmt.Errorf("%w: key id %q does not match certificate identity %q", ErrVerificationFailed, sig.KeyID, controllerID)
 	}
@@ -68,21 +68,6 @@ func (v SnapshotVerifier) verifyPayloadAt(ctx context.Context, payload []byte, s
 		return fmt.Errorf("%w: %v", ErrVerificationFailed, err)
 	}
 	return nil
-}
-
-func parseCertChain(raw [][]byte) ([]*x509.Certificate, error) {
-	if len(raw) == 0 {
-		return nil, errors.New("missing certificate chain")
-	}
-	certs := make([]*x509.Certificate, 0, len(raw))
-	for _, der := range raw {
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, fmt.Errorf("parse certificate: %v", err)
-		}
-		certs = append(certs, cert)
-	}
-	return certs, nil
 }
 
 func allowedController(allowed []string, id string) bool {

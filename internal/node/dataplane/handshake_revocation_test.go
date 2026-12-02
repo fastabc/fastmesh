@@ -62,7 +62,7 @@ func TestRevocationBetweenTLSAuthorizationAndHandshakeCompletion(t *testing.T) {
 			t.Error("connection admitted after its authorization was revoked")
 		}
 	}()
-	native := spiffe.X509Source{Context: ctx, Source: clientIdentity}
+	native := spiffe.NewX509Source(ctx, clientIdentity)
 	dialer := tls.Dialer{Config: tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(serverID))}
 	dialed := make(chan struct{})
 	go func() {

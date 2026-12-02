@@ -13,6 +13,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -43,7 +44,7 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 		return nil, status.Error(codes.Unavailable, "bootstrap not configured")
 	}
 	var err error
-	var peerID string
+	var peerID spiffeid.ID
 	if !s.DevInsecure {
 		peerID, _, err = peerSVID(ctx)
 		if err != nil {
@@ -58,10 +59,10 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 	if label == "" {
 		label = model.CellLabel
 	}
-	node, err := s.Tokens.Register(ctx, req.GetJoinToken(), peerID, req.GetRequestId(), func(tok enrollment.Token) (model.Node, error) {
+	node, err := s.Tokens.Register(ctx, req.GetJoinToken(), peerID.String(), req.GetRequestId(), func(tok enrollment.Token) (model.Node, error) {
 		node := model.Node{Ephemeral: tok.Ephemeral,
 			ID:       id,
-			SpiffeID: peerID,
+			Workload: peerID,
 			Name:     req.GetNodeName(),
 			Tenant:   tok.Tenant,
 			Intent:   model.IntentActive,

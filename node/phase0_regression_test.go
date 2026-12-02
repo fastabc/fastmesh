@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"net"
 	"net/http"
 	"net/netip"
@@ -191,7 +193,7 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	}
 
 	signResponse := func(p model.Plan) *discoveryv1.DiscoveryResponse {
-		body, err := json.Marshal(p.Wire())
+		body, err := json.Marshal(planwire.FromPlan(p))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,13 +227,13 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	pipeline := apply.NewPipeline(apply.NewHolder(), st)
 	pipeline.AddCommitHook(rt)
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
-		Recipient: model.Session{Tenant: p1.Tenant, NodeID: p1.NodeID, Workload: p1.Workload},
+		Recipient: nodesession.Session{Tenant: p1.Tenant, NodeID: p1.NodeID, Workload: p1.Workload},
 		Pipeline:  pipeline,
 		HighWater: st.InputRevision,
 		Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
 			return verify.SnapshotVerifier{
 				Roots:                roots,
-				TrustDomain:          "test",
+				TrustDomain:          spiffeid.RequireTrustDomainFromString("test"),
 				AllowedControllerIDs: []string{controllerID.svid.ID.String()},
 			}, nil
 		},

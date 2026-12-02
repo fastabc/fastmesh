@@ -65,7 +65,7 @@ func (s fileIdentity) GetSVID(context.Context) (spiffe.SVID, error) {
 	if err != nil {
 		return spiffe.SVID{}, err
 	}
-	svid, err := spiffe.X509SVIDFromCertificates([]*x509.Certificate{leaf}, signer, spiffe.VerifyOptions{TrustDomain: domain})
+	svid, err := spiffe.X509SVIDFromCertificates([]*x509.Certificate{leaf}, signer, spiffe.VerifyOptions{TrustDomain: spiffeid.RequireTrustDomainFromString(domain)})
 	svid.Bundle = [][]byte{bundle}
 	return svid, err
 }

@@ -2,6 +2,7 @@ package catalogrpc
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net/netip"
 
 	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
@@ -17,12 +18,12 @@ import (
 type Server struct {
 	catalogv1.UnimplementedCatalogServer
 	Manager          *endpoint.Manager
-	AuthorizeSession func(context.Context, string) (model.Session, error)
+	AuthorizeSession func(context.Context, string) (nodesession.Session, error)
 }
 
-func (s *Server) session(ctx context.Context, nodeID string) (model.Session, error) {
+func (s *Server) session(ctx context.Context, nodeID string) (nodesession.Session, error) {
 	if s.AuthorizeSession == nil {
-		return model.Session{}, status.Error(codes.Unauthenticated, "catalog admission unavailable")
+		return nodesession.Session{}, status.Error(codes.Unauthenticated, "catalog admission unavailable")
 	}
 	return s.AuthorizeSession(ctx, nodeID)
 }

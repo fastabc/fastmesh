@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"sync"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 // transactional pipeline. Verifier should read current identity roots on each
 // call; HighWater reads the durable journal watermark, including after restart.
 type PlanApplierConfig struct {
-	Recipient model.Session
+	Recipient nodesession.Session
 	Pipeline  apply.Applier
 	Verifier  func(context.Context) (verify.SnapshotVerifier, error)
 	HighWater func() (int64, error)
@@ -124,5 +125,6 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	}
 	next.MeshPlan = &p
 	next.MeshPlanEnvelope = envelope
+	next.MarkLivePlanVerified(&p)
 	return a.cfg.Pipeline.Apply(ctx, &next)
 }

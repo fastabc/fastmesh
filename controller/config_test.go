@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/store"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestCacheConfigReachesBuiltInCompiler(t *testing.T) {
 	go func() { done <- c.index.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	for i := range 5 {
-		_, err := c.build(ctx, discovery.BuildRequest{TypeURL: model.PlanTypeURL, Session: discovery.Session{Principal: model.Session{Tenant: "default", NodeID: fmt.Sprint("node-", i), Workload: spiffeid.RequireFromString("spiffe://test/workload")}}})
+		_, err := c.build(ctx, discovery.BuildRequest{TypeURL: model.PlanTypeURL, Session: discovery.Session{Principal: nodesession.Session{Tenant: "default", NodeID: fmt.Sprint("node-", i), Workload: spiffeid.RequireFromString("spiffe://test/workload")}}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -3,6 +3,7 @@ package catalogrpc
 import (
 	"context"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net"
 	"strings"
 	"testing"
@@ -50,9 +51,9 @@ func TestRPCErrorClassification(t *testing.T) {
 func TestCatalogRPCSharesDiscoveryServerAndSessionAdmission(t *testing.T) {
 	backing := memory.New()
 	session, req := seed(t, backing)
-	rpc := &Server{Manager: &endpoint.Manager{Objects: backing, Viewer: backing}, AuthorizeSession: func(_ context.Context, node string) (model.Session, error) {
+	rpc := &Server{Manager: &endpoint.Manager{Objects: backing, Viewer: backing}, AuthorizeSession: func(_ context.Context, node string) (nodesession.Session, error) {
 		if node != session.NodeID {
-			return model.Session{}, status.Error(codes.PermissionDenied, "node not bound to peer")
+			return nodesession.Session{}, status.Error(codes.PermissionDenied, "node not bound to peer")
 		}
 		return session, nil
 	}}

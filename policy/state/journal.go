@@ -1,6 +1,7 @@
 package state
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,174 +21,251 @@ type ApplyJournal struct {
 	Snapshot      *snapshot.Snapshot
 }
 
-// SaveApplyPending durably records a fully prepared target before any hook is
-// allowed to publish it.
+// SaveApplyPending writes the immutable compressed payload once and records a
+// lightweight pending state pointer before any hook is allowed to publish it.
 func (s *Store) SaveApplyPending(snap *snapshot.Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.loadApplyJournalEnvelope(); err == nil {
+	if s.closed {
+		return os.ErrClosed
+	}
+	st, exists, err := s.currentState()
+	if err != nil {
+		return err
+	}
+	if exists && st.Decision != "" {
 		return errors.New("state: apply journal already exists")
-	} else if !errors.Is(err, ErrNotFound) {
-		return err
 	}
-	target, err := s.makeLastGoodEnvelope(snap)
-	if err != nil {
-		return err
-	}
-	journal := applyJournalEnvelope{
-		Version:  applyJournalVersion,
-		Decision: ApplyDecisionPending,
-		Target:   target,
-	}
-	data, err := encodeGzipJSON(journal)
-	if err != nil {
-		return err
-	}
-	if err := s.writeAtomic(applyJournalFile, data); err != nil {
-		return errors.Join(err, s.clearApplyJournal())
-	}
-	s.inFlight = &journal
-	return nil
-}
-
-// CommitApply durably records the commit decision. Once this succeeds, or
-// returns ErrCommitDecisionUncertain, the target must never be NACKed or
-// compensated back to the previous revision.
-func (s *Store) CommitApply() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var journal applyJournalEnvelope
-	if s.inFlight != nil {
-		journal = *s.inFlight
-	} else {
-		var err error
-		journal, err = s.loadApplyJournalEnvelope()
+	highWater := st.LastGoodInputRevision
+	if !exists {
+		highWater, err = s.loadLegacyInputRevision()
 		if err != nil {
 			return err
 		}
 	}
-	if journal.Decision == ApplyDecisionCommitted {
-		return nil
-	}
-	if journal.Decision != ApplyDecisionPending {
-		return fmt.Errorf("state: invalid apply decision %q", journal.Decision)
-	}
-	journal.Decision = ApplyDecisionCommitted
-	data, err := encodeGzipJSON(journal)
+	target, err := s.makeLastGoodEnvelopeWithWatermark(snap, highWater)
 	if err != nil {
 		return err
 	}
-	renamed, err := s.writeAtomicClassified(applyJournalFile, data)
+	payloadData, err := encodeGzipJSON(target)
 	if err != nil {
-		s.inFlight = nil
+		return err
+	}
+	next := persistedState{
+		Version:               applyJournalVersion,
+		Seq:                   st.Seq + 1,
+		LastGoodFile:          st.LastGoodFile,
+		LastGoodInputRevision: st.LastGoodInputRevision,
+		Decision:              ApplyDecisionPending,
+		PendingInputRevision:  target.InputRevision,
+	}
+	if !exists {
+		next.LastGoodInputRevision = highWater
+	}
+	next.PendingFile = fmt.Sprintf("plan-%d.json.gz", next.Seq)
+	if err := s.writeFileSynced(next.PendingFile, payloadData); err != nil {
+		return err
+	}
+	metaData, err := json.Marshal(next)
+	if err != nil {
+		_ = os.Remove(filepath.Join(s.dir, next.PendingFile))
+		return err
+	}
+	if err := s.writeFileAtomicUnsynced(stateFile, metaData); err != nil {
+		_ = os.Remove(filepath.Join(s.dir, next.PendingFile))
+		return err
+	}
+	s.persisted = &next
+	return nil
+}
+
+// CommitApply durably records the commit decision by syncing the lightweight
+// state pointer and parent directory (making both the payload file and pointer
+// durable). Once this succeeds or returns ErrCommitDecisionUncertain, the target
+// must never be NACKed or compensated back to the previous revision.
+func (s *Store) CommitApply() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return os.ErrClosed
+	}
+	st, exists, err := s.currentState()
+	if err != nil {
+		return err
+	}
+	if !exists || st.Decision == "" {
+		return ErrNotFound
+	}
+	if st.Decision == ApplyDecisionCommitted {
+		return nil
+	}
+	if st.Decision != ApplyDecisionPending {
+		return fmt.Errorf("state: invalid apply decision %q", st.Decision)
+	}
+	st.Decision = ApplyDecisionCommitted
+	metaData, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	renamed, err := s.writeAtomicClassified(stateFile, metaData)
+	if err != nil {
+		s.persisted = nil
 		if renamed {
 			return errors.Join(ErrCommitDecisionUncertain, err)
 		}
 		return err
 	}
-	s.inFlight = &journal
+	s.persisted = &st
 	return nil
 }
 
-// CompleteApply checkpoints the committed journal as the conventional
-// last-good file, then removes the journal. The journal remains authoritative
-// if either cleanup step fails.
+// CompleteApply promotes the already-durable payload pointer to last-good
+// without re-compressing or re-writing the payload, then removes the superseded
+// payload file. If power is lost before the pointer update hits disk, the
+// committed state pointer still references the same durable payload file.
 func (s *Store) CompleteApply() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var journal applyJournalEnvelope
-	if s.inFlight != nil {
-		journal = *s.inFlight
-	} else {
-		var err error
-		journal, err = s.loadApplyJournalEnvelope()
-		if err != nil {
-			return err
-		}
+	if s.closed {
+		return os.ErrClosed
 	}
-	if journal.Decision != ApplyDecisionCommitted {
-		return fmt.Errorf("state: cannot complete %q apply journal", journal.Decision)
-	}
-	data, err := encodeGzipJSON(journal.Target)
+	st, exists, err := s.currentState()
 	if err != nil {
 		return err
 	}
-	if err := s.writeAtomic(snapshotFile, data); err != nil {
+	if !exists || st.Decision == "" {
+		return ErrNotFound
+	}
+	if st.Decision != ApplyDecisionCommitted {
+		return fmt.Errorf("state: cannot complete %q apply journal", st.Decision)
+	}
+	oldFile := st.LastGoodFile
+	next := persistedState{
+		Version:               applyJournalVersion,
+		Seq:                   st.Seq,
+		LastGoodFile:          st.PendingFile,
+		LastGoodInputRevision: st.PendingInputRevision,
+	}
+	metaData, err := json.Marshal(next)
+	if err != nil {
 		return err
 	}
-	s.inFlight = nil
-	return s.clearApplyJournal()
+	if err := s.writeFileAtomicUnsynced(stateFile, metaData); err != nil {
+		return err
+	}
+	s.persisted = &next
+	if oldFile != "" && oldFile != next.LastGoodFile && isSafePayloadName(oldFile) {
+		_ = os.Remove(filepath.Join(s.dir, oldFile))
+	}
+	return nil
 }
 
 // ClearApplyJournal removes a pending journal after a pre-decision failure.
 func (s *Store) ClearApplyJournal() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.inFlight = nil
-	return s.clearApplyJournal()
+	if s.closed {
+		return os.ErrClosed
+	}
+	st, exists, err := s.currentState()
+	if err != nil {
+		return err
+	}
+	if !exists || st.Decision == "" {
+		return nil
+	}
+	pendingFile := st.PendingFile
+	next := persistedState{
+		Version:               applyJournalVersion,
+		Seq:                   st.Seq,
+		LastGoodFile:          st.LastGoodFile,
+		LastGoodInputRevision: st.LastGoodInputRevision,
+	}
+	if next.LastGoodFile == "" && next.LastGoodInputRevision == 0 {
+		err := os.Remove(filepath.Join(s.dir, stateFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		s.persisted = nil
+	} else {
+		metaData, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		if err := s.writeFileAtomicUnsynced(stateFile, metaData); err != nil {
+			return err
+		}
+		s.persisted = &next
+	}
+	if pendingFile != "" && pendingFile != next.LastGoodFile && isSafePayloadName(pendingFile) {
+		_ = os.Remove(filepath.Join(s.dir, pendingFile))
+	}
+	return nil
 }
 
 // LoadApplyJournal returns the current journal.
 func (s *Store) LoadApplyJournal() (ApplyJournal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	journal, err := s.loadApplyJournalEnvelope()
+	st, err := s.loadPersistedState()
 	if err != nil {
 		return ApplyJournal{}, err
 	}
-	snap, err := s.decodeLastGoodEnvelope(journal.Target)
+	if st.Decision == "" {
+		return ApplyJournal{}, ErrNotFound
+	}
+	if !isSafePayloadName(st.PendingFile) {
+		return ApplyJournal{}, errors.New("state: invalid apply journal payload path")
+	}
+	snap, err := s.loadEnvelopeFile(st.PendingFile)
 	if err != nil {
 		return ApplyJournal{}, err
 	}
-	return ApplyJournal{Decision: journal.Decision, Snapshot: snap, InputRevision: journal.Target.InputRevision}, nil
+	return ApplyJournal{
+		Decision:      st.Decision,
+		Snapshot:      snap,
+		InputRevision: st.PendingInputRevision,
+	}, nil
 }
 
-type applyJournalEnvelope struct {
-	Version  int              `json:"version"`
-	Decision ApplyDecision    `json:"decision"`
-	Target   lastGoodEnvelope `json:"target"`
+func (s *Store) currentState() (persistedState, bool, error) {
+	if s.persisted != nil {
+		return *s.persisted, true, nil
+	}
+	st, err := s.loadPersistedState()
+	if errors.Is(err, ErrNotFound) {
+		return persistedState{}, false, nil
+	}
+	if err != nil {
+		return persistedState{}, false, err
+	}
+	s.persisted = &st
+	return st, true, nil
 }
 
-func (s *Store) loadApplyJournalEnvelope() (applyJournalEnvelope, error) {
-	f, err := os.Open(filepath.Join(s.dir, applyJournalFile))
+func (s *Store) loadPersistedState() (persistedState, error) {
+	data, err := os.ReadFile(filepath.Join(s.dir, stateFile))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return applyJournalEnvelope{}, ErrNotFound
+			return persistedState{}, ErrNotFound
 		}
-		return applyJournalEnvelope{}, err
+		return persistedState{}, err
 	}
-	defer f.Close()
-	var journal applyJournalEnvelope
-	if err := readGzipJSON(f, &journal); err != nil {
-		return applyJournalEnvelope{}, err
+	var st persistedState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return persistedState{}, err
 	}
-	if journal.Version != applyJournalVersion {
-		return applyJournalEnvelope{}, fmt.Errorf("state: unsupported apply journal version %d", journal.Version)
+	if st.Version != applyJournalVersion {
+		return persistedState{}, fmt.Errorf("state: unsupported state pointer version %d", st.Version)
 	}
-	if journal.Decision != ApplyDecisionPending && journal.Decision != ApplyDecisionCommitted {
-		return applyJournalEnvelope{}, fmt.Errorf("state: invalid apply decision %q", journal.Decision)
+	if st.Decision != "" && st.Decision != ApplyDecisionPending && st.Decision != ApplyDecisionCommitted {
+		return persistedState{}, fmt.Errorf("state: invalid apply decision %q", st.Decision)
 	}
-	if journal.Target.Snapshot == nil {
-		return applyJournalEnvelope{}, errors.New("state: apply journal missing target snapshot")
+	if st.Decision != "" && !isSafePayloadName(st.PendingFile) {
+		return persistedState{}, errors.New("state: apply journal missing target payload")
 	}
-	return journal, nil
-}
-
-func (s *Store) clearApplyJournal() error {
-	if s.closed {
-		return os.ErrClosed
+	if st.LastGoodFile != "" && !isSafePayloadName(st.LastGoodFile) {
+		return persistedState{}, errors.New("state: invalid last-good payload path")
 	}
-	err := os.Remove(filepath.Join(s.dir, applyJournalFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	dir, err := os.Open(s.dir)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return st, nil
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"io"
 	"net/http"
 	"slices"
@@ -105,7 +106,7 @@ func (c *Controller) enrollmentIdentity(ctx context.Context) (spiffe.SVID, []str
 	if err != nil {
 		return spiffe.SVID{}, nil, err
 	}
-	if svid.ID.TrustDomain.String() != c.cfg.TrustDomain || len(svid.Bundle) == 0 {
+	if svid.ID.TrustDomain().String() != c.cfg.TrustDomain || len(svid.Bundle) == 0 {
 		return spiffe.SVID{}, nil, spiffe.ErrInvalidSVID
 	}
 	ids := c.cfg.enrollment.AllowedControllerIDs
@@ -119,7 +120,7 @@ func (c *Controller) enrollmentIdentity(ctx context.Context) (spiffe.SVID, []str
 
 func enrollmentWorkload(raw string, svid spiffe.SVID, ids []string) (spiffeid.ID, error) {
 	id, err := spiffeid.FromString(raw)
-	if err != nil || id.String() != raw || id.TrustDomain().String() != svid.ID.TrustDomain.String() || slices.Contains(ids, raw) {
+	if err != nil || id.String() != raw || id.TrustDomain() != svid.ID.TrustDomain() || slices.Contains(ids, raw) {
 		return spiffeid.ID{}, model.ErrDenied
 	}
 	return id, nil
@@ -186,7 +187,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		_, issuedID, err := bootstrap.VerifyChain(chain, svid.Bundle, key, c.cfg.TrustDomain)
-		if err != nil || issuedID != raw {
+		if err != nil || issuedID != id {
 			return nil, spiffe.ErrInvalidSVID
 		}
 		return chain, nil
@@ -203,7 +204,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A committed result remains bound to its original workload and cell.
-	if _, err := enrollmentWorkload(node.SpiffeID, svid, ids); err != nil || node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Region {
+	if _, err := enrollmentWorkload(node.Workload.String(), svid, ids); err != nil || node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Region {
 		http.Error(w, "enrollment failed", http.StatusForbidden)
 		return
 	}
@@ -232,9 +233,13 @@ func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Reque
 		if !slices.Contains(capabilities, model.PlanCapability) {
 			capabilities = append(capabilities, model.PlanCapability)
 		}
+		workload, err := spiffeid.FromString(identity.WorkloadID)
+		if err != nil {
+			return model.Node{}, err
+		}
 		node := model.Node{
 			ID: "node-" + hex.EncodeToString(id[:]), Name: identity.NodeName, Tenant: tok.Tenant,
-			SpiffeID: identity.WorkloadID, Ephemeral: tok.Ephemeral, Intent: model.IntentActive,
+			Workload: workload, Ephemeral: tok.Ephemeral, Intent: model.IntentActive,
 			Status: model.NodeStatus{JoinedAt: now, LastContact: now, ReportedCapabilities: capabilities,
 				ReportedLabels: req.Labels, AgentVersion: req.AgentVersion, Runtime: req.Runtime},
 		}
@@ -261,7 +266,7 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 		return model.Node{}, nil, model.ErrDenied
 	}
 	ctx := r.Context()
-	obj, err := c.objects.GetObject(ctx, model.NodeKey(nodeID))
+	obj, err := c.objects.GetObject(ctx, storekeys.Node(nodeID))
 	if err != nil {
 		return model.Node{}, nil, err
 	}
@@ -269,12 +274,12 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 	if err := json.Unmarshal(obj.Data, &node); err != nil {
 		return model.Node{}, nil, err
 	}
-	if node.ID != nodeID || node.Intent != model.IntentActive || node.SpiffeID != id ||
+	if node.ID != nodeID || node.Intent != model.IntentActive || node.Workload != id ||
 		node.EnrollmentKey != bootstrap.KeyID(leaf.RawSubjectPublicKeyInfo) ||
 		node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Region {
 		return model.Node{}, nil, model.ErrDenied
 	}
-	chain, err = issue(ctx, node.SpiffeID, csr.PublicKey)
+	chain, err = issue(ctx, node.Workload.String(), csr.PublicKey)
 	if err != nil {
 		return model.Node{}, nil, err
 	}
@@ -286,7 +291,7 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 	if err := json.Unmarshal(latest.Data, &current); err != nil {
 		return model.Node{}, nil, err
 	}
-	if current.ID != node.ID || current.Intent != model.IntentActive || current.SpiffeID != node.SpiffeID ||
+	if current.ID != node.ID || current.Intent != model.IntentActive || current.Workload != node.Workload ||
 		current.Tenant != node.Tenant || current.EnrollmentKey != node.EnrollmentKey ||
 		current.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Region {
 		return model.Node{}, nil, model.ErrDenied

@@ -26,10 +26,12 @@ func (r *Runtime) HTTPHandler(ref ServiceRef, next http.Handler) http.Handler {
 		id, ok := PeerFromContext(req.Context())
 		p := r.CurrentPlan()
 		observer := r.Observer()
-		ci := r.compiledInbound(p, ref)
+		ci, handled := r.lookupCompiledInbound(p, ref)
 		var l7 bool
-		if ci != nil {
-			l7 = ci.hasL7
+		if handled {
+			if ci != nil {
+				l7 = ci.hasL7
+			}
 		} else if in := Inbound(p, ref); in != nil {
 			l7 = in.RequiresL7
 			for _, rule := range in.Allow {
@@ -48,7 +50,7 @@ func (r *Runtime) HTTPHandler(ref ServiceRef, next http.Handler) http.Handler {
 		}
 		allowed := false
 		if ok && Fresh(p) {
-			if ci != nil {
+			if handled {
 				allowed = allowedCompiledInbound(ci, id, true, true, req.Method, req.URL.Path)
 			} else {
 				allowed = allowedInbound(Inbound(p, ref), id, true, true, req.Method, req.URL.Path)

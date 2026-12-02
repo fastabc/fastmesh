@@ -13,6 +13,7 @@ import (
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func TestStoredPlanVerificationOnlyRecoversExpiredLeaf(t *testing.T) {
@@ -84,7 +85,7 @@ func TestStoredPlanVerificationOnlyRecoversExpiredLeaf(t *testing.T) {
 				t.Fatal(err)
 			}
 			sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: uri.String(), CertChain: append([][]byte{der}, intermediates...), Value: ed25519.Sign(key, payload)}
-			v := SnapshotVerifier{Roots: roots, TrustDomain: "test", AllowedControllerIDs: []string{uri.String()}}
+			v := SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{uri.String()}}
 			ctx := context.Background()
 			switch kind {
 			case "wrong-roots":
@@ -92,7 +93,7 @@ func TestStoredPlanVerificationOnlyRecoversExpiredLeaf(t *testing.T) {
 			case "wrong-controller":
 				v.AllowedControllerIDs = []string{"spiffe://test/other"}
 			case "wrong-domain":
-				v.TrustDomain = "other"
+				v.TrustDomain = spiffeid.RequireTrustDomainFromString("other")
 			case "bad-signature":
 				sig.Value[0] ^= 1
 			case "bad-body":

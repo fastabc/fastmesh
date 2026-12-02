@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net"
 	"net/netip"
 	"strings"
@@ -156,7 +157,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 	}
 	epBytes, _ := json.Marshal(model.EndpointRecord{NodeID: "node-1", Endpoint: ep})
 	saved, err := backing.PutObject(ctx, store.Object{
-		Key:  model.EndpointKey(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID),
+		Key:  storekeys.Endpoint(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID),
 		Data: epBytes,
 	})
 	if err != nil {

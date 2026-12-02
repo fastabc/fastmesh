@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -186,7 +187,7 @@ func TestExpiryBatchRetriesAllRemainingTasksAfterStoreFailure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		obj, err := s.PutObject(ctx, store.Object{Key: model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data})
+		obj, err := s.PutObject(ctx, store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +225,7 @@ func TestReconciliationYieldsToElectionWhileIndexIsUnavailable(t *testing.T) {
 	// return within the election budget rather than wait for Run's whole ctx.
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "one", Owner: spiffeid.RequireFromString("spiffe://test/owner"), Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(-time.Second)}
 	data, _ := json.Marshal(model.EndpointRecord{Endpoint: e})
-	obj, err := s.PutObject(context.Background(), store.Object{Key: model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data})
+	obj, err := s.PutObject(context.Background(), store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}

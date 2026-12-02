@@ -3,7 +3,6 @@ package plancache
 import (
 	"container/list"
 	"context"
-	"encoding/json"
 	"errors"
 	"runtime"
 	"sync"
@@ -12,6 +11,8 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/controller/index"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 )
 
@@ -26,7 +27,7 @@ var ErrCapacity = errors.New("plancache: pending capacity reached")
 type cacheKey struct {
 	tenant        string
 	topologyEpoch uint64
-	recipient     model.Session
+	recipient     nodesession.Session
 }
 
 type pendingProjection struct {
@@ -80,7 +81,7 @@ func (c *Cache) Stats() Stats {
 // Cancellation releases this caller; a shared build continues for other waiters.
 // Compilation itself is synchronous CPU work and finishes once admitted. The
 // observer must return promptly; it runs once, after publishing the result.
-func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient model.Session, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, error) {
+func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient nodesession.Session, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, model.Plan{}, err
 	}
@@ -181,10 +182,7 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 					p.plan, err = catalog.CompileWithDeadlines(decoded, view.Revision, key.recipient, now, validity, view.EndpointDeadline)
 				}
 				if err == nil {
-					p.topology, err = json.Marshal(p.plan.Wire().Topology)
-					if err == nil && len(p.topology) > model.MaxPlanBodyBytes {
-						err = model.ErrPlanTooLarge
-					}
+					p.topology, err = planwire.MarshalTopology(p.plan)
 				}
 				compileElapsed = time.Since(compileStarted)
 			}

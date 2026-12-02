@@ -51,7 +51,8 @@ func TestSaveLoadLastGoodRoundTrip(t *testing.T) {
 	if len(got.Resources) != 1 || got.Resources[0].Ref.Name != "home" {
 		t.Errorf("loaded resources = %+v, want one route 'home'", got.Resources)
 	}
-	assertMode(t, filepath.Join(dir, snapshotFile), 0o600)
+	assertMode(t, filepath.Join(dir, stateFile), 0o600)
+	assertMode(t, filepath.Join(dir, "plan-1.json.gz"), 0o600)
 	assertMode(t, dir, 0o700)
 }
 

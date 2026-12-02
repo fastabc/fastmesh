@@ -226,15 +226,11 @@ func (r enrollmentRecord) svid() (spiffe.SVID, error) {
 		return spiffe.SVID{}, err
 	}
 	resp := r.Response
-	leaf, rawID, err := bootstrap.VerifyChain(resp.Chain, resp.Bundle, key.Public(), resp.TrustDomain)
+	leaf, id, err := bootstrap.VerifyChain(resp.Chain, resp.Bundle, key.Public(), resp.TrustDomain)
 	if err != nil {
 		return spiffe.SVID{}, err
 	}
-	id, err := spiffe.ParseID(rawID)
-	if err != nil {
-		return spiffe.SVID{}, err
-	}
-	return spiffe.SVID{ID: id, NotAfter: leaf.NotAfter, Key: key, CertChain: resp.Chain, Bundle: resp.Bundle}, nil
+	return spiffe.SVID{ID: id, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, Key: key, CertChain: resp.Chain, Bundle: resp.Bundle}, nil
 }
 
 func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions, cert *tls.Certificate) error {

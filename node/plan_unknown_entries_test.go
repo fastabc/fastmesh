@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"testing"
 	"time"
 
@@ -33,7 +35,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	p.Inbound = append(p.Inbound, unknown, malformed)
 	p.Outbound = []model.OutboundService{{Service: "future", Port: unknown.Port}}
 	p.Hash = p.ContentHash()
-	body, err := json.Marshal(p.Wire())
+	body, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +52,8 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	runtime := dataplane.New(identity, time.Second)
 	pipeline := apply.NewPipeline(apply.NewHolder(), st)
 	pipeline.AddCommitHook(runtime)
-	config := control.PlanApplierConfig{Recipient: model.Session{Tenant: p.Tenant, NodeID: p.NodeID, Workload: p.Workload}, Pipeline: pipeline, HighWater: st.InputRevision, Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
-		return verify.SnapshotVerifier{Roots: roots, TrustDomain: "test", AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
+	config := control.PlanApplierConfig{Recipient: nodesession.Session{Tenant: p.Tenant, NodeID: p.NodeID, Workload: p.Workload}, Pipeline: pipeline, HighWater: st.InputRevision, Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
+		return verify.SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}}
 	applier, err := control.NewPlanApplier(config)
 	if err != nil {

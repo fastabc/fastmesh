@@ -36,6 +36,7 @@ type Config struct {
 // One state directory belongs to one workload/node process at a time.
 type Node struct {
 	cfg               Config
+	x509Source        *spiffe.X509Source
 	state             *state.Store
 	runtime           *dataplane.Runtime
 	pipeline          *apply.Pipeline
@@ -85,7 +86,7 @@ func New(cfg Config, options ...Option) (*Node, error) {
 		}
 	}
 	r := dataplane.New(cfg.Identity, cfg.ConnectTimeout)
-	n := &Node{cfg: cfg, runtime: r, initDone: make(chan struct{}), runDone: make(chan struct{}), bindings: map[ServiceRef]*Listener{}}
+	n := &Node{cfg: cfg, x509Source: spiffe.NewX509Source(context.Background(), cfg.Identity), runtime: r, initDone: make(chan struct{}), runDone: make(chan struct{}), bindings: map[ServiceRef]*Listener{}}
 	r.SetStoredPlanVerifier(n.verifyStoredPlan)
 	for _, option := range options {
 		if err := option(n); err != nil {

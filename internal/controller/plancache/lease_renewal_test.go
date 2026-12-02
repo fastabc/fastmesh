@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -31,9 +34,9 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 	var cache Cache
 	var compiles int
 	record := func(time.Duration, error) { compiles++ }
-	sessions := make([]model.Session, recipients)
+	sessions := make([]nodesession.Session, recipients)
 	for i := range sessions {
-		sessions[i] = model.Session{Tenant: tenant, NodeID: fmt.Sprintf("node-%d", i), Workload: f.owner}
+		sessions[i] = nodesession.Session{Tenant: tenant, NodeID: fmt.Sprintf("node-%d", i), Workload: f.owner}
 	}
 
 	// Round 0: warm up cache for all recipients.
@@ -55,7 +58,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, model.EndpointKey(tenant, svc, f.owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}
@@ -109,7 +112,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 	f, views := newCacheFixture(t, 1, 8)
 	tenant := views[0].Tenant
-	recipient := model.Session{Tenant: tenant, NodeID: "node-prop", Workload: f.owner}
+	recipient := nodesession.Session{Tenant: tenant, NodeID: "node-prop", Workload: f.owner}
 	var cache Cache
 	rng := rand.New(rand.NewPCG(42, 99))
 
@@ -132,7 +135,7 @@ func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("step %d: catalog.Compile: %v", step, err)
 		}
-		wantBody, err := json.Marshal(wantPlan.Wire())
+		wantBody, err := json.Marshal(planwire.FromPlan(wantPlan))
 		if err != nil {
 			t.Fatalf("step %d: marshal want: %v", step, err)
 		}
@@ -158,7 +161,7 @@ func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 	for step := 1; step <= 40; step++ {
 		idx := rng.IntN(8)
 		svc := fmt.Sprintf("service-%d", idx)
-		keyName := model.EndpointKey(tenant, svc, f.owner, "one").Name
+		keyName := storekeys.Endpoint(tenant, svc, f.owner, "one").Name
 		switch rng.IntN(4) {
 		case 0, 1: // Pure lease renewal
 			deadlines[idx] = deadlines[idx].Add(15 * time.Second)
@@ -196,7 +199,7 @@ func BenchmarkLeaseRenewal100Endpoints50Rounds(b *testing.B) {
 	)
 	f, views := newCacheFixture(b, 1, endpointsCount)
 	tenant := views[0].Tenant
-	recipient := model.Session{Tenant: tenant, NodeID: "bench-node", Workload: f.owner}
+	recipient := nodesession.Session{Tenant: tenant, NodeID: "bench-node", Workload: f.owner}
 
 	roundViews := make([]*index.TenantView, rounds)
 	for r := range rounds {
@@ -206,7 +209,7 @@ func BenchmarkLeaseRenewal100Endpoints50Rounds(b *testing.B) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, model.EndpointKey(tenant, svc, f.owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}

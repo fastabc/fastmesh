@@ -243,8 +243,8 @@ func TestApplyPrepareFailureLeavesOldLastGoodAndNoJournal(t *testing.T) {
 func TestApplyDoesNotExposeSnapshotWhenPersistFails(t *testing.T) {
 	base := t.TempDir()
 	st := fixture.OpenState(t, base)
-	// A directory at the pending journal's destination makes atomic rename fail.
-	if err := os.Mkdir(filepath.Join(base, "apply-journal.json.gz"), 0700); err != nil {
+	// A directory at the state pointer's destination makes atomic rename fail.
+	if err := os.Mkdir(filepath.Join(base, "state.json"), 0700); err != nil {
 		t.Fatal(err)
 	}
 

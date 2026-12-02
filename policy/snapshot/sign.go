@@ -36,6 +36,9 @@ func SignPayload(ctx context.Context, source spiffe.Source, payload []byte, cloc
 	if clock != nil {
 		now = clock().UTC()
 	}
+	if !svid.NotBefore.IsZero() && now.Before(svid.NotBefore) {
+		return Signature{}, errors.New("snapshot: svid is not yet valid")
+	}
 	if !svid.NotAfter.IsZero() && now.After(svid.NotAfter) {
 		return Signature{}, errors.New("snapshot: svid is expired")
 	}

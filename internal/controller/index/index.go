@@ -4,6 +4,7 @@ package index
 import (
 	"context"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"sort"
 	"sync"
 	"time"
@@ -77,7 +78,7 @@ func (s *TenantView) Catalog() (catalog.Catalog, error) {
 		if err == nil && len(s.deadlines) > 0 {
 			for name, svc := range decoded.Services {
 				for idx, e := range svc.Endpoints {
-					key := model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID)
+					key := storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)
 					if d, ok := s.deadlines[key]; ok {
 						svc.Endpoints[idx].LeaseExpiresAt = d
 					}

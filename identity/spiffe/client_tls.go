@@ -21,7 +21,7 @@ func ClientTLSConfig(ctx context.Context, source Source, allowed []string, trust
 	if len(allowed) == 0 {
 		return nil, errors.New("spiffe: allowed controller SPIFFE IDs are required")
 	}
-	if trustDomain != "" && svid.ID.TrustDomain.String() != trustDomain {
+	if trustDomain != "" && svid.ID.TrustDomain().String() != trustDomain {
 		return nil, ErrTrustDomainMismatch
 	}
 	ids := make([]spiffeid.ID, 0, len(allowed))
@@ -32,7 +32,7 @@ func ClientTLSConfig(ctx context.Context, source Source, allowed []string, trust
 		}
 		ids = append(ids, id)
 	}
-	native := X509Source{Context: ctx, Source: source}
+	native := NewX509Source(ctx, source)
 	if _, err := native.GetX509SVID(); err != nil {
 		return nil, err
 	}

@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"testing"
 
 	"github.com/fastabc/fastmesh/test/fixture"
@@ -29,7 +32,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	unknown.Service, unknown.Port.Protocol = "future", "future-protocol"
 	p.Inbound = append(p.Inbound, unknown)
 	p.Outbound = []model.OutboundService{{Service: "future", Port: unknown.Port}}
-	encoded, err := json.Marshal(p.Wire())
+	encoded, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +78,8 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if err := n.state.SaveNodeID(p.NodeID); err != nil {
 		t.Fatal(err)
 	}
-	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.Session{Tenant: p.Tenant, NodeID: p.NodeID, Workload: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
-		return verify.SnapshotVerifier{Roots: roots, TrustDomain: "test", AllowedControllerIDs: cfg.AllowedControllerIDs}, nil
+	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: nodesession.Session{Tenant: p.Tenant, NodeID: p.NodeID, Workload: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
+		return verify.SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: cfg.AllowedControllerIDs}, nil
 	}})
 	if err != nil {
 		t.Fatal(err)

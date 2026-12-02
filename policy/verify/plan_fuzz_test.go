@@ -10,13 +10,14 @@ import (
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func FuzzVerifyPlanBody(f *testing.F) {
 	root, leaf, key := testSVIDChain(f, "spiffe://example.org/controller", time.Now())
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	verifier := SnapshotVerifier{Roots: roots, TrustDomain: "example.org", AllowedControllerIDs: []string{"spiffe://example.org/controller"}}
+	verifier := SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("example.org"), AllowedControllerIDs: []string{"spiffe://example.org/controller"}}
 	body := []byte(`{"header":{"future":true},"topology":{}}`)
 	payload, err := PlanBodySigningPayload(model.PlanTypeURL, body)
 	if err != nil {

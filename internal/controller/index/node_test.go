@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestNodeNotifications(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			old := store.Object{Key: model.NodeKey("n"), Data: data}
+			old := store.Object{Key: storekeys.Node("n"), Data: data}
 			i := New(nil, nil)
 			i.reset(store.View{Revision: 1, Objects: map[store.Range][]store.Object{{Kind: model.NodeKind}: {old}}})
 			channels := map[string]<-chan struct{}{}

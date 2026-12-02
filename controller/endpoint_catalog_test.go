@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net/netip"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, model.Session) {
+func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, nodesession.Session) {
 	t.Helper()
 	ctx := context.Background()
 	s := memory.New()
@@ -24,7 +25,7 @@ func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, model.
 	// the controller's concurrent election/index lifecycle.
 	c := &Controller{objects: s}
 	owner := spiffeid.RequireFromString("spiffe://test/payments")
-	session := model.Session{Tenant: "acme", NodeID: "payments", Workload: owner}
+	session := nodesession.Session{Tenant: "acme", NodeID: "payments", Workload: owner}
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}

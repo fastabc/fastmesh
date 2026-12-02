@@ -264,13 +264,9 @@ func enrollmentTestIdentity(t *testing.T, issuer spiffe.X509Issuer, id spiffeid.
 		t.Fatal(err)
 	}
 	bundle := [][]byte{issuer.Chain[0].Raw}
-	leaf, _, err := bootstrap.VerifyChain(chain, bundle, pub, "test")
+	leaf, workload, err := bootstrap.VerifyChain(chain, bundle, pub, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload, err := spiffe.ParseID(id.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return lifecycleIdentity{spiffe.SVID{ID: workload, CertChain: chain, Key: key, Bundle: bundle, NotAfter: leaf.NotAfter}}
+	return lifecycleIdentity{spiffe.SVID{ID: workload, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, CertChain: chain, Key: key, Bundle: bundle}}
 }

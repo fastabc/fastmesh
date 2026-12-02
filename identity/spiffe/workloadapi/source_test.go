@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	gospiffex509svid "github.com/spiffe/go-spiffe/v2/svid/x509svid"
 )
 
@@ -34,7 +35,7 @@ func TestSourceGetSVID(t *testing.T) {
 	material := mustMaterial(t, "spiffe://example.org/example/controller/a")
 	src := Source{
 		Fetcher:     fakeFetcher{material: material},
-		TrustDomain: "example.org",
+		TrustDomain: spiffeid.RequireTrustDomainFromString("example.org"),
 	}
 	svid, err := src.GetSVID(context.Background())
 	if err != nil {
@@ -71,24 +72,33 @@ func TestFileSourceGetSVID(t *testing.T) {
 		t.Fatalf("write bundle: %v", err)
 	}
 
-	svid, err := (FileSource{
+	fs := &FileSource{
 		CertPath:    certPath,
 		KeyPath:     keyPath,
 		BundlePath:  bundlePath,
-		TrustDomain: "example.org",
-	}).GetSVID(context.Background())
+		TrustDomain: spiffeid.RequireTrustDomainFromString("example.org"),
+	}
+	svid, err := fs.GetSVID(context.Background())
 	if err != nil {
 		t.Fatalf("GetSVID returned error: %v", err)
 	}
 	if got, want := svid.ID.String(), "spiffe://example.org/example/agent/node-a"; got != want {
 		t.Fatalf("SVID ID=%q want %q", got, want)
 	}
+	// Second call hits the os.Stat cache and returns the same parsed key pointer.
+	svid2, err := fs.GetSVID(context.Background())
+	if err != nil {
+		t.Fatalf("cached GetSVID returned error: %v", err)
+	}
+	if svid2.Key != svid.Key {
+		t.Fatal("FileSource reparsed unchanged files instead of hitting stat cache")
+	}
 }
 
 func TestFileSourceObservesTwoRotations(t *testing.T) {
 	dir := t.TempDir()
-	source := FileSource{CertPath: filepath.Join(dir, "cert"), KeyPath: filepath.Join(dir, "key"), BundlePath: filepath.Join(dir, "bundle"), TrustDomain: "example.org"}
-	native := spiffe.X509Source{Context: context.Background(), Source: source}
+	source := &FileSource{CertPath: filepath.Join(dir, "cert"), KeyPath: filepath.Join(dir, "key"), BundlePath: filepath.Join(dir, "bundle"), TrustDomain: spiffeid.RequireTrustDomainFromString("example.org")}
+	native := spiffe.NewX509Source(context.Background(), source)
 	var previous string
 	for i := 0; i < 3; i++ {
 		material := mustMaterial(t, "spiffe://example.org/example/agent/a")
@@ -119,7 +129,7 @@ func TestFileSourceObservesTwoRotations(t *testing.T) {
 func TestSVIDFromMaterialRejectsTrustDomainMismatch(t *testing.T) {
 	t.Parallel()
 
-	_, err := SVIDFromMaterial(mustMaterial(t, "spiffe://example.org/example/controller/a"), "other.org")
+	_, err := SVIDFromMaterial(mustMaterial(t, "spiffe://example.org/example/controller/a"), spiffeid.RequireTrustDomainFromString("other.org"))
 	if !errors.Is(err, spiffe.ErrTrustDomainMismatch) {
 		t.Fatalf("err=%v want ErrTrustDomainMismatch", err)
 	}
@@ -133,7 +143,7 @@ func TestSVIDFromGoSpiffe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go-spiffe Parse returned error: %v", err)
 	}
-	svid, err := SVIDFromGoSpiffe(gosvid, "example.org")
+	svid, err := SVIDFromGoSpiffe(gosvid, spiffeid.RequireTrustDomainFromString("example.org"))
 	if err != nil {
 		t.Fatalf("SVIDFromGoSpiffe returned error: %v", err)
 	}

@@ -214,8 +214,8 @@ func TestStatusCASDoesNotOverwriteConcurrentDesiredEdit(t *testing.T) {
 	}
 	record.Spec.Ports[0].Number = 9090
 	put(t, s, key, record)
-	if _, err := store.PutStatusIfVersion(ctx, s, model.CatalogStatusOwner, key, old.ResourceVersion, map[string]any{}); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("stale status write: %v", err)
+	if _, err := s.PutObject(ctx, store.Object{Key: key, ResourceVersion: old.ResourceVersion, Data: old.Data}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale write: %v", err)
 	}
 	current, _ := s.GetObject(ctx, key)
 	if err := json.Unmarshal(current.Data, &record); err != nil {

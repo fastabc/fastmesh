@@ -4,18 +4,108 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/protobuf/types/known/anypb"
 )
+
+// Header is the authenticated plan header on the wire.
+type Header struct {
+	Tenant        string      `json:"tenant"`
+	NodeID        string      `json:"node_id"`
+	Workload      spiffeid.ID `json:"workload"`
+	InputRevision int64       `json:"input_revision"`
+	NotAfter      time.Time   `json:"not_after"`
+	TopologyHash  string      `json:"topology_hash"`
+}
+
+// Topology is the inbound/outbound graph payload on the wire.
+type Topology struct {
+	Inbound  []model.InboundService  `json:"inbound"`
+	Outbound []model.OutboundService `json:"outbound"`
+}
+
+// WirePlan is the raw-body wire contract; model.Plan remains the execution model.
+type WirePlan struct {
+	Header   Header   `json:"header"`
+	Topology Topology `json:"topology"`
+}
+
+// FromPlan converts an execution Plan into its wire representation.
+func FromPlan(p model.Plan) WirePlan {
+	return WirePlan{
+		Header: Header{
+			Tenant:        p.Tenant,
+			NodeID:        p.NodeID,
+			Workload:      p.Workload,
+			InputRevision: p.InputRevision,
+			NotAfter:      p.NotAfter,
+			TopologyHash:  p.Hash,
+		},
+		Topology: Topology{
+			Inbound:  p.Inbound,
+			Outbound: p.Outbound,
+		},
+	}
+}
+
+// Plan converts a WirePlan into its execution model.
+func (w WirePlan) Plan() model.Plan {
+	return model.Plan{
+		TypeURL:       model.PlanTypeURL,
+		Tenant:        w.Header.Tenant,
+		NodeID:        w.Header.NodeID,
+		Workload:      w.Header.Workload,
+		InputRevision: w.Header.InputRevision,
+		NotAfter:      w.Header.NotAfter,
+		Hash:          w.Header.TopologyHash,
+		Inbound:       w.Topology.Inbound,
+		Outbound:      w.Topology.Outbound,
+	}
+}
+
+// MarshalTopology encodes the topology segment and enforces the plan body limit.
+func MarshalTopology(p model.Plan) ([]byte, error) {
+	b, err := json.Marshal(Topology{Inbound: p.Inbound, Outbound: p.Outbound})
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > model.MaxPlanBodyBytes {
+		return nil, model.ErrPlanTooLarge
+	}
+	return b, nil
+}
+
+// PackCachedBody assembles the raw wire body from a plan header and pre-marshaled
+// topology JSON while enforcing model.MaxPlanBodyBytes.
+func PackCachedBody(p model.Plan, topologyJSON []byte) ([]byte, error) {
+	hdr, err := json.Marshal(FromPlan(p).Header)
+	if err != nil {
+		return nil, err
+	}
+	const envelopeOverhead = len(`{"header":,"topology":}`)
+	total := len(hdr) + len(topologyJSON) + envelopeOverhead
+	if total > model.MaxPlanBodyBytes {
+		return nil, model.ErrPlanTooLarge
+	}
+	body := make([]byte, 0, total)
+	body = append(body, `{"header":`...)
+	body = append(body, hdr...)
+	body = append(body, `,"topology":`...)
+	body = append(body, topologyJSON...)
+	body = append(body, '}')
+	return body, nil
+}
 
 func PackPlan(p model.Plan) (*discoveryv1.Resource, error) {
 	p.TypeURL = model.PlanTypeURL
 	if !p.Valid() || p.Hash == "" {
 		return nil, model.ErrInvalid
 	}
-	body, err := json.Marshal(p.Wire())
+	body, err := json.Marshal(FromPlan(p))
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +122,7 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 		return model.Plan{}, model.ErrPlanTooLarge
 	}
 	var wire struct {
-		Header   model.PlanHeader `json:"header"`
+		Header   Header `json:"header"`
 		Topology struct {
 			Inbound  []json.RawMessage `json:"inbound"`
 			Outbound []json.RawMessage `json:"outbound"`
@@ -41,7 +131,7 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return model.Plan{}, err
 	}
-	p := (model.WirePlan{Header: wire.Header}).Plan()
+	p := (WirePlan{Header: wire.Header}).Plan()
 	if !p.InputValid() {
 		return p, model.ErrInvalid
 	}

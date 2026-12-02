@@ -68,7 +68,7 @@ func FuzzPlanUnknownPermissions(f *testing.F) {
 		good := p.Inbound[0]
 		good.Service = "unaffected"
 		p.Inbound = append(p.Inbound, good)
-		body, err := json.Marshal(p.Wire())
+		body, err := json.Marshal(FromPlan(p))
 		if err != nil {
 			t.Fatal(err)
 		}

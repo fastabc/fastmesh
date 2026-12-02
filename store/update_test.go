@@ -90,3 +90,17 @@ func TestUpdateJSONRetriesConflictsButNotFencing(t *testing.T) {
 		})
 	}
 }
+
+func TestSentinelMessagesUsePackagePrefix(t *testing.T) {
+	for err, want := range map[error]string{
+		store.ErrNotFound:                     "store: not found",
+		store.ErrConflict:                     "store: conflict",
+		store.ErrConditionalDeleteUnsupported: "store: conditional delete unsupported",
+		store.ErrAtomicCreateUnsupported:      "store: atomic create unsupported",
+		(&store.NotLeaderError{Hint: "a"}):    "store: conflict: leader is a",
+	} {
+		if err.Error() != want {
+			t.Errorf("%q, want %q", err, want)
+		}
+	}
+}

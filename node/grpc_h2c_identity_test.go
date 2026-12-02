@@ -267,7 +267,7 @@ func TestSPIRESourceRebuildsNodeAfterFirstContextCancellation(t *testing.T) {
 	workloadpb.RegisterSpiffeWorkloadAPIServer(gs, api)
 	go func() { _ = gs.Serve(lis) }()
 	defer gs.Stop()
-	source := &workloadapi.SPIRESource{Addr: "unix://" + socket, TrustDomain: "test"}
+	source := &workloadapi.SPIRESource{Addr: "unix://" + socket, TrustDomain: spiffeid.RequireTrustDomainFromString("test")}
 	defer source.Close()
 	cfg.Identity = source
 	for range 2 {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/storekeys"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -75,7 +77,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 			id := "0123456789abcdef0123456789abcdef"
 			workload := "spiffe://test/app"
 			build := func(tok Token) (model.Node, error) {
-				return model.Node{ID: "node-one", Tenant: tok.Tenant, SpiffeID: workload, Intent: model.IntentActive, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}, nil
+				return model.Node{ID: "node-one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString(workload), Intent: model.IntentActive, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}, nil
 			}
 			fault.failure = errors.New("before commit")
 			if _, err := m.Register(ctx, token.Raw, workload, id, build); !errors.Is(err, fault.failure) {
@@ -84,7 +86,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 			if tok, err := m.Get(ctx, token.Token.ID); err != nil || tok.Uses != 0 {
 				t.Fatalf("token consumed: %+v %v", tok, err)
 			}
-			if _, err := objects.GetObject(ctx, model.NodeKey("node-one")); !errors.Is(err, store.ErrNotFound) {
+			if _, err := objects.GetObject(ctx, storekeys.Node("node-one")); !errors.Is(err, store.ErrNotFound) {
 				t.Fatal(err)
 			}
 			fault.failure = store.ErrCommitUncertain
@@ -101,7 +103,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 			if err != nil || tok.Uses != 1 {
 				t.Fatalf("uses: %+v %v", tok, err)
 			}
-			n, _ := objects.GetObject(ctx, model.NodeKey(node.ID))
+			n, _ := objects.GetObject(ctx, storekeys.Node(node.ID))
 			tk, _ := objects.GetObject(ctx, store.ObjectKey{Tenant: model.SystemTenant, Kind: KindJoinToken, Name: tok.ID})
 			if n.ResourceVersion != tk.ResourceVersion {
 				t.Fatal("node and token not in one revision")
@@ -130,7 +132,7 @@ func TestRegistrationConcurrentReplays(t *testing.T) {
 	for range 100 {
 		wg.Go(func() {
 			node, err := m.Register(ctx, token.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", func(tok Token) (model.Node, error) {
-				return model.Node{ID: "one", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+				return model.Node{ID: "one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			})
 			if err != nil || node.ID != "one" {
 				t.Errorf("replay: %+v %v", node, err)
@@ -157,7 +159,7 @@ func TestRegistrationDistinctAttemptsCannotExceedTokenUses(t *testing.T) {
 	for i := range 100 {
 		wg.Go(func() {
 			_, err := m.Register(ctx, token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", i), func(tok Token) (model.Node, error) {
-				return model.Node{ID: fmt.Sprint(i), Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+				return model.Node{ID: fmt.Sprint(i), Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			})
 			if err == nil {
 				successes.Add(1)
@@ -186,7 +188,7 @@ func TestRegistrationReplayFailsClosed(t *testing.T) {
 			}
 			id := "0123456789abcdef0123456789abcdef"
 			build := func(tok Token) (model.Node, error) {
-				return model.Node{ID: "one", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+				return model.Node{ID: "one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			}
 			if _, err := m.Register(ctx, token.Raw, "spiffe://test/app", id, build); err != nil {
 				t.Fatal(err)
@@ -197,12 +199,12 @@ func TestRegistrationReplayFailsClosed(t *testing.T) {
 				now = now.Add(time.Minute)
 				want = ErrExpiredToken
 			case "deleted":
-				if err := objects.DeleteObject(ctx, model.NodeKey("one")); err != nil {
+				if err := objects.DeleteObject(ctx, storekeys.Node("one")); err != nil {
 					t.Fatal(err)
 				}
 				want = store.ErrNotFound
 			case "disabled":
-				_, err := store.UpdateJSON(ctx, objects, model.NodeKey("one"), 1, func(n *model.Node, _ bool) error { n.Intent = model.IntentDisabled; return nil })
+				_, err := store.UpdateJSON(ctx, objects, storekeys.Node("one"), 1, func(n *model.Node, _ bool) error { n.Intent = model.IntentDisabled; return nil })
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -245,7 +247,7 @@ func TestRegistrationRejectsLostFence(t *testing.T) {
 				t.Fatalf("new lease: %v", err)
 			}
 			_, err = m.Register(ctx, token.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", func(tok Token) (model.Node, error) {
-				return model.Node{ID: "one", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+				return model.Node{ID: "one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			})
 			var lost *store.NotLeaderError
 			if !errors.As(err, &lost) {
@@ -254,7 +256,7 @@ func TestRegistrationRejectsLostFence(t *testing.T) {
 			if tok, err := m.Get(ctx, token.Token.ID); err != nil || tok.Uses != 0 {
 				t.Fatalf("token consumed: %+v %v", tok, err)
 			}
-			if _, err := objects.GetObject(ctx, model.NodeKey("one")); !errors.Is(err, store.ErrNotFound) {
+			if _, err := objects.GetObject(ctx, storekeys.Node("one")); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("partial node: %v", err)
 			}
 		})

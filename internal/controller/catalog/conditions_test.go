@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 func TestCompileOwnersSurviveTerminationDeletionAndExpiry(t *testing.T) {
 	s := memory.New()
 	publisher, req := seed(t, s)
-	consumer := model.Session{Tenant: "acme", NodeID: "orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
+	consumer := nodesession.Session{Tenant: "acme", NodeID: "orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "allow"}, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Service: "payments", Source: model.Principal{ID: consumer.Workload}}})
 	now := time.Now().UTC()
 	m := endpoint.Manager{Objects: s, Viewer: s, TTL: time.Minute, Now: func() time.Time { return now }}
@@ -96,7 +97,7 @@ func TestRegisterRPCAdditiveConditions(t *testing.T) {
 	s := memory.New()
 	session, req := seed(t, s)
 	m := &endpoint.Manager{Objects: s, Viewer: s}
-	rpc := catalogrpc.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (model.Session, error) { return session, nil }}
+	rpc := catalogrpc.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (nodesession.Session, error) { return session, nil }}
 	for _, terminating := range []bool{false, true} {
 		_, err := rpc.RegisterEndpoint(ctx, &catalogv1.RegisterEndpointRequest{NodeId: session.NodeID, Service: req.Service, Port: req.Port, InstanceId: req.InstanceID, Generation: req.Generation, Address: req.Address.String(), Serving: true, Terminating: terminating})
 		if err != nil {

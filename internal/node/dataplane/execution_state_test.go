@@ -69,9 +69,39 @@ func TestExecutionIndexLookupAndDuplicateSemantics(t *testing.T) {
 	if r.outbound(p, ServiceRef{Service: "absent", Port: "api"}) != nil {
 		t.Fatal("unknown service matched")
 	}
+	if ci, handled := r.lookupCompiledInbound(p, ServiceRef{Service: "absent", Port: "api"}); !handled || ci != nil {
+		t.Fatalf("negative lookup fell through: ci=%v handled=%v", ci, handled)
+	}
 	r.plan.Store(nil)
 	if r.outbound(p, ServiceRef{Service: "0", Port: "api"}) != &p.Outbound[0] || r.CurrentPlan() != nil {
 		t.Fatal("fallback or clear failed")
+	}
+}
+
+func TestDialPlanDoesNotSignalAvailabilityOnHealthyClosedBreaker(t *testing.T) {
+	p := &model.Plan{
+		NotAfter: time.Now().Add(time.Minute),
+		Outbound: []model.OutboundService{{
+			Service: "svc",
+			Port:    model.ServicePort{Name: "api", Protocol: model.ProtocolTCP},
+		}},
+	}
+	r := New(nil, time.Second)
+	r.plan.Store(p)
+
+	r.mu.Lock()
+	before := r.changed
+	r.mu.Unlock()
+
+	if _, err := r.DialPlan(t.Context(), ServiceRef{Service: "svc", Port: "api"}, p); err != model.ErrNoEndpoints {
+		t.Fatalf("DialPlan err=%v want ErrNoEndpoints", err)
+	}
+
+	r.mu.Lock()
+	after := r.changed
+	r.mu.Unlock()
+	if before != after {
+		t.Fatal("DialPlan signaled availability without any breaker transition")
 	}
 }
 

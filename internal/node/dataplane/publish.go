@@ -15,7 +15,7 @@ func (r *Runtime) Prepare(ctx context.Context, snap *snapshot.Snapshot) (apply.P
 		return nil, model.ErrInvalid
 	}
 	input := snap.MeshPlan
-	if r.verifyStoredPlan != nil {
+	if r.verifyStoredPlan != nil && !snap.LivePlanVerified() {
 		var err error
 		input, err = r.verifyStoredPlan(ctx, snap)
 		if err != nil {

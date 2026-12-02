@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func Issuer(t testing.TB) (func(string, int64) spiffe.SVID, *x509.CertPool) {
@@ -46,11 +47,11 @@ func Issuer(t testing.TB) (func(string, int64) spiffe.SVID, *x509.CertPool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, err := spiffe.ParseID(uri.String())
+		id, err := spiffeid.FromString(uri.String())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return spiffe.SVID{ID: id, CertChain: [][]byte{der}, Bundle: [][]byte{ca.Raw}, Key: leafKey, NotAfter: leaf.NotAfter}
+		return spiffe.SVID{ID: id, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, CertChain: [][]byte{der}, Bundle: [][]byte{ca.Raw}, Key: leafKey}
 	}
 	return issue, roots
 }

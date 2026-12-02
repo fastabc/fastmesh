@@ -3,6 +3,7 @@ package endpoint_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func TestExpireObjectPreservesTombstoneNodeID(t *testing.T) {
 	if _, err := m.Register(context.Background(), session, req); err != nil {
 		t.Fatal(err)
 	}
-	key := model.EndpointKey(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
 	obj, err := s.GetObject(context.Background(), key)
 	if err != nil {
 		t.Fatal(err)

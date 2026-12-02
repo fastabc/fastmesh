@@ -1,11 +1,12 @@
 package plancache
 
 import (
-	"encoding/json"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/internal/controller/index"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/protobuf/types/known/anypb"
 )
@@ -26,25 +27,16 @@ func resource(p projection, view *index.TenantView, typeURL string, now time.Tim
 		plan.Outbound, changed = refreshEndpointDeadlines(plan.Outbound, view)
 		if changed {
 			var err error
-			topology, err = json.Marshal(plan.Wire().Topology)
+			topology, err = planwire.MarshalTopology(plan)
 			if err != nil {
 				return nil, plan, err
 			}
 		}
 	}
-	header, marshalErr := json.Marshal(plan.Wire().Header)
-	if marshalErr != nil {
-		return nil, plan, marshalErr
+	body, err := planwire.PackCachedBody(plan, topology)
+	if err != nil {
+		return nil, plan, err
 	}
-	if len(header)+len(topology)+23 > model.MaxPlanBodyBytes {
-		return nil, plan, model.ErrPlanTooLarge
-	}
-	body := make([]byte, 0, len(header)+len(topology)+24)
-	body = append(body, `{"header":`...)
-	body = append(body, header...)
-	body = append(body, `,"topology":`...)
-	body = append(body, topology...)
-	body = append(body, '}')
 	return &discoveryv1.Resource{Name: plan.NodeID, Version: plan.Hash, Resource: &anypb.Any{TypeUrl: typeURL, Value: body}}, plan, nil
 }
 
@@ -53,7 +45,7 @@ func refreshEndpointDeadlines(outbound []model.OutboundService, view *index.Tena
 	for i, out := range outbound {
 		var endpoints []model.Endpoint
 		for j, e := range out.Endpoints {
-			key := model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID)
+			key := storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)
 			d, ok := view.EndpointDeadline(key)
 			if !ok || d.Equal(e.LeaseExpiresAt) {
 				continue

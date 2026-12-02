@@ -5,6 +5,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"reflect"
+	"slices"
+	"sync"
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
@@ -12,58 +15,90 @@ import (
 
 var ErrMissingTrustBundle = errors.New("spiffe: serve identity missing trust bundle")
 
-// ServerTLSConfig observes the identity source on every handshake. Standard
-// chain verification is retained so HTTPS handlers receive VerifiedChains.
+// ServerTLSConfig observes the identity source on every handshake, caching the
+// parsed root pool and derived tls.Config keyed by raw bundle DER bytes so
+// repeated handshakes avoid reparsing while reflecting rotations immediately.
+// Standard chain verification is retained so HTTPS handlers receive VerifiedChains.
 func ServerTLSConfig(ctx context.Context, source Source, trustDomain string, optional bool) (*tls.Config, error) {
-	native := X509Source{Context: ctx, Source: source}
-	build := func() (*tls.Config, error) {
-		svid, err := source.GetSVID(ctx)
+	native := NewX509Source(ctx, source)
+
+	type cachedServerConfig struct {
+		td         spiffeid.TrustDomain
+		bundle     [][]byte
+		getCertPtr uintptr
+		nextProtos []string
+		tlsCfg     *tls.Config
+	}
+	var (
+		mu     sync.RWMutex
+		cached *cachedServerConfig
+	)
+
+	build := func(getCert func(*tls.ClientHelloInfo) (*tls.Certificate, error), nextProtos []string) (*tls.Config, error) {
+		roots, svid, err := native.BundlePool()
 		if err != nil {
 			return nil, err
 		}
-		if trustDomain != "" && svid.ID.TrustDomain.String() != trustDomain {
+		td := svid.ID.TrustDomain()
+		if td.IsZero() {
+			return nil, ErrInvalidSVID
+		}
+		if trustDomain != "" && td.String() != trustDomain {
 			return nil, ErrTrustDomainMismatch
 		}
-		td, err := spiffeid.TrustDomainFromString(svid.ID.TrustDomain.String())
-		if err != nil {
-			return nil, err
+		getCertPtr := reflect.ValueOf(getCert).Pointer()
+
+		mu.RLock()
+		if cached != nil &&
+			cached.td == td &&
+			cached.getCertPtr == getCertPtr &&
+			slices.Equal(cached.nextProtos, nextProtos) &&
+			sameDERList(cached.bundle, svid.Bundle) {
+			hit := cached.tlsCfg
+			mu.RUnlock()
+			return hit, nil
 		}
-		roots, err := liveRoots(svid.Bundle)
-		if err != nil {
-			return nil, err
+		mu.RUnlock()
+
+		fresh := tlsconfig.MTLSServerConfig(native, native, tlsconfig.AuthorizeMemberOf(td))
+		if getCert != nil {
+			fresh.GetCertificate = getCert
 		}
-		cfg := tlsconfig.MTLSServerConfig(native, native, tlsconfig.AuthorizeMemberOf(td))
-		cfg.NextProtos = []string{"h2", "http/1.1"}
-		cfg.ClientCAs = roots
-		cfg.ClientAuth = tls.RequireAndVerifyClientCert
+		fresh.NextProtos = slices.Clone(nextProtos)
+		fresh.ClientCAs = roots
+		fresh.ClientAuth = tls.RequireAndVerifyClientCert
 		if optional {
-			cfg.ClientAuth = tls.VerifyClientCertIfGiven
-			verify := cfg.VerifyPeerCertificate
-			cfg.VerifyPeerCertificate = func(raw [][]byte, chains [][]*x509.Certificate) error {
+			fresh.ClientAuth = tls.VerifyClientCertIfGiven
+			verify := fresh.VerifyPeerCertificate
+			fresh.VerifyPeerCertificate = func(raw [][]byte, chains [][]*x509.Certificate) error {
 				if len(raw) == 0 {
 					return nil
 				}
 				return verify(raw, chains)
 			}
 		}
-		return cfg, nil
+
+		mu.Lock()
+		cached = &cachedServerConfig{
+			td:         td,
+			bundle:     cloneDERList(svid.Bundle),
+			getCertPtr: reflect.ValueOf(fresh.GetCertificate).Pointer(),
+			nextProtos: slices.Clone(nextProtos),
+			tlsCfg:     fresh,
+		}
+		mu.Unlock()
+		return fresh, nil
 	}
-	cfg, err := build()
+
+	cfg, err := build(nil, []string{"h2", "http/1.1"})
 	if err != nil {
 		return nil, err
 	}
-	cfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		fresh, err := build()
-		if err != nil {
-			return nil, err
-		}
-		// REST may install a public certificate source after constructing the
-		// identity policy. Preserve that source while rotating client roots.
-		fresh.GetCertificate = cfg.GetCertificate
-		fresh.NextProtos = cfg.NextProtos
-		return fresh, nil
+	// Return a top-level shell so callers may customize cfg.GetCertificate or
+	// cfg.NextProtos after construction without mutating the cached config.
+	outer := cfg.Clone()
+	outer.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return build(outer.GetCertificate, outer.NextProtos)
 	}
-	return cfg, nil
+	return outer, nil
 }
-
-func liveRoots(bundle [][]byte) (*x509.CertPool, error) { return BundlePool(SVID{Bundle: bundle}) }

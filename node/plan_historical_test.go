@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"math/big"
 	"net"
 	"net/url"
@@ -64,7 +67,7 @@ func historicalIdentities(t *testing.T) (lifecycleIdentity, lifecycleIdentity, l
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, err := spiffe.ParseID(uri.String())
+		id, err := spiffeid.FromString(uri.String())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +81,7 @@ func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, wo
 	_, p := runtimePlans(controllerIDToID(workload), controllerIDToID(workload))
 	p.TypeURL, p.NodeID, p.Hash = model.PlanTypeURL, nodeID, "historical-topology"
 	p.NotAfter = time.Now().Add(time.Hour) // Even a future signed expiry cannot revive the expired signer.
-	body, err := json.Marshal(p.Wire())
+	body, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,9 +154,9 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				t.Fatal(err)
 			}
 			record, response := historicalRecord(t, expired, registration.NodeId, workload)
-			n.runtime.SetRecipient(model.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
+			n.runtime.SetRecipient(nodesession.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
 			// The network receiver still rejects an expired signing credential.
-			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.SnapshotVerifier, error) { return n.verifier(ctx) }})
+			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: nodesession.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.SnapshotVerifier, error) { return n.verifier(ctx) }})
 			if err != nil {
 				t.Fatal(err)
 			}

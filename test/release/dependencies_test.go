@@ -20,3 +20,17 @@ func TestProductionDependencyBoundary(t *testing.T) {
 		}
 	}
 }
+
+// model is a pure domain contract and must not import any other fastmesh package.
+func TestModelZeroIntraRepoImports(t *testing.T) {
+	cmd := exec.Command("go", "list", "-f", "{{range .Imports}}{{.}}\n{{end}}", "../../model")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("model imports: %v\n%s", err, output)
+	}
+	for _, name := range strings.Fields(string(output)) {
+		if strings.HasPrefix(name, "github.com/fastabc/fastmesh/") {
+			t.Errorf("model package imports intra-repo package: %s", name)
+		}
+	}
+}

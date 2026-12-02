@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,7 +34,7 @@ func TestMaxUsesConcurrentConsumption(t *testing.T) {
 				return model.Node{
 					ID:        fmt.Sprintf("node-%d", i),
 					Tenant:    tok.Tenant,
-					SpiffeID:  "spiffe://test/app",
+					Workload:  spiffeid.RequireFromString("spiffe://test/app"),
 					Ephemeral: tok.Ephemeral,
 					Intent:    model.IntentActive,
 				}, nil
@@ -53,7 +54,7 @@ func TestMaxUsesConcurrentConsumption(t *testing.T) {
 		t.Fatalf("accepted=%d", accepted.Load())
 	}
 	build := func(tok Token) (model.Node, error) {
-		return model.Node{ID: "node-extra", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+		return model.Node{ID: "node-extra", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 	}
 	if _, err := a.Register(context.Background(), token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", 100), build); !errors.Is(err, ErrExhaustedToken) {
 		t.Fatalf("exhausted token registered: %v", err)

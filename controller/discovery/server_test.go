@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -35,7 +36,7 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 			if enrolled.Load() {
 				node.Capabilities = append(node.Capabilities, capability)
 			}
-			return Session{Principal: model.Session{Tenant: "default", NodeID: id, Workload: spiffeid.RequireFromString("spiffe://test/orders")}, Node: node}, nil
+			return Session{Principal: nodesession.Session{Tenant: "default", NodeID: id, Workload: spiffeid.RequireFromString("spiffe://test/orders")}, Node: node}, nil
 		},
 		Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
 		Builder: BuilderFunc(func(_ context.Context, r BuildRequest) (Artifact, error) {

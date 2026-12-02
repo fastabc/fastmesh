@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
 		AckTimeout:        2 * time.Second,
 		Authorize: func(_ context.Context, id, _ string) (Session, error) {
 			return Session{
-				Principal: model.Session{
+				Principal: nodesession.Session{
 					Tenant:   "default",
 					NodeID:   id,
 					Workload: spiffeid.RequireFromString("spiffe://test/orders"),

@@ -9,15 +9,11 @@ import (
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
-func (s *Store) makeLastGoodEnvelope(snap *snapshot.Snapshot) (lastGoodEnvelope, error) {
+func (s *Store) makeLastGoodEnvelopeWithWatermark(snap *snapshot.Snapshot, highWater int64) (lastGoodEnvelope, error) {
 	if snap == nil {
 		return lastGoodEnvelope{}, errors.New("state: last-good snapshot is nil")
 	}
 	envelope := lastGoodEnvelope{Version: lastGoodVersion, Snapshot: snap}
-	highWater, err := s.loadInputRevision()
-	if err != nil {
-		return lastGoodEnvelope{}, err
-	}
 	if snap.MeshPlan != nil {
 		if snap.MeshPlan.InputRevision < highWater {
 			return lastGoodEnvelope{}, ErrRevisionRegression
@@ -33,18 +29,28 @@ func (s *Store) makeLastGoodEnvelope(snap *snapshot.Snapshot) (lastGoodEnvelope,
 func (s *Store) LoadLastGood() (*snapshot.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	journal, err := s.loadApplyJournalEnvelope()
-	if err == nil && journal.Decision == ApplyDecisionCommitted {
-		return s.decodeLastGoodEnvelope(journal.Target)
+	st, err := s.loadPersistedState()
+	if err == nil {
+		s.persisted = &st
+		if st.Decision == ApplyDecisionCommitted {
+			return s.loadEnvelopeFile(st.PendingFile)
+		}
+		if st.LastGoodFile != "" {
+			return s.loadEnvelopeFile(st.LastGoodFile)
+		}
+		return nil, ErrNotFound
 	}
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	return s.loadLastGoodFile()
+	return s.loadEnvelopeFile(snapshotFile)
 }
 
-func (s *Store) loadLastGoodFile() (*snapshot.Snapshot, error) {
-	f, err := os.Open(filepath.Join(s.dir, snapshotFile))
+func (s *Store) loadEnvelopeFile(name string) (*snapshot.Snapshot, error) {
+	if !isSafePayloadName(name) {
+		return nil, errors.New("state: invalid payload path")
+	}
+	f, err := os.Open(filepath.Join(s.dir, name))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotFound

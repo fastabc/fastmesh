@@ -7,7 +7,6 @@ import (
 	"net"
 	"time"
 
-	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/breaker"
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
@@ -30,7 +29,6 @@ func (r *Runtime) DialPlan(ctx context.Context, ref ServiceRef, p *model.Plan) (
 	}
 	endpoints := out.Endpoints
 	var last error = model.ErrNoEndpoints
-	defer r.notifyAvailability()
 	candidates := make([]dialCandidate, 0, len(endpoints))
 	fallback := make([]dialCandidate, 0)
 	for _, endpoint := range endpoints {
@@ -78,7 +76,7 @@ func (r *Runtime) DialPlan(ctx context.Context, ref ServiceRef, p *model.Plan) (
 			last = err
 			continue
 		}
-		native := spiffe.X509Source{Context: ctx, Source: r.identity}
+		native := r.tlsSource()
 		cfg := tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(endpoint.Owner))
 		attemptTimeout := r.timeout
 		if deadline, ok := ctx.Deadline(); ok {
@@ -91,6 +89,7 @@ func (r *Runtime) DialPlan(ctx context.Context, ref ServiceRef, p *model.Plan) (
 			if canceled := ctx.Err(); canceled != nil {
 				if probe {
 					circuit.CancelProbe()
+					r.notifyAvailability()
 				}
 				return nil, canceled
 			}
@@ -98,10 +97,16 @@ func (r *Runtime) DialPlan(ctx context.Context, ref ServiceRef, p *model.Plan) (
 				observer.DialFailed(ref, endpoint.Address, err)
 			}
 			circuit.OnFailure()
+			if probe || circuit.State() == breaker.StateOpen {
+				r.notifyAvailability()
+			}
 			last = err
 			continue
 		}
 		circuit.OnSuccess()
+		if probe {
+			r.notifyAvailability()
+		}
 		tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, endpoint: endpoint, ready: true}
 		if err := r.admit(tracked); err != nil {
 			_ = conn.Close()

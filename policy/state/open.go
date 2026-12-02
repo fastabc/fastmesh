@@ -17,6 +17,9 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, err
+	}
 	lock, err := fslock.Acquire(filepath.Join(dir, ".lock"))
 	if err != nil {
 		return nil, err

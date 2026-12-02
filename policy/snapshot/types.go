@@ -48,6 +48,25 @@ type Snapshot struct {
 	InstallFingerprint string          `json:"install_fingerprint,omitempty"`
 	RoutingFingerprint string          `json:"routing_fingerprint,omitempty"`
 	Resources          []Resource      `json:"resources,omitempty"`
+	verifiedPlan       *model.Plan
+}
+
+// MarkLivePlanVerified binds a MeshPlan pointer that has just passed full
+// cryptographic signature, wire-decode, and recipient verification on the
+// live network path. Because verifiedPlan is unexported, disk-loaded snapshots
+// always return false from LivePlanVerified and undergo full stored-plan
+// verification.
+func (s *Snapshot) MarkLivePlanVerified(p *model.Plan) {
+	if s == nil {
+		return
+	}
+	s.verifiedPlan = p
+}
+
+// LivePlanVerified reports whether s.MeshPlan is the exact pointer marked
+// verified in memory by the live network receiver.
+func (s *Snapshot) LivePlanVerified() bool {
+	return s != nil && s.verifiedPlan != nil && s.MeshPlan == s.verifiedPlan && s.MeshPlanEnvelope != nil
 }
 
 type SignedMeshPlan struct {

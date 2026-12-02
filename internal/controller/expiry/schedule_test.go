@@ -2,6 +2,7 @@ package expiry
 
 import (
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ func TestRenewalSupersedesExpiryAndFailedWorkCanRetry(t *testing.T) {
 	now := time.Now()
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "one", Owner: spiffeid.RequireFromString("spiffe://test/owner"), Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, LeaseExpiresAt: now.Add(time.Minute)}
 	data, _ := json.Marshal(model.EndpointRecord{Endpoint: e})
-	obj := store.Object{Key: model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID), ResourceVersion: 1, Data: data}
+	obj := store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), ResourceVersion: 1, Data: data}
 	var s Schedule
 	s.Reset([]store.Object{obj})
 	e.LeaseExpiresAt = now.Add(2 * time.Minute)
@@ -49,7 +50,7 @@ func TestEphemeralNodesUseVersionedDeadlineHeap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return store.Object{Key: model.NodeKey("ephemeral"), ResourceVersion: version, Data: b}
+		return store.Object{Key: storekeys.Node("ephemeral"), ResourceVersion: version, Data: b}
 	}
 	old := object(now.Add(-time.Minute), 1)
 	newer := object(now, 2)

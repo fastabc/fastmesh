@@ -3,13 +3,13 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	dv "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/model"
 	rpcstatus "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 )
@@ -68,7 +68,7 @@ func checkCoalesceStream[Req, Resp any](t *testing.T, codec streamCodec[Req, Res
 		var revision atomic.Int64
 		s := New(Config{HeartbeatInterval: time.Hour, CoalesceWindow: 50 * time.Millisecond,
 			Authorize: func(context.Context, string, string) (Session, error) {
-				return Session{Principal: model.Session{Tenant: "default", NodeID: "n"}, Node: &dv.Node{Id: "n"}}, nil
+				return Session{Principal: nodesession.Session{Tenant: "default", NodeID: "n"}, Node: &dv.Node{Id: "n"}}, nil
 			},
 			Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return changes, nil },
 			Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
@@ -12,7 +13,7 @@ import (
 
 func (c *Controller) DisableNode(ctx context.Context, id string) error {
 	unchanged := errors.New("node already disabled")
-	_, err := store.UpdateJSON(ctx, c.objects, model.NodeKey(id), 32, func(n *model.Node, exists bool) error {
+	_, err := store.UpdateJSON(ctx, c.objects, storekeys.Node(id), 32, func(n *model.Node, exists bool) error {
 		if !exists {
 			return store.ErrNotFound
 		}
@@ -39,7 +40,7 @@ func (c *Controller) RevokeNode(ctx context.Context, id string) error {
 		return err
 	}
 	for range 8 {
-		obj, err := c.objects.GetObject(ctx, model.NodeKey(id))
+		obj, err := c.objects.GetObject(ctx, storekeys.Node(id))
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}

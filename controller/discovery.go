@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
@@ -12,7 +13,6 @@ import (
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/verify"
 	"github.com/fastabc/fastmesh/store"
-	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -42,16 +42,9 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 	if err != nil {
 		return discovery.Session{}, err
 	}
-	var workload spiffeid.ID
-	if n.SpiffeID != "" {
-		workload, err = spiffeid.FromString(n.SpiffeID)
-		if err != nil {
-			return discovery.Session{}, err
-		}
-	}
 	observed := n.Status
 	capabilities := observed.ReportedCapabilities
-	return discovery.Session{Principal: model.Session{Tenant: n.Tenant, NodeID: n.ID, Workload: workload}, Node: &discoveryv1.Node{Id: n.ID, SpiffeId: n.SpiffeID, Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
+	return discovery.Session{Principal: nodesession.Session{Tenant: n.Tenant, NodeID: n.ID, Workload: n.Workload}, Node: &discoveryv1.Node{Id: n.ID, SpiffeId: n.Workload.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
 }
 
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {

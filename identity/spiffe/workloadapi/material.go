@@ -10,7 +10,6 @@ import (
 	"errors"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	gospiffex509bundle "github.com/spiffe/go-spiffe/v2/bundle/x509bundle"
-	gospiffespiffeid "github.com/spiffe/go-spiffe/v2/spiffeid"
 	gospiffex509svid "github.com/spiffe/go-spiffe/v2/svid/x509svid"
 )
 
@@ -19,14 +18,10 @@ var ErrInvalidKeyPEM = errors.New("workloadapi: invalid key pem")
 // SVIDFromGoSpiffe converts a go-spiffe X.509 SVID into the fastmesh
 // SVID shape.
 func SVIDFromGoSpiffe(in *gospiffex509svid.SVID, trustDomain spiffe.TrustDomain) (spiffe.SVID, error) {
-	if in == nil || len(in.Certificates) == 0 {
+	if in == nil || len(in.Certificates) == 0 || in.ID.IsZero() {
 		return spiffe.SVID{}, spiffe.ErrInvalidSVID
 	}
-	id, err := spiffe.ParseID(in.ID.String())
-	if err != nil {
-		return spiffe.SVID{}, err
-	}
-	if trustDomain != "" && id.TrustDomain != trustDomain {
+	if !trustDomain.IsZero() && in.ID.TrustDomain() != trustDomain {
 		return spiffe.SVID{}, spiffe.ErrTrustDomainMismatch
 	}
 	chain := make([][]byte, 0, len(in.Certificates))
@@ -34,7 +29,8 @@ func SVIDFromGoSpiffe(in *gospiffex509svid.SVID, trustDomain spiffe.TrustDomain)
 		chain = append(chain, append([]byte(nil), cert.Raw...))
 	}
 	return spiffe.SVID{
-		ID:        id,
+		ID:        in.ID,
+		NotBefore: in.Certificates[0].NotBefore,
 		NotAfter:  in.Certificates[0].NotAfter,
 		CertChain: chain,
 		Key:       in.PrivateKey,
@@ -51,11 +47,7 @@ func SVIDFromGoSpiffeWithBundle(in *gospiffex509svid.SVID, bundles *gospiffex509
 	if bundles == nil {
 		return svid, nil
 	}
-	td, err := gospiffespiffeid.TrustDomainFromString(svid.ID.TrustDomain.String())
-	if err != nil {
-		return spiffe.SVID{}, err
-	}
-	bundle, ok := bundles.Get(td)
+	bundle, ok := bundles.Get(svid.ID.TrustDomain())
 	if !ok {
 		return svid, nil
 	}

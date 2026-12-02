@@ -3,6 +3,7 @@ package endpoint_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net/netip"
 	"testing"
 
@@ -26,10 +27,10 @@ func put(t *testing.T, s store.ObjectStore, key store.ObjectKey, value any) stor
 	return obj
 }
 
-func seed(t *testing.T, s store.ObjectStore) (model.Session, endpoint.Registration) {
+func seed(t *testing.T, s store.ObjectStore) (nodesession.Session, endpoint.Registration) {
 	t.Helper()
 
-	session := model.Session{Tenant: "acme", NodeID: "node-payments", Workload: spiffeid.RequireFromString("spiffe://test/payments")}
+	session := nodesession.Session{Tenant: "acme", NodeID: "node-payments", Workload: spiffeid.RequireFromString("spiffe://test/payments")}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}, map[string]any{"spec": model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}})
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.BindGrantKind, Name: "payments"}, map[string]any{"spec": model.BindGrant{Tenant: "acme", Service: "payments", Workload: model.Principal{ID: session.Workload}}})
 	return session, endpoint.Registration{Service: "payments", Port: "api", InstanceID: "instance-1", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:10001"), Ready: true}

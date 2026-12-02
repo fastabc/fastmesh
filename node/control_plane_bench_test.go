@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"encoding/json"
 	"fmt"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"io"
 	"net"
 	"os"
@@ -196,7 +197,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 	// Admission and control-transport TLS are deliberately isolated; plan signing,
 	// verification, watches, compiler, ACK flow control and journal remain real.
 	c, err := controller.New(controller.Config{ID: "measurement", Objects: backing, Leases: backing, Identity: controllerIdentity, DevInsecure: true, LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond, Metrics: metrics, Authorize: func(_ context.Context, id, _ string) (discovery.Session, error) {
-		return discovery.Session{Principal: model.Session{Tenant: "default", NodeID: id, Workload: controllerIDToID(workloadIdentity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
+		return discovery.Session{Principal: nodesession.Session{Tenant: "default", NodeID: id, Workload: controllerIDToID(workloadIdentity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
 	}}))
 	if err != nil {
 		b.Fatal(err)
@@ -250,7 +251,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 		if err := n.state.SaveNodeID(id); err != nil {
 			b.Fatal(err)
 		}
-		n.runtime.SetRecipient(model.Session{Tenant: "default", NodeID: id, Workload: controllerIDToID(workloadIdentity)})
+		n.runtime.SetRecipient(nodesession.Session{Tenant: "default", NodeID: id, Workload: controllerIDToID(workloadIdentity)})
 		pipeline := measurementPipeline{n.pipeline, metrics, applied}
 		a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: pipeline, HighWater: n.state.InputRevision, Verifier: n.verifier})
 		if err != nil {

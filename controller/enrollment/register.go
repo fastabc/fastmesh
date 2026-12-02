@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
@@ -99,7 +100,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 			if err != nil {
 				return model.Node{}, nil, err
 			}
-			saved, err := m.objects.GetObject(ctx, model.NodeKey(committed.NodeID))
+			saved, err := m.objects.GetObject(ctx, storekeys.Node(committed.NodeID))
 			if err != nil {
 				return model.Node{}, nil, err
 			}
@@ -107,7 +108,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 			if err := json.Unmarshal(saved.Data, &node); err != nil {
 				return model.Node{}, nil, err
 			}
-			if node.SpiffeID != workload || node.Tenant != tok.Tenant || node.Intent != model.IntentActive ||
+			if node.Workload.String() != workload || node.Tenant != tok.Tenant || node.Intent != model.IntentActive ||
 				(managed != nil && node.EnrollmentKey != requestID) {
 				return model.Node{}, nil, model.ErrDenied
 			}
@@ -123,7 +124,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		if err != nil {
 			return model.Node{}, nil, err
 		}
-		if node.ID == "" || node.Tenant != tok.Tenant || node.SpiffeID != workload {
+		if node.ID == "" || node.Tenant != tok.Tenant || node.Workload.String() != workload {
 			return model.Node{}, nil, model.ErrInvalid
 		}
 		if managed != nil {
@@ -160,7 +161,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		data, _ := json.Marshal(rec)
 		changes := []store.ObjectChange{
 			{Object: obj},
-			{Object: store.Object{Key: model.NodeKey(node.ID), Data: nodeData}},
+			{Object: store.Object{Key: storekeys.Node(node.ID), Data: nodeData}},
 			{Object: store.Object{Key: resultKey, Data: data}},
 		}
 		err = store.ApplyObjects(ctx, m.objects, changes)

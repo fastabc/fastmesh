@@ -3,7 +3,7 @@ package model
 import (
 	"time"
 
-	"github.com/fastabc/fastmesh/store/key"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 const NodeKind = "Node"
@@ -18,7 +18,6 @@ const (
 	DefaultTenant = "default"
 	SystemTenant  = "system"
 )
-const NodeStatusOwner = "ads-controller"
 
 // CellLabel is the managed label selecting a controller cell. It is separate
 // from operator-defined region labels used for workload placement.
@@ -32,7 +31,7 @@ type Node struct {
 	Tenant    string `json:"tenant"`
 	// EnrollmentKey is the SHA-256 digest of the managed identity public key.
 	EnrollmentKey string            `json:"enrollment_key,omitempty"`
-	SpiffeID      string            `json:"spiffe_id,omitempty"`
+	Workload      spiffeid.ID       `json:"workload,omitzero"`
 	ManagedLabels map[string]string `json:"managed_labels,omitempty"`
 	Intent        string            `json:"intent,omitempty"`
 	Generation    uint64            `json:"generation,omitempty"`
@@ -65,9 +64,4 @@ func ApplyNodeIntent(node Node, intent string, managedLabels map[string]string) 
 	}
 	node.Generation++
 	return node
-}
-
-// NodeKey identifies an enrolled-node record.
-func NodeKey(nodeID string) key.Key {
-	return key.Key{Tenant: SystemTenant, Kind: NodeKind, Name: nodeID}
 }

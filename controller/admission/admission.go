@@ -7,32 +7,33 @@ import (
 	"errors"
 	"time"
 
+	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
-	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
 
-func peerSVID(ctx context.Context) (string, *x509.Certificate, error) {
+func peerSVID(ctx context.Context) (spiffeid.ID, *x509.Certificate, error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return "", nil, status.Error(codes.Unauthenticated, "missing mTLS peer")
+		return spiffeid.ID{}, nil, status.Error(codes.Unauthenticated, "missing mTLS peer")
 	}
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
-	if !ok || len(info.State.PeerCertificates) == 0 {
-		return "", nil, status.Error(codes.Unauthenticated, "missing peer SVID")
+	if !ok {
+		return spiffeid.ID{}, nil, status.Error(codes.Unauthenticated, "missing peer SVID")
 	}
-	cert := info.State.PeerCertificates[0]
-	id, err := x509svid.IDFromCert(cert)
+	id, cert, err := spiffe.PeerIDFromTLS(info.State)
 	if err != nil {
-		return "", nil, status.Error(codes.Unauthenticated, "invalid peer SVID")
+		return spiffeid.ID{}, nil, status.Error(codes.Unauthenticated, "invalid peer SVID")
 	}
-	return id.String(), cert, nil
+	return id, cert, nil
 }
 
 type Admission struct {
@@ -71,7 +72,7 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 		if err != nil {
 			return node, err
 		}
-		obj, err := s.Objects.GetObject(ctx, model.NodeKey(nodeID))
+		obj, err := s.Objects.GetObject(ctx, storekeys.Node(nodeID))
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return node, status.Error(codes.PermissionDenied, "node is not enrolled")
@@ -81,8 +82,8 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 		if err := json.Unmarshal(obj.Data, &node); err != nil {
 			return node, status.Error(codes.Internal, "invalid node registration")
 		}
-		// SpiffeID is the bootstrap-owned binding, not reported status.
-		if node.ID != nodeID || node.SpiffeID == "" || node.SpiffeID != id ||
+		// Workload is the bootstrap-owned binding, not reported status.
+		if node.ID != nodeID || node.Workload.IsZero() || node.Workload != id ||
 			(node.EnrollmentKey != "" && node.EnrollmentKey != bootstrap.KeyID(cert.RawSubjectPublicKeyInfo)) {
 			return node, status.Error(codes.PermissionDenied, "node does not belong to peer")
 		}
@@ -107,6 +108,8 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 	return node, nil
 }
 
+var errNodeDisabled = errors.New("admission: node disabled")
+
 func (s *Admission) recordLastContact(ctx context.Context, nodeID string, lastContact time.Time) error {
 	interval := s.ContactInterval
 	if interval <= 0 {
@@ -116,37 +119,35 @@ func (s *Admission) recordLastContact(ctx context.Context, nodeID string, lastCo
 	if now.Sub(lastContact) < interval {
 		return nil
 	}
-	for range 8 {
-		obj, err := s.Objects.GetObject(ctx, model.NodeKey(nodeID))
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return status.Error(codes.PermissionDenied, "node is not enrolled")
-			}
-			return nil
-		}
-		var current model.Node
-		if err = json.Unmarshal(obj.Data, &current); err != nil {
-			return status.Error(codes.Internal, "invalid node registration")
+	_, err := store.UpdateJSON(ctx, s.Objects, storekeys.Node(nodeID), 8, func(current *model.Node, exists bool) error {
+		if !exists {
+			return store.ErrNotFound
 		}
 		if current.Intent == model.IntentDisabled {
-			return status.Error(codes.PermissionDenied, "node is disabled")
+			return errNodeDisabled
 		}
-		reported := current.Status
-		reported.LastContact = now
-		_, err = store.PutStatusIfVersion(ctx, s.Objects, model.NodeStatusOwner, obj.Key, obj.ResourceVersion, reported)
-		if errors.Is(err, store.ErrConflict) {
-			if _, fenced := store.LeaderHint(err); fenced {
-				return nil
-			}
-			continue
-		}
+		current.Status.LastContact = now
 		return nil
+	})
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return status.Error(codes.PermissionDenied, "node is not enrolled")
+	}
+	if errors.Is(err, errNodeDisabled) {
+		return status.Error(codes.PermissionDenied, "node is disabled")
+	}
+	var syntaxErr *json.SyntaxError
+	var unmarshalErr *json.UnmarshalTypeError
+	if errors.As(err, &syntaxErr) || errors.As(err, &unmarshalErr) {
+		return status.Error(codes.Internal, "invalid node registration")
 	}
 	return nil
 }
 
 func (s *Admission) readDevNode(ctx context.Context, nodeID, requestedTenant string) (model.Node, error) {
-	obj, err := s.Objects.GetObject(ctx, model.NodeKey(nodeID))
+	obj, err := s.Objects.GetObject(ctx, storekeys.Node(nodeID))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			tenant := requestedTenant

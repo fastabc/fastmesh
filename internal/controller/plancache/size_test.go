@@ -3,6 +3,7 @@ package plancache
 import (
 	"context"
 	"errors"
+	"github.com/fastabc/fastmesh/internal/nodesession"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ func TestCatalogPlanBodyBudget(t *testing.T) {
 	for _, count := range []int{1000, 10000} {
 		f, snaps := newCacheFixture(t, 1, count)
 		var c Cache
-		resource, _, err := c.Resource(context.Background(), snaps[0], model.Session{Tenant: snaps[0].Tenant, NodeID: "node", Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
+		resource, _, err := c.Resource(context.Background(), snaps[0], nodesession.Session{Tenant: snaps[0].Tenant, NodeID: "node", Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
 		if count == 1000 {
 			if err != nil {
 				t.Fatal(err)
