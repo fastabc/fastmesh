@@ -3,10 +3,12 @@ package enrollment
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store/memory"
 )
 
@@ -27,10 +29,18 @@ func TestMaxUsesConcurrentConsumption(t *testing.T) {
 			if i%2 == 1 {
 				m = b
 			}
-			tok, err := m.Consume(context.Background(), token.Raw)
+			node, err := m.Register(context.Background(), token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", i+1), func(tok Token) (model.Node, error) {
+				return model.Node{
+					ID:        fmt.Sprintf("node-%d", i),
+					Tenant:    tok.Tenant,
+					SpiffeID:  "spiffe://test/app",
+					Ephemeral: tok.Ephemeral,
+					Intent:    model.IntentActive,
+				}, nil
+			})
 			if err == nil {
 				accepted.Add(1)
-				if !tok.Ephemeral {
+				if !node.Ephemeral {
 					t.Error("lost ephemeral bit")
 				}
 			} else if !errors.Is(err, ErrExhaustedToken) {
@@ -42,13 +52,16 @@ func TestMaxUsesConcurrentConsumption(t *testing.T) {
 	if accepted.Load() != 3 {
 		t.Fatalf("accepted=%d", accepted.Load())
 	}
-	if _, err := a.Validate(context.Background(), token.Raw); !errors.Is(err, ErrExhaustedToken) {
-		t.Fatalf("exhausted token validates: %v", err)
+	build := func(tok Token) (model.Node, error) {
+		return model.Node{ID: "node-extra", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+	}
+	if _, err := a.Register(context.Background(), token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", 100), build); !errors.Is(err, ErrExhaustedToken) {
+		t.Fatalf("exhausted token registered: %v", err)
 	}
 	if err := a.Revoke(context.Background(), token.Token.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Consume(context.Background(), token.Raw); !errors.Is(err, ErrRevokedToken) {
-		t.Fatalf("revoked token consumed: %v", err)
+	if _, err := b.Register(context.Background(), token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", 101), build); !errors.Is(err, ErrRevokedToken) {
+		t.Fatalf("revoked token registered: %v", err)
 	}
 }

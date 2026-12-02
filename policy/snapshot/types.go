@@ -34,9 +34,8 @@ type Resource struct {
 
 // Snapshot is the full desired state for one node and tenant.
 type Snapshot struct {
-	// MeshPlan is local composition state for the single apply/journal path.
-	// It travels over ADS only in its independent fastmesh.plan.v1 envelope,
-	// never as a host snapshot resource. CanonicalHash retains its v1 rules.
+	// MeshPlan is local state for the single apply/journal path.
+	// It travels over ADS only in its independent fastmesh.plan.v1 envelope.
 	MeshPlan *model.Plan `json:"mesh_plan,omitempty"`
 	// MeshPlanEnvelope preserves exactly the authenticated bytes, including
 	// fields unknown to this binary, through journal and last-good recovery.

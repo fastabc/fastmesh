@@ -47,7 +47,9 @@ func TestPutServicePreservesDesiredPortsWithoutMutatingCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var record model.ServiceRecord
+	var record struct {
+		Spec model.Service `json:"spec"`
+	}
 	if err := json.Unmarshal(obj.Data, &record); err != nil {
 		t.Fatal(err)
 	}

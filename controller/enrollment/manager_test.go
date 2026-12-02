@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/model"
 	filestore "github.com/fastabc/fastmesh/store/file"
 	"github.com/fastabc/fastmesh/store/memory"
 )
 
-func TestManagerCreateValidateRevokeWithMemoryStore(t *testing.T) {
+func TestManagerCreateRegisterRevokeWithMemoryStore(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
@@ -27,18 +28,24 @@ func TestManagerCreateValidateRevokeWithMemoryStore(t *testing.T) {
 	if !strings.HasPrefix(created.Raw, "fmboot.") {
 		t.Fatalf("raw token %q missing prefix", created.Raw)
 	}
-	validated, err := m.Validate(context.Background(), created.Raw)
-	if err != nil {
-		t.Fatalf("Validate returned error: %v", err)
+	build := func(tok Token) (model.Node, error) {
+		return model.Node{ID: "node-1", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
 	}
-	if validated.ID != created.Token.ID {
-		t.Fatalf("validated id=%q want %q", validated.ID, created.Token.ID)
+	if _, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "", build); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("Register empty requestID err=%v want ErrInvalidToken", err)
+	}
+	node, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", build)
+	if err != nil {
+		t.Fatalf("Register returned error: %v", err)
+	}
+	if node.ID != "node-1" {
+		t.Fatalf("registered node id=%q want node-1", node.ID)
 	}
 	if err := m.Revoke(context.Background(), created.Token.ID); err != nil {
 		t.Fatalf("Revoke returned error: %v", err)
 	}
-	if _, err := m.Validate(context.Background(), created.Raw); !errors.Is(err, ErrRevokedToken) {
-		t.Fatalf("Validate revoked err=%v want ErrRevokedToken", err)
+	if _, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "fedcba9876543210fedcba9876543210", build); !errors.Is(err, ErrRevokedToken) {
+		t.Fatalf("Register revoked err=%v want ErrRevokedToken", err)
 	}
 }
 
@@ -53,8 +60,11 @@ func TestManagerRejectsExpiredToken(t *testing.T) {
 	}
 
 	now = now.Add(2 * time.Second)
-	if _, err := m.Validate(context.Background(), created.Raw); !errors.Is(err, ErrExpiredToken) {
-		t.Fatalf("Validate expired err=%v want ErrExpiredToken", err)
+	build := func(tok Token) (model.Node, error) {
+		return model.Node{ID: "node-1", Tenant: tok.Tenant, SpiffeID: "spiffe://test/app", Intent: model.IntentActive}, nil
+	}
+	if _, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", build); !errors.Is(err, ErrExpiredToken) {
+		t.Fatalf("Register expired err=%v want ErrExpiredToken", err)
 	}
 }
 

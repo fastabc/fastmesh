@@ -22,7 +22,6 @@ type Runtime struct {
 	identity         spiffe.Source
 	timeout          time.Duration
 	plan             planHolder
-	planSource       func() *model.Plan
 	verifyStoredPlan func(context.Context, *snapshot.Snapshot) (*model.Plan, error)
 	mu               sync.Mutex
 	inputPlan        *model.Plan // Last committed signed input; protected by mu.
@@ -42,16 +41,6 @@ func New(identity spiffe.Source, timeout time.Duration) *Runtime {
 	zero := make(chan struct{})
 	close(zero)
 	return &Runtime{identity: identity, timeout: timeout, listeners: map[*Listener]struct{}{}, active: map[*Conn]struct{}{}, circuits: map[endpointKey]*breaker.Breaker{}, connections: map[endpointKey]int{}, zero: zero, changed: make(chan struct{})}
-}
-
-func (r *Runtime) addrs() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []string
-	for l := range r.listeners {
-		out = append(out, l.Addr().String())
-	}
-	return out
 }
 
 func (r *Runtime) Shutdown(ctx context.Context) error {
@@ -84,10 +73,8 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	}
 }
 
-// Plan source and verification callbacks are configured before the runtime is
-// started. Published plans and connection state remain owned by the runtime.
-func (r *Runtime) SetPlanSource(source func() *model.Plan) { r.planSource = source }
-
+// SetStoredPlanVerifier configures stored-plan verification before the runtime
+// is started. Published plans and connection state remain owned by the runtime.
 func (r *Runtime) SetStoredPlanVerifier(verify func(context.Context, *snapshot.Snapshot) (*model.Plan, error)) {
 	r.verifyStoredPlan = verify
 }

@@ -23,16 +23,14 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		n.mu.Unlock()
 		return errors.New("mesh node: already started or closed")
 	}
-	if n.composition == nil {
-		st, openErr := state.Open(n.cfg.StateDir)
-		if openErr != nil {
-			n.mu.Unlock()
-			return openErr
-		}
-		n.state = st
-		n.pipeline = apply.NewPipeline(apply.NewHolder(), st)
-		n.pipeline.AddCommitHook(n.runtime)
+	st, openErr := state.Open(n.cfg.StateDir)
+	if openErr != nil {
+		n.mu.Unlock()
+		return openErr
 	}
+	n.state = st
+	n.pipeline = apply.NewPipeline(apply.NewHolder(), st)
+	n.pipeline.AddCommitHook(n.runtime)
 	n.started = true
 	n.controlState = "connecting"
 	n.ctx, n.cancel = context.WithCancel(ctx)
@@ -77,7 +75,7 @@ func (n *Node) Run(ctx context.Context) error {
 
 // Close stops control work, drains traffic, and waits for apply before releasing
 // owned state. DrainTimeout is not a deadline for this entire operation.
-// The caller owns the identity Source and any injected composition state.
+// The caller owns the identity Source.
 func (n *Node) Close() error {
 	n.closeOnce.Do(func() {
 		n.mu.Lock()
@@ -111,7 +109,7 @@ func (n *Node) Close() error {
 		for _, conn := range n.conns {
 			_ = conn.Close()
 		}
-		if n.composition == nil && n.state != nil {
+		if n.state != nil {
 			n.closeErr = errors.Join(n.closeErr, n.state.Close())
 		}
 	})
@@ -173,11 +171,7 @@ func (n *Node) enroll(ctx context.Context, workload spiffeid.ID, opts []grpc.Dia
 	return nil
 }
 func (n *Node) newControlConfig(recipient model.Session, ready chan<- struct{}) (control.Config, error) {
-	var input apply.Applier = n.pipeline
-	if n.composition != nil {
-		input = composedInput{n.composition, true}
-	}
-	applier, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: recipient, Pipeline: input, Verifier: n.verifier, HighWater: n.state.InputRevision})
+	applier, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: recipient, Pipeline: n.pipeline, Verifier: n.verifier, HighWater: n.state.InputRevision})
 	if err != nil {
 		return control.Config{}, err
 	}
@@ -267,10 +261,8 @@ func (n *Node) prepareSession() (model.Session, error) {
 	}
 	recipient := model.Session{Tenant: n.cfg.Tenant, NodeID: n.nodeID, Workload: workload}
 	n.runtime.SetRecipient(recipient)
-	if n.composition == nil {
-		if _, err := n.pipeline.Restore(); err != nil {
-			return model.Session{}, err
-		}
+	if _, err := n.pipeline.Restore(); err != nil {
+		return model.Session{}, err
 	}
 
 	return recipient, nil

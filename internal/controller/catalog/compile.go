@@ -54,7 +54,7 @@ func CompileWithDeadlines(c Catalog, revision int64, recipient model.Session, no
 				continue
 			}
 			out := model.OutboundService{Service: name, Port: port, RequiresL7: record.Spec.RequiresL7, Owners: owners, Endpoints: []model.Endpoint{}}
-			for _, e := range record.Status.Endpoints {
+			for _, e := range record.Endpoints {
 				if deadline != nil {
 					if updated, ok := deadline(model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {
 						e.LeaseExpiresAt = updated

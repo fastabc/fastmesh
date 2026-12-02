@@ -103,15 +103,6 @@ type Session struct {
 	Workload spiffeid.ID
 }
 
-type ServiceStatus struct {
-	Endpoints []Endpoint `json:"endpoints"`
-}
-
-type ServiceRecord struct {
-	Spec   Service       `json:"spec"`
-	Status ServiceStatus `json:"status"`
-}
-
 func ExactName(s string) bool {
 	return s != "" && !strings.ContainsAny(s, "*? /\\\t\r\n")
 }
@@ -158,28 +149,16 @@ func (a ServiceAccess) Validate() error {
 }
 
 // Principal is exactly one authenticated ID or an administrator-owned group.
-// Exact IDs retain their historical JSON string encoding.
 type Principal struct {
-	ID    spiffeid.ID `json:"id,omitempty"`
+	ID    spiffeid.ID `json:"id,omitzero"`
 	Group string      `json:"group,omitempty"`
 }
 
 func (p Principal) Valid() bool {
 	return (!p.ID.IsZero() && p.Group == "" && !strings.ContainsAny(p.ID.String(), "*?")) || (p.ID.IsZero() && ExactName(p.Group))
 }
-func (p Principal) MarshalJSON() ([]byte, error) {
-	if p.Group == "" {
-		return json.Marshal(p.ID)
-	}
-	type plain Principal
-	return json.Marshal(plain(p))
-}
 func (p *Principal) UnmarshalJSON(b []byte) error {
 	*p = Principal{}
-	b = bytes.TrimSpace(b)
-	if len(b) > 0 && b[0] == '"' {
-		return json.Unmarshal(b, &p.ID)
-	}
 	type plain Principal
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()

@@ -34,7 +34,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 		}
 		return obj
 	}
-	put(model.ServiceKind, "api", model.ServiceRecord{Spec: model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}}})
+	put(model.ServiceKind, "api", map[string]any{"spec": model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}}})
 	put(model.BindGrantKind, "grant", map[string]any{"spec": model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{ID: owner}}})
 	put(model.ServiceAccessKind, "access", map[string]any{"spec": model.ServiceAccess{Tenant: "default", Service: "api", Source: model.Principal{ID: owner}}})
 	endpoint := put(model.EndpointKind, model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})

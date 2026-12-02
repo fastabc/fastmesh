@@ -12,6 +12,7 @@ import (
 	"time"
 
 	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
+	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -118,6 +119,7 @@ func (b *Listener) registerConditions(ctx context.Context, serving, terminating 
 
 func (b *Listener) renew(ctx context.Context, lease *catalogv1.EndpointLease) {
 	defer close(b.done)
+	retryBackoff := backoff.Jittered{Base: 100 * time.Millisecond, Max: time.Second}
 	retry := time.Duration(0)
 	for {
 		delay := 100 * time.Millisecond
@@ -156,12 +158,13 @@ func (b *Listener) renew(ctx context.Context, lease *catalogv1.EndpointLease) {
 		b.leaseMu.Unlock()
 		if err == nil {
 			lease, retry = next, 0
+			retryBackoff.Reset()
 			continue
 		}
 		if status.Code(err) == codes.FailedPrecondition {
 			lease = nil
 		}
-		retry = min(max(2*retry, 100*time.Millisecond), time.Second)
+		retry = retryBackoff.Next()
 	}
 }
 

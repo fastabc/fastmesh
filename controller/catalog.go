@@ -16,39 +16,35 @@ func (c *Controller) CreateJoinToken(ctx context.Context, req enrollment.CreateR
 	return c.enrollment.Create(ctx, req)
 }
 
-func (c *Controller) PutService(ctx context.Context, service model.Service) error {
-	if err := service.Validate(); err != nil {
-		return err
-	}
-	key := store.ObjectKey{Tenant: service.Tenant, Kind: model.ServiceKind, Name: service.Name}
-	_, err := store.UpdateJSON(ctx, c.objects, key, 8, func(record *model.ServiceRecord, _ bool) error { record.Spec = service; return nil })
-	return err
+type storedSpec[T any] struct {
+	Spec T `json:"spec"`
 }
 
-func (c *Controller) PutBindGrant(ctx context.Context, grant model.BindGrant) error {
-	if err := grant.Validate(); err != nil {
+func putCatalogSpec[T interface{ Validate() error }](ctx context.Context, objects store.ObjectStore, tenant, kind, name string, spec T) error {
+	if err := spec.Validate(); err != nil {
 		return err
 	}
-	return c.putDesired(ctx, grant.Tenant, model.BindGrantKind, grant.Name, grant)
-}
-
-func (c *Controller) PutServiceAccess(ctx context.Context, access model.ServiceAccess) error {
-	if err := access.Validate(); err != nil {
-		return err
-	}
-	return c.putDesired(ctx, access.Tenant, model.ServiceAccessKind, access.Name, access)
-}
-
-func (c *Controller) putDesired(ctx context.Context, tenant, kind, name string, spec any) error {
 	if !model.ExactName(name) {
 		return model.ErrInvalid
 	}
-	data, err := json.Marshal(map[string]any{"spec": spec})
+	data, err := json.Marshal(storedSpec[T]{Spec: spec})
 	if err != nil {
 		return err
 	}
-	_, err = c.objects.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: tenant, Kind: kind, Name: name}, Data: data})
+	_, err = objects.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: tenant, Kind: kind, Name: name}, Data: data})
 	return err
+}
+
+func (c *Controller) PutService(ctx context.Context, service model.Service) error {
+	return putCatalogSpec(ctx, c.objects, service.Tenant, model.ServiceKind, service.Name, service)
+}
+
+func (c *Controller) PutBindGrant(ctx context.Context, grant model.BindGrant) error {
+	return putCatalogSpec(ctx, c.objects, grant.Tenant, model.BindGrantKind, grant.Name, grant)
+}
+
+func (c *Controller) PutServiceAccess(ctx context.Context, access model.ServiceAccess) error {
+	return putCatalogSpec(ctx, c.objects, access.Tenant, model.ServiceAccessKind, access.Name, access)
 }
 
 func (c *Controller) DeleteService(ctx context.Context, tenant, name string) error {
@@ -107,10 +103,7 @@ func (c *Controller) DeleteServiceAccess(ctx context.Context, tenant, name strin
 }
 
 func (c *Controller) PutWorkloadGroup(ctx context.Context, group model.WorkloadGroup) error {
-	if err := group.Validate(); err != nil {
-		return err
-	}
-	return c.putDesired(ctx, group.Tenant, model.WorkloadGroupKind, group.Name, group)
+	return putCatalogSpec(ctx, c.objects, group.Tenant, model.WorkloadGroupKind, group.Name, group)
 }
 func (c *Controller) DeleteWorkloadGroup(ctx context.Context, tenant, name string) error {
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.WorkloadGroupKind, Name: name})

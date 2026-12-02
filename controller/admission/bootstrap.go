@@ -10,6 +10,7 @@ import (
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/controller/enrollment"
+	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"google.golang.org/grpc/codes"
@@ -83,14 +84,10 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 		return node, nil
 	})
 	if err != nil {
-		code := codes.Internal
-		switch {
-		case errors.Is(err, enrollment.ErrInvalidToken), errors.Is(err, enrollment.ErrRevokedToken), errors.Is(err, enrollment.ErrExpiredToken), errors.Is(err, enrollment.ErrExhaustedToken), errors.Is(err, model.ErrDenied), errors.Is(err, store.ErrNotFound):
-			code = codes.PermissionDenied
-		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrCommitUncertain):
-			code = codes.Unavailable
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
-		return nil, status.Error(code, err.Error())
+		return nil, grpcerr.FromError(err)
 	}
 	// A retry on another cell must not redirect the already-enrolled Node to
 	// addresses that cannot serve its committed region binding.

@@ -17,9 +17,8 @@ Providers use `Listen`, `ServeHTTP` or `NewGRPCServer`; consumers use `Dial`,
 Always close the Node and client idle connections. `ConnectTimeout` bounds an
 attempt; `DialTimeout` bounds the overall dial; `DrainTimeout` bounds listener
 and connection draining. `Close` also waits for control/apply work, so blocking
-hooks or observers can outlive that timeout. Configure pipeline hooks before
-starting it, and honor callback cancellation. The caller owns the identity Source
-and injected composition state; Node closes its standalone state after apply stops.
+observers can outlive that timeout. Honor callback cancellation. The caller owns
+the identity Source; Node closes its local state after apply stops.
 Wildcard listener addresses require a concrete advertised address.
 
 ## Controller
@@ -112,10 +111,12 @@ the renewed material on subsequent calls.
 
 ## Host extensions and observability
 
-`controller.WithDiscovery`, `WithBuilder` and `WithGRPCRegistrars` provide typed
-composition. `node.WithProjection` connects host-owned apply/runtime integration;
-see its Go documentation for the complete contract. Host resources use independent
-TypeURLs and schemas. Mesh plans always use the single signed v1 contract.
+`controller.WithDiscovery` and `controller.WithGRPCRegistrars` allow embedding
+applications to configure discovery limits or mount additional gRPC services on
+the controller server. Applications synchronizing custom business configuration
+build directly on the mesh transport (`Node.ServeHTTP` / `Node.HTTPClient`, see
+the [application configuration example](../examples/app-config/README.md)). Mesh
+plans always use the single signed v1 contract.
 
 Observer callbacks must return promptly. Hosts supply metrics exporters and
 product-specific status owners; see the [observer example](../examples/observability/README.md).

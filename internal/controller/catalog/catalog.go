@@ -17,8 +17,13 @@ func Ranges(tenant string) []store.Range {
 	return []store.Range{{Tenant: tenant, Kind: model.ServiceKind}, {Tenant: tenant, Kind: model.BindGrantKind}, {Tenant: tenant, Kind: model.ServiceAccessKind}, {Tenant: tenant, Kind: model.EndpointKind}, {Tenant: tenant, Kind: model.WorkloadGroupKind}}
 }
 
+type CompiledService struct {
+	Spec      model.Service
+	Endpoints []model.Endpoint
+}
+
 type Catalog struct {
-	Services        map[string]model.ServiceRecord
+	Services        map[string]CompiledService
 	Grants          []model.BindGrant
 	Access          []model.ServiceAccess
 	Groups          map[string]model.WorkloadGroup
@@ -32,7 +37,7 @@ type Catalog struct {
 // Unknown fields are ignored; malformed or invalid objects are isolated so
 // they cannot prevent unrelated services and policies from being compiled.
 func Decode(view store.View, tenant string) (Catalog, error) {
-	c := Catalog{Services: map[string]model.ServiceRecord{}, Groups: map[string]model.WorkloadGroup{}}
+	c := Catalog{Services: map[string]CompiledService{}, Groups: map[string]model.WorkloadGroup{}}
 	endpoints := make(map[store.ObjectKey]model.Endpoint)
 	for _, r := range Ranges(tenant) {
 		objects, ok := view.Objects[r]
@@ -64,7 +69,9 @@ func Decode(view store.View, tenant string) (Catalog, error) {
 					delete(endpoints, obj.Key)
 				}
 			case model.ServiceKind:
-				var record model.ServiceRecord
+				var record struct {
+					Spec model.Service `json:"spec"`
+				}
 				if err := DecodeObject(obj.Data, &record); err != nil {
 					slog.Warn("catalog: ignoring malformed service", "key", obj.Key, "error", err)
 					continue
@@ -77,8 +84,7 @@ func Decode(view store.View, tenant string) (Catalog, error) {
 					slog.Warn("catalog: ignoring service with mismatched key", "key", obj.Key)
 					continue
 				}
-				record.Status = model.ServiceStatus{}
-				c.Services[obj.Key.Name] = record
+				c.Services[obj.Key.Name] = CompiledService{Spec: record.Spec}
 			case model.BindGrantKind:
 				grant, err := DecodeBindGrant(obj)
 				if err != nil {
@@ -106,20 +112,20 @@ func Decode(view store.View, tenant string) (Catalog, error) {
 			}
 		}
 	}
-	// Assemble endpoint status from independent instance records.
+	// Assemble endpoints from independent instance records.
 	for _, e := range endpoints {
 		service, ok := c.Services[e.Service]
 		if !ok {
 			continue
 		}
 		if _, exists := service.Spec.Port(e.Port); exists {
-			service.Status.Endpoints = append(service.Status.Endpoints, e)
+			service.Endpoints = append(service.Endpoints, e)
 			c.Services[e.Service] = service
 		}
 	}
 	for name, service := range c.Services {
-		sort.Slice(service.Status.Endpoints, func(i, j int) bool {
-			a, b := service.Status.Endpoints[i], service.Status.Endpoints[j]
+		sort.Slice(service.Endpoints, func(i, j int) bool {
+			a, b := service.Endpoints[i], service.Endpoints[j]
 			return a.Owner.String()+"\n"+a.InstanceID < b.Owner.String()+"\n"+b.InstanceID
 		})
 		c.Services[name] = service

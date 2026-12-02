@@ -92,7 +92,8 @@ func TestReconciliationBackoffKeepsRenewingControllerLease(t *testing.T) {
 		t.Fatal("reconciliation did not recover")
 	}
 	previous := <-s.attempts
-	for _, minimum := range []time.Duration{10, 20, 40, 80} {
+	// Index watch retry uses [0.5x, 1.0x) jittered exponential backoff starting at 10ms.
+	for _, minimum := range []time.Duration{5, 10, 20, 40} {
 		attempt := <-s.attempts
 		if attempt.Sub(previous) < minimum*time.Millisecond {
 			t.Errorf("retry interval=%s, want at least %s", attempt.Sub(previous), minimum*time.Millisecond)

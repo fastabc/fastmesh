@@ -19,46 +19,11 @@ import (
 
 var ErrVerificationFailed = errors.New("verify: snapshot verification failed")
 
-// Content checks the canonical revision; it does not authenticate a sender.
-func Content(snap *snapshot.Snapshot) error {
-	if snap == nil {
-		return errors.New("verify: nil snapshot")
-	}
-	want := snapshot.CanonicalHash(snap)
-	if snap.Revision != want {
-		return fmt.Errorf("verify: revision %q does not match content hash %q", snap.Revision, want)
-	}
-	return nil
-}
-
-// SignatureVerifyFunc checks a structured detached snapshot signature.
-type SignatureVerifyFunc func(ctx context.Context, snap *snapshot.Snapshot, sig snapshot.Signature) error
-
 // SnapshotVerifier verifies structured controller snapshot signatures.
 type SnapshotVerifier struct {
-	NodeID               string
-	Tenant               string
 	TrustDomain          spiffe.TrustDomain
 	Roots                *x509.CertPool
 	AllowedControllerIDs []string
-}
-
-// Verify checks a snapshot's content hash and detached signature.
-func (v SnapshotVerifier) Verify(ctx context.Context, snap *snapshot.Snapshot, sig snapshot.Signature) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if snap == nil || (v.NodeID != "" && snap.NodeID != v.NodeID) || (v.Tenant != "" && snap.Tenant != v.Tenant) {
-		return fmt.Errorf("%w: wrong snapshot recipient", ErrVerificationFailed)
-	}
-	if err := Content(snap); err != nil {
-		return fmt.Errorf("%w: %v", ErrVerificationFailed, err)
-	}
-	payload, err := snapshot.SigningPayload(snap)
-	if err != nil {
-		return err
-	}
-	return v.VerifyPayload(ctx, payload, sig)
 }
 
 // VerifyPayload checks a detached asymmetric signature against trusted roots

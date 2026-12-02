@@ -19,10 +19,9 @@ const (
 
 // Register consumes a token and creates the complete Node in one transaction.
 // build is trusted controller code and may be called again after a CAS conflict.
-// A request ID binds retries to the token and authenticated workload. Replays
-// require a still-valid token and an existing, active Node; they never recreate
-// deleted Nodes or change registration metadata. An empty ID preserves legacy
-// registration without response-loss idempotency.
+// A 32-hex-character request ID binds retries to the token and authenticated
+// workload. Replays require a still-valid token and an existing, active Node;
+// they never recreate deleted Nodes or change registration metadata.
 func (m *Manager) Register(ctx context.Context, raw, workload, requestID string, build func(Token) (model.Node, error)) (model.Node, error) {
 	node, _, err := m.register(ctx, raw, workload, requestID, nil, func(tok storedToken) (model.Node, error) {
 		return build(tok.Token)
@@ -36,16 +35,10 @@ type registrationRecord struct {
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 
-func decodeRegistrationRecord(data []byte, managed bool) (registrationRecord, error) {
+func decodeRegistrationRecord(data []byte) (registrationRecord, error) {
 	var rec registrationRecord
 	if err := json.Unmarshal(data, &rec); err == nil && rec.NodeID != "" {
 		return rec, nil
-	}
-	if !managed {
-		var nodeID string
-		if err := json.Unmarshal(data, &nodeID); err == nil && nodeID != "" {
-			return registrationRecord{NodeID: nodeID}, nil
-		}
 	}
 	return registrationRecord{}, errors.New("enrollment: invalid registration record")
 }
@@ -60,9 +53,11 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		return model.Node{}, nil, err
 	}
 	if managed != nil {
+		if requestID == "" {
+			return model.Node{}, nil, ErrInvalidToken
+		}
 		secret = prefix + "." + secret
-	}
-	if managed == nil && requestID != "" {
+	} else {
 		decoded, err := hex.DecodeString(requestID)
 		if err != nil || len(decoded) != 16 {
 			return model.Node{}, nil, ErrInvalidToken
@@ -98,30 +93,28 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		binding, _ := json.Marshal([]string{id, workload, requestID})
 		sum := sha256.Sum256(binding)
 		resultKey := store.ObjectKey{Tenant: model.SystemTenant, Kind: KindRegistration, Name: hex.EncodeToString(sum[:])}
-		if requestID != "" {
-			result, err := m.objects.GetObject(ctx, resultKey)
-			if err == nil {
-				committed, err := decodeRegistrationRecord(result.Data, managed != nil)
-				if err != nil {
-					return model.Node{}, nil, err
-				}
-				saved, err := m.objects.GetObject(ctx, model.NodeKey(committed.NodeID))
-				if err != nil {
-					return model.Node{}, nil, err
-				}
-				var node model.Node
-				if err := json.Unmarshal(saved.Data, &node); err != nil {
-					return model.Node{}, nil, err
-				}
-				if node.SpiffeID != workload || node.Tenant != tok.Tenant || node.Intent != model.IntentActive ||
-					(managed != nil && node.EnrollmentKey != requestID) {
-					return model.Node{}, nil, model.ErrDenied
-				}
-				return node, committed.Chain, nil
-			}
-			if !errors.Is(err, store.ErrNotFound) {
+		result, err := m.objects.GetObject(ctx, resultKey)
+		if err == nil {
+			committed, err := decodeRegistrationRecord(result.Data)
+			if err != nil {
 				return model.Node{}, nil, err
 			}
+			saved, err := m.objects.GetObject(ctx, model.NodeKey(committed.NodeID))
+			if err != nil {
+				return model.Node{}, nil, err
+			}
+			var node model.Node
+			if err := json.Unmarshal(saved.Data, &node); err != nil {
+				return model.Node{}, nil, err
+			}
+			if node.SpiffeID != workload || node.Tenant != tok.Tenant || node.Intent != model.IntentActive ||
+				(managed != nil && node.EnrollmentKey != requestID) {
+				return model.Node{}, nil, model.ErrDenied
+			}
+			return node, committed.Chain, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return model.Node{}, nil, err
 		}
 		if err := m.validate(tok, secret, true); err != nil {
 			return model.Node{}, nil, err
@@ -145,29 +138,30 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		if err != nil {
 			return model.Node{}, nil, err
 		}
-		changes := []store.ObjectChange{{Object: obj}, {Object: store.Object{Key: model.NodeKey(node.ID), Data: nodeData}}}
-		if requestID != "" {
-			expiresAt := tok.ExpiresAt
-			if expiresAt.IsZero() {
-				expiresAt = m.clock().UTC().Add(defaultRegistrationTTL)
-			}
-			result := registrationRecord{NodeID: node.ID, ExpiresAt: expiresAt}
-			if managed != nil {
-				if issuedFor != workload {
-					chain, err = managed.issue(ctx, workload, managed.key)
-					if err != nil {
-						return model.Node{}, nil, err
-					}
-					issuedFor = workload
-				}
-				// Issuing can outlast the token's validity.
-				if err := m.validate(tok, secret, false); err != nil {
+		expiresAt := tok.ExpiresAt
+		if expiresAt.IsZero() {
+			expiresAt = m.clock().UTC().Add(defaultRegistrationTTL)
+		}
+		rec := registrationRecord{NodeID: node.ID, ExpiresAt: expiresAt}
+		if managed != nil {
+			if issuedFor != workload {
+				chain, err = managed.issue(ctx, workload, managed.key)
+				if err != nil {
 					return model.Node{}, nil, err
 				}
-				result.Chain = chain
+				issuedFor = workload
 			}
-			data, _ := json.Marshal(result)
-			changes = append(changes, store.ObjectChange{Object: store.Object{Key: resultKey, Data: data}})
+			// Issuing can outlast the token's validity.
+			if err := m.validate(tok, secret, false); err != nil {
+				return model.Node{}, nil, err
+			}
+			rec.Chain = chain
+		}
+		data, _ := json.Marshal(rec)
+		changes := []store.ObjectChange{
+			{Object: obj},
+			{Object: store.Object{Key: model.NodeKey(node.ID), Data: nodeData}},
+			{Object: store.Object{Key: resultKey, Data: data}},
 		}
 		err = store.ApplyObjects(ctx, m.objects, changes)
 		var fenced *store.NotLeaderError
@@ -214,7 +208,7 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rec, err := decodeRegistrationRecord(obj.Data, true)
+		rec, err := decodeRegistrationRecord(obj.Data)
 		if err != nil || rec.ExpiresAt.IsZero() || now.Before(rec.ExpiresAt) {
 			continue
 		}

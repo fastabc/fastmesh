@@ -86,7 +86,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Services["payments"].Status.Endpoints) != 0 {
+	if len(c.Services["payments"].Endpoints) != 0 {
 		t.Fatal("revoked endpoint remains")
 	}
 	if err = s.DeleteObject(ctx, before.Key); err != nil {
@@ -123,7 +123,7 @@ func TestConcurrentEndpointUpdatesPreserveBothInstancesAndSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := c.Services["payments"]
-	if len(record.Status.Endpoints) != 4 || record.Spec.Ports[0].Number != 8080 {
+	if len(record.Endpoints) != 4 || record.Spec.Ports[0].Number != 8080 {
 		t.Fatalf("lost write: %+v", record)
 	}
 }
@@ -172,7 +172,7 @@ func TestExpirySurvivesRestartAndLeaderHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Services["payments"].Status.Endpoints) != 0 {
+	if len(c.Services["payments"].Endpoints) != 0 {
 		t.Fatal("expired endpoint survived handoff")
 	}
 	if _, err = newLeader.Register(ctx, session, req); !errors.Is(err, endpoint.ErrGeneration) {
@@ -206,13 +206,15 @@ func TestStatusCASDoesNotOverwriteConcurrentDesiredEdit(t *testing.T) {
 	seed(t, s)
 	key := store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}
 	old, _ := s.GetObject(ctx, key)
-	var record model.ServiceRecord
+	var record struct {
+		Spec model.Service `json:"spec"`
+	}
 	if err := json.Unmarshal(old.Data, &record); err != nil {
 		t.Fatal(err)
 	}
 	record.Spec.Ports[0].Number = 9090
 	put(t, s, key, record)
-	if _, err := store.PutStatusIfVersion(ctx, s, model.CatalogStatusOwner, key, old.ResourceVersion, record.Status); !errors.Is(err, store.ErrConflict) {
+	if _, err := store.PutStatusIfVersion(ctx, s, model.CatalogStatusOwner, key, old.ResourceVersion, map[string]any{}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("stale status write: %v", err)
 	}
 	current, _ := s.GetObject(ctx, key)

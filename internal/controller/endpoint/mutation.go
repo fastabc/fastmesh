@@ -23,7 +23,7 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.Session, ser
 		if err := ctx.Err(); err != nil {
 			return model.Endpoint{}, err
 		}
-		_, serviceRecord, err := m.service(ctx, session.Tenant, service)
+		_, serviceSpec, err := m.service(ctx, session.Tenant, service)
 		if err != nil {
 			return model.Endpoint{}, err
 		}
@@ -49,7 +49,7 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.Session, ser
 		if record.NodeID != "" && record.NodeID != session.NodeID {
 			return model.Endpoint{}, ErrDenied
 		}
-		if err = change(&record, serviceRecord.Spec, m.now()); err != nil {
+		if err = change(&record, serviceSpec, m.now()); err != nil {
 			return model.Endpoint{}, err
 		}
 		if record.NodeID == "" {

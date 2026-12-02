@@ -21,13 +21,9 @@ var ErrRevisionRegression = errors.New("state: mesh input revision regressed")
 const (
 	snapshotFile        = "last-good.json.gz"
 	applyJournalFile    = "apply-journal.json.gz"
-	materialKeyFile     = "material-cache.key"
 	nodeIDFile          = "node-id"
-	endpointsFile       = "controller-endpoints.json"
-	policyContactFile   = "policy-contact"
 	lastGoodVersion     = 1
 	applyJournalVersion = 1
-	materialKeySize     = 32
 )
 
 // Store reads and writes node-local state under a directory.

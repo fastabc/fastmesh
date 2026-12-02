@@ -3,9 +3,9 @@ package control
 import (
 	"context"
 	"errors"
-	"math/rand/v2"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/policy/apply"
 	"google.golang.org/grpc"
 )
@@ -17,7 +17,7 @@ func (c *Client) Run(ctx context.Context, addrs []string) error {
 	if len(addrs) == 0 {
 		return errors.New("ads: no controller addresses")
 	}
-	backoff := c.cfg.Backoff
+	retryBackoff := backoff.Jittered{Base: c.cfg.Backoff, Max: 30 * time.Second}
 	for i := 0; ; i++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -41,22 +41,12 @@ func (c *Client) Run(ctx context.Context, addrs []string) error {
 			return err
 		}
 		if c.contacted.Swap(false) {
-			backoff = c.cfg.Backoff
+			retryBackoff.Reset()
 		}
-		delay := reconnectDelay(backoff)
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-			backoff = min(backoff*2, 30*time.Second)
+		if err := retryBackoff.Wait(ctx); err != nil {
+			return err
 		}
 	}
-}
-
-func reconnectDelay(backoff time.Duration) time.Duration {
-	return backoff/2 + time.Duration(rand.Int64N(max(int64(backoff-backoff/2), 1)))
 }
 
 func (c *Client) connectAndStream(ctx context.Context, addr string) error {

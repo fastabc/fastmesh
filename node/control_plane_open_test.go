@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -79,13 +78,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 
 		for i := range 100 {
 			service := fmt.Sprintf("service-%d", i)
-			record := model.ServiceRecord{Spec: model.Service{Tenant: name, Name: service, Ports: []model.ServicePort{{Name: "api", Protocol: "http"}}},
-				Status: model.ServiceStatus{Endpoints: []model.Endpoint{{Tenant: name, Service: service, Port: "api", InstanceID: "one", Owner: controllerIDToID(identity), Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true, Serving: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Hour)}}}}
-			data, err := json.Marshal(record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := backing.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: name, Kind: model.ServiceKind, Name: service}, Data: data}); err != nil {
+			if err := c.PutService(ctx, model.Service{Tenant: name, Name: service, Ports: []model.ServicePort{{Name: "api", Protocol: "http"}}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: name, Name: service, Service: service, Workload: model.Principal{ID: controllerIDToID(identity)}}); err != nil {

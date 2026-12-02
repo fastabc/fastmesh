@@ -1,2 +1,2 @@
-// Package node embeds authenticated service communication and typed host composition.
+// Package node embeds authenticated service communication over a verified mesh plan.
 package node

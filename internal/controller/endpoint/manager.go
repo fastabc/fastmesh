@@ -57,19 +57,21 @@ func (m *Manager) read(ctx context.Context, tenant string) (catalog.Catalog, err
 	return catalog.Decode(v, tenant)
 }
 
-func (m *Manager) service(ctx context.Context, tenant, name string) (store.Object, model.ServiceRecord, error) {
+func (m *Manager) service(ctx context.Context, tenant, name string) (store.Object, model.Service, error) {
 	obj, err := m.Objects.GetObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name})
-	var record model.ServiceRecord
+	var record struct {
+		Spec model.Service `json:"spec"`
+	}
 	if err != nil {
-		return obj, record, err
+		return obj, record.Spec, err
 	}
 	if err = catalog.DecodeObject(obj.Data, &record); err != nil {
-		return obj, record, err
+		return obj, record.Spec, err
 	}
 	if record.Spec.Validate() != nil || record.Spec.Tenant != tenant || record.Spec.Name != name {
-		return obj, record, model.ErrInvalid
+		return obj, record.Spec, model.ErrInvalid
 	}
-	return obj, record, nil
+	return obj, record.Spec, nil
 }
 
 func (m *Manager) allowed(ctx context.Context, tenant, service, workload string) (bool, error) {

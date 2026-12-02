@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/policy/apply"
 	"github.com/fastabc/fastmesh/policy/state"
 )
 
@@ -46,27 +45,4 @@ func TestFailedStartReleasesStateOwnership(t *testing.T) {
 		t.Fatalf("failed Start leaked lock: %v", err)
 	}
 	_ = s.Close()
-}
-
-func TestComposedNodeDoesNotCloseHostState(t *testing.T) {
-	controller, identity, _ := lifecycleIdentities(t)
-	dir := t.TempDir()
-	st, err := state.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	n, err := New(Config{Identity: identity, ControllerAddrs: []string{"127.0.0.1:1"}, AllowedControllerIDs: []string{controller.svid.ID.String()}, Tenant: "default", StateDir: dir}, WithProjection(apply.NewPipeline(apply.NewHolder(), st), st, &composedTestProjection{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := n.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if other, err := state.Open(dir); !errors.Is(err, state.ErrLocked) {
-		if other != nil {
-			_ = other.Close()
-		}
-		t.Fatalf("Node released host ownership: %v", err)
-	}
 }

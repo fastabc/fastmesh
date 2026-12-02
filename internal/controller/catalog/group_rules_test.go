@@ -61,7 +61,10 @@ func TestGroupAndExactRulesCompileEquivalent(t *testing.T) {
 		t.Fatal("missing group retained bind permission")
 	}
 	var initial model.ServiceAccess
-	if err := json.Unmarshal([]byte(`{"tenant":"acme","service":"payments","source":"spiffe://test/orders"}`), &initial); err != nil || initial.Source.ID != consumer.Workload {
-		t.Fatalf("initial principal: %+v %v", initial, err)
+	if err := json.Unmarshal([]byte(`{"tenant":"acme","service":"payments","source":{"id":"spiffe://test/orders"}}`), &initial); err != nil || initial.Source.ID != consumer.Workload {
+		t.Fatalf("structured principal: %+v %v", initial, err)
+	}
+	if err := json.Unmarshal([]byte(`{"tenant":"acme","service":"payments","source":"spiffe://test/orders"}`), &initial); err == nil {
+		t.Fatalf("bare-string principal accepted: %+v", initial)
 	}
 }

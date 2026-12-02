@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -217,12 +216,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 	}
 	for i := range workload.Services {
 		s := service(i)
-		record := model.ServiceRecord{Spec: s, Status: model.ServiceStatus{Endpoints: []model.Endpoint{{Tenant: s.Tenant, Service: s.Name, Port: "api", InstanceID: "instance", Owner: controllerIDToID(ownerIdentity), Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(time.Hour), Generation: 1}}}}
-		data, err := json.Marshal(record)
-		if err != nil {
-			b.Fatal(err)
-		}
-		if _, err := backing.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: s.Tenant, Kind: model.ServiceKind, Name: s.Name}, Data: data}); err != nil {
+		if err := c.PutService(ctx, s); err != nil {
 			b.Fatal(err)
 		}
 		if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: s.Tenant, Name: s.Name, Service: s.Name, Workload: model.Principal{ID: controllerIDToID(ownerIdentity)}}); err != nil {
@@ -357,7 +351,9 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 		if !catalog.TopologyChanged(previous, obj) {
 			b.Fatal("measurement write did not change topology")
 		}
-		var written model.ServiceRecord
+		var written struct {
+			Spec model.Service `json:"spec"`
+		}
 		if err := json.Unmarshal(obj.Data, &written); err != nil {
 			b.Fatal(err)
 		}

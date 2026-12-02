@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/test/fixture"
-
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/controller/enrollment"
@@ -24,7 +22,6 @@ import (
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
-	"github.com/fastabc/fastmesh/policy/apply"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/verify"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -97,135 +94,119 @@ func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, wo
 }
 
 func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) {
-	for _, composed := range []bool{false, true} {
-		for _, committed := range []bool{false, true} {
-			t.Run(fmt.Sprintf("composed=%v/committed=%v", composed, committed), func(t *testing.T) {
-				expired, current, workload := historicalIdentities(t)
-				ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-				defer stop()
-				backing := memory.New()
-				c, err := controller.New(controller.Config{ID: "historical", Objects: backing, Leases: backing, Identity: current, TrustDomain: "test", PlanValidity: time.Minute})
-				if err != nil {
-					t.Fatal(err)
-				}
-				lis, err := net.Listen("tcp", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
-				cctx, cancel := context.WithCancel(ctx)
-				done := make(chan error, 1)
-				go func() { done <- c.Serve(cctx, lis) }()
-				t.Cleanup(func() {
-					cancel()
-					if err := <-done; err != nil {
-						t.Error(err)
-					}
-				})
-				for !c.Active() {
-					select {
-					case <-ctx.Done():
-						t.Fatal(ctx.Err())
-					case <-time.After(time.Millisecond):
-					}
-				}
-				token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				cfg := Config{Identity: workload, ControllerAddrs: []string{lis.Addr().String()}, AllowedControllerIDs: []string{current.svid.ID.String()}, TrustDomain: "test", Tenant: "default", StateDir: t.TempDir(), ConnectTimeout: time.Second}
-				st := fixture.OpenState(t, cfg.StateDir)
-				var options []Option
-				if composed {
-					options = []Option{WithProjection(apply.NewPipeline(apply.NewHolder(), st), st, &composedTestProjection{})}
-				}
-				if !composed {
-					if err := st.Close(); err != nil {
-						t.Fatal(err)
-					}
-				}
-				n, err := newPlanTestNode(t, cfg, options...)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !composed {
-					st = n.state
-				}
-				opts, err := n.dialOptions(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				conn, err := grpc.NewClient(lis.Addr().String(), opts...)
-				if err != nil {
-					t.Fatal(err)
-				}
-				registration, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{JoinToken: token.Raw, NodeName: workload.svid.ID.String(), Capabilities: []string{model.PlanCapability, model.PlanCapability}})
-				_ = conn.Close()
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := st.SaveNodeID(registration.NodeId); err != nil {
-					t.Fatal(err)
-				}
-				record, response := historicalRecord(t, expired, registration.NodeId, workload)
-				n.runtime.SetRecipient(model.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
-				// The network receiver still rejects an expired signing credential.
-				a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.SnapshotVerifier, error) { return n.verifier(ctx) }})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := a.Full(ctx, response); !errors.Is(err, verify.ErrVerificationFailed) {
-					t.Fatalf("network accepted historical signer: %v", err)
-				}
-				if committed {
-					if err := st.SaveApplyPending(record, nil); err != nil {
-						t.Fatal(err)
-					}
-					if err := st.CommitApply(); err != nil {
-						t.Fatal(err)
-					}
-				} else if err := st.SaveLastGood(record, nil); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := n.pipeline.Restore(); err != nil {
-					t.Fatal(err)
-				}
-				p := n.runtime.CurrentPlan()
-				if dataplane.Fresh(p) || !p.NotAfter.Equal(expired.svid.NotAfter) {
-					t.Fatalf("historical signer revived: %v", p.NotAfter)
-				}
-				if !n.pipeline.Snapshot().MeshPlan.NotAfter.Equal(record.MeshPlan.NotAfter) || !bytes.Equal(n.pipeline.Snapshot().MeshPlanEnvelope.Body, record.MeshPlanEnvelope.Body) {
-					t.Fatal("recovery rewrote signed input")
-				}
-				if _, err := n.runtime.Listen(ctx, ServiceRef{Service: "payments", Port: "api"}, "127.0.0.1:0", false); !errors.Is(err, ErrDenied) {
-					t.Fatalf("historical recovery admitted listener: %v", err)
-				}
-				if _, err := n.runtime.Dial(ctx, ServiceRef{Service: "payments", Port: "api"}); !errors.Is(err, ErrDenied) {
-					t.Fatalf("historical recovery admitted connection: %v", err)
-				}
-				if _, err := DialFromPlan(ctx, n, ServiceRef{Service: "payments", Port: "api"}, n.pipeline.Snapshot().MeshPlan); !errors.Is(err, ErrDenied) {
-					t.Fatalf("captured historical input admitted connection: %v", err)
-				}
-				if a.Loaded() {
-					t.Fatal("historical signer reported a usable loaded plan")
-				}
-				if !composed {
-					if err := n.state.Close(); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := n.Start(ctx); err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = n.Close() })
-				if !dataplane.Fresh(n.runtime.CurrentPlan()) || n.runtime.CurrentPlan().Hash == record.MeshPlan.Hash || n.nodeID != registration.NodeId {
-					t.Fatal("fresh ADS failed to replace historical recovery")
-				}
-				// Start owns a newly opened state/pipeline; inspect that pipeline.
-				a, err = control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: n.verifier})
-				if err != nil || !a.Loaded() {
-					t.Fatalf("fresh ADS did not report a usable loaded plan: %v", err)
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("committed=%v", committed), func(t *testing.T) {
+			expired, current, workload := historicalIdentities(t)
+			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			backing := memory.New()
+			c, err := controller.New(controller.Config{ID: "historical", Objects: backing, Leases: backing, Identity: current, TrustDomain: "test", PlanValidity: time.Minute})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cctx, cancel := context.WithCancel(ctx)
+			done := make(chan error, 1)
+			go func() { done <- c.Serve(cctx, lis) }()
+			t.Cleanup(func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
 				}
 			})
-		}
+			for !c.Active() {
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(time.Millisecond):
+				}
+			}
+			token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := Config{Identity: workload, ControllerAddrs: []string{lis.Addr().String()}, AllowedControllerIDs: []string{current.svid.ID.String()}, TrustDomain: "test", Tenant: "default", StateDir: t.TempDir(), ConnectTimeout: time.Second}
+			n, err := newPlanTestNode(t, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := n.state
+			opts, err := n.dialOptions(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, err := grpc.NewClient(lis.Addr().String(), opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registration, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: token.Raw, NodeName: workload.svid.ID.String(), Capabilities: []string{model.PlanCapability, model.PlanCapability}})
+			_ = conn.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SaveNodeID(registration.NodeId); err != nil {
+				t.Fatal(err)
+			}
+			record, response := historicalRecord(t, expired, registration.NodeId, workload)
+			n.runtime.SetRecipient(model.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
+			// The network receiver still rejects an expired signing credential.
+			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.SnapshotVerifier, error) { return n.verifier(ctx) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Full(ctx, response); !errors.Is(err, verify.ErrVerificationFailed) {
+				t.Fatalf("network accepted historical signer: %v", err)
+			}
+			if committed {
+				if err := st.SaveApplyPending(record); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.CommitApply(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				saveLastGood(t, st, record)
+			}
+			if _, err := n.pipeline.Restore(); err != nil {
+				t.Fatal(err)
+			}
+			p := n.runtime.CurrentPlan()
+			if dataplane.Fresh(p) || !p.NotAfter.Equal(expired.svid.NotAfter) {
+				t.Fatalf("historical signer revived: %v", p.NotAfter)
+			}
+			if !n.pipeline.Snapshot().MeshPlan.NotAfter.Equal(record.MeshPlan.NotAfter) || !bytes.Equal(n.pipeline.Snapshot().MeshPlanEnvelope.Body, record.MeshPlanEnvelope.Body) {
+				t.Fatal("recovery rewrote signed input")
+			}
+			if _, err := n.runtime.Listen(ctx, ServiceRef{Service: "payments", Port: "api"}, "127.0.0.1:0", false); !errors.Is(err, ErrDenied) {
+				t.Fatalf("historical recovery admitted listener: %v", err)
+			}
+			if _, err := n.runtime.Dial(ctx, ServiceRef{Service: "payments", Port: "api"}); !errors.Is(err, ErrDenied) {
+				t.Fatalf("historical recovery admitted connection: %v", err)
+			}
+			if _, err := n.dialPlan(ctx, ServiceRef{Service: "payments", Port: "api"}, n.pipeline.Snapshot().MeshPlan); !errors.Is(err, ErrDenied) {
+				t.Fatalf("captured historical input admitted connection: %v", err)
+			}
+			if a.Loaded() {
+				t.Fatal("historical signer reported a usable loaded plan")
+			}
+			if err := n.state.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := n.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = n.Close() })
+			if !dataplane.Fresh(n.runtime.CurrentPlan()) || n.runtime.CurrentPlan().Hash == record.MeshPlan.Hash || n.nodeID != registration.NodeId {
+				t.Fatal("fresh ADS failed to replace historical recovery")
+			}
+			// Start owns a newly opened state/pipeline; inspect that pipeline.
+			a, err = control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: n.verifier})
+			if err != nil || !a.Loaded() {
+				t.Fatalf("fresh ADS did not report a usable loaded plan: %v", err)
+			}
+		})
 	}
 }

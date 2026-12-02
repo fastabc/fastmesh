@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"math/big"
 	"net/url"
 	"strings"
@@ -17,55 +16,9 @@ import (
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
-func signed(snap *snapshot.Snapshot) *snapshot.Snapshot {
-	snap.Revision = snapshot.CanonicalHash(snap)
-	return snap
-}
-
-func sigFor(snap *snapshot.Snapshot) []byte {
-	b, _ := hex.DecodeString(strings.TrimPrefix(string(snapshot.CanonicalHash(snap)), "sha256:"))
-	return b
-}
-
-func TestContentAcceptsMatchingHash(t *testing.T) {
-	snap := signed(&snapshot.Snapshot{
-		Tenant: "default",
-		NodeID: "node-1",
-		Resources: []snapshot.Resource{
-			{Ref: snapshot.ResourceRef{Tenant: "default", Type: snapshot.ResourceType("route"), Name: "home"}, Data: []byte(`{"path":"/"}`)},
-		},
-	})
-	if err := Content(snap); err != nil {
-		t.Fatalf("Verify() = %v, want nil", err)
-	}
-}
-
-func TestContentRejectsTamperedSnapshot(t *testing.T) {
-	snap := signed(&snapshot.Snapshot{
-		Tenant:    "default",
-		NodeID:    "node-1",
-		Resources: []snapshot.Resource{{Ref: snapshot.ResourceRef{Tenant: "default", Type: snapshot.ResourceType("route"), Name: "home"}, Data: []byte(`{"path":"/"}`)}},
-	})
-	// Tamper after the revision was fixed.
-	snap.Resources[0].Data = []byte(`{"path":"/hijacked"}`)
-	if err := Content(snap); err == nil {
-		t.Fatal("Verify() = nil, want error for tampered content")
-	}
-}
-
-func TestContentRejectsNil(t *testing.T) {
-	if err := Content(nil); err == nil {
-		t.Fatal("Verify(nil) = nil, want error")
-	}
-}
-
 func TestSnapshotVerifierAcceptsSVIDSignature(t *testing.T) {
-	snap := signed(&snapshot.Snapshot{Tenant: "default", NodeID: "node-1", GeneratedAt: time.Now().UTC()})
+	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
-	payload, err := snapshot.SigningPayload(snap)
-	if err != nil {
-		t.Fatalf("SigningPayload: %v", err)
-	}
 	sig := snapshot.Signature{
 		Algorithm: "spiffe-x509-ed25519",
 		KeyID:     "spiffe://example.org/example/controller/a",
@@ -79,60 +32,37 @@ func TestSnapshotVerifierAcceptsSVIDSignature(t *testing.T) {
 		Roots:                roots,
 		AllowedControllerIDs: []string{"spiffe://example.org/example/controller/a"},
 	}
-	if err := verifier.Verify(context.Background(), snap, sig); err != nil {
-		t.Fatalf("Verify signed snapshot: %v", err)
+	if err := verifier.VerifyPayload(context.Background(), payload, sig); err != nil {
+		t.Fatalf("VerifyPayload signed payload: %v", err)
 	}
 }
 
-func TestSnapshotVerifierRejectsWrongRecipient(t *testing.T) {
-	for _, recipient := range []struct{ node, tenant string }{{"other", "default"}, {"node-1", "other"}} {
-		snap := signed(&snapshot.Snapshot{Tenant: "default", NodeID: "node-1"})
-		v := SnapshotVerifier{NodeID: recipient.node, Tenant: recipient.tenant}
-		if err := v.Verify(context.Background(), snap, snapshot.Signature{Algorithm: "sha256-content", Value: sigFor(snap)}); err == nil {
-			t.Fatal("accepted replay to wrong recipient")
-		}
-	}
-}
-
-func TestSnapshotVerifierRejectsTamperedSVIDSnapshot(t *testing.T) {
-	snap := signed(&snapshot.Snapshot{
-		Tenant:    "default",
-		NodeID:    "node-1",
-		Resources: []snapshot.Resource{{Ref: snapshot.ResourceRef{Tenant: "default", Type: snapshot.ResourceType("route"), Name: "home"}, Data: []byte("home")}},
-	})
+func TestSnapshotVerifierRejectsTamperedSVIDPayload(t *testing.T) {
+	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
-	payload, err := snapshot.SigningPayload(snap)
-	if err != nil {
-		t.Fatalf("SigningPayload: %v", err)
-	}
 	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
-	snap.Resources[0].Data = []byte("tampered")
 
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	err = (SnapshotVerifier{TrustDomain: "example.org", Roots: roots}).Verify(context.Background(), snap, sig)
+	err := (SnapshotVerifier{TrustDomain: "example.org", Roots: roots}).VerifyPayload(context.Background(), []byte("DSSEv1 tampered"), sig)
 	if !strings.Contains(errString(err), ErrVerificationFailed.Error()) {
-		t.Fatalf("Verify tampered err=%v want ErrVerificationFailed", err)
+		t.Fatalf("VerifyPayload tampered err=%v want ErrVerificationFailed", err)
 	}
 }
 
 func TestSnapshotVerifierRejectsUntrustedController(t *testing.T) {
-	snap := signed(&snapshot.Snapshot{Tenant: "default", NodeID: "node-1"})
+	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
-	payload, err := snapshot.SigningPayload(snap)
-	if err != nil {
-		t.Fatalf("SigningPayload: %v", err)
-	}
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
 	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
-	err = (SnapshotVerifier{
+	err := (SnapshotVerifier{
 		TrustDomain:          "example.org",
 		Roots:                roots,
 		AllowedControllerIDs: []string{"spiffe://example.org/example/controller/b"},
-	}).Verify(context.Background(), snap, sig)
+	}).VerifyPayload(context.Background(), payload, sig)
 	if !strings.Contains(errString(err), "not allowed") {
-		t.Fatalf("Verify untrusted err=%v want not allowed", err)
+		t.Fatalf("VerifyPayload untrusted err=%v want not allowed", err)
 	}
 }
 
@@ -195,9 +125,9 @@ func errString(err error) string {
 }
 
 func TestSnapshotVerifierRejectsDigestSignatures(t *testing.T) {
-	snap := signed(&snapshot.Snapshot{Tenant: "default", NodeID: "node-1"})
+	payload := []byte("DSSEv1 test payload")
 	for _, algorithm := range []string{"", "sha256-content", "unknown"} {
-		if err := (SnapshotVerifier{}).Verify(context.Background(), snap, snapshot.Signature{Algorithm: algorithm, Value: sigFor(snap)}); err == nil {
+		if err := (SnapshotVerifier{}).VerifyPayload(context.Background(), payload, snapshot.Signature{Algorithm: algorithm, Value: []byte("digest")}); err == nil {
 			t.Fatalf("accepted %q", algorithm)
 		}
 	}

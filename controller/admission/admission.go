@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -63,7 +64,7 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 		var err error
 		node, err = s.readDevNode(ctx, nodeID, requestedTenant)
 		if err != nil {
-			return node, storeToGRPCError(err)
+			return node, grpcerr.FromStoreError(err)
 		}
 	} else {
 		id, cert, err := peerSVID(ctx)
@@ -75,7 +76,7 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 			if errors.Is(err, store.ErrNotFound) {
 				return node, status.Error(codes.PermissionDenied, "node is not enrolled")
 			}
-			return node, storeToGRPCError(err)
+			return node, grpcerr.FromStoreError(err)
 		}
 		if err := json.Unmarshal(obj.Data, &node); err != nil {
 			return node, status.Error(codes.Internal, "invalid node registration")
@@ -171,23 +172,6 @@ func (s *Admission) readDevNode(ctx context.Context, nodeID, requestedTenant str
 		node.Intent = model.IntentActive
 	}
 	return node, nil
-}
-
-func storeToGRPCError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if _, ok := status.FromError(err); ok {
-		return err
-	}
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return status.Error(codes.DeadlineExceeded, err.Error())
-	case errors.Is(err, context.Canceled):
-		return status.Error(codes.Canceled, err.Error())
-	default:
-		return status.Error(codes.Unavailable, err.Error())
-	}
 }
 
 func (s *Admission) verifyRegion(node model.Node) error {

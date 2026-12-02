@@ -15,12 +15,12 @@ import (
 func TestCompileIsolatesUnknownFieldsAndInvalidObjects(t *testing.T) {
 	for _, tc := range []struct{ name, kind, data string }{
 		{"unknown-service-field", model.ServiceKind, `{"spec":{"tenant":"acme","name":"payments","future":true,"ports":[{"name":"api","number":8080,"protocol":"tcp"}]}}`},
-		{"unknown-bind-field", model.BindGrantKind, `{"spec":{"tenant":"acme","service":"payments","workload":"spiffe://test/payments","future":true}}`},
-		{"unknown-access-field", model.ServiceAccessKind, `{"spec":{"tenant":"acme","service":"payments","source":"spiffe://test/orders","future":true}}`},
+		{"unknown-bind-field", model.BindGrantKind, `{"spec":{"tenant":"acme","service":"payments","workload":{"id":"spiffe://test/payments"},"future":true}}`},
+		{"unknown-access-field", model.ServiceAccessKind, `{"spec":{"tenant":"acme","service":"payments","source":{"id":"spiffe://test/orders"},"future":true}}`},
 		{"invalid-service", model.ServiceKind, `{"spec":{"tenant":"acme","name":"bad","ports":[{"name":"api","number":8080,"protocol":"future"}]}}`},
 		{"malformed-service", model.ServiceKind, `{"spec":`},
-		{"invalid-bind", model.BindGrantKind, `{"spec":{"tenant":"acme","service":"*","workload":"spiffe://test/payments"}}`},
-		{"invalid-access", model.ServiceAccessKind, `{"spec":{"tenant":"acme","service":"*","source":"spiffe://test/orders"}}`},
+		{"invalid-bind", model.BindGrantKind, `{"spec":{"tenant":"acme","service":"*","workload":{"id":"spiffe://test/payments"}}}`},
+		{"invalid-access", model.ServiceAccessKind, `{"spec":{"tenant":"acme","service":"*","source":{"id":"spiffe://test/orders"}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := memory.New()
@@ -58,13 +58,19 @@ func TestCompileIsolatesUnknownFieldsAndInvalidObjects(t *testing.T) {
 }
 
 func TestCompileIgnoresInlineEndpointStatus(t *testing.T) {
+	type legacyServiceRecord struct {
+		Spec   model.Service `json:"spec"`
+		Status struct {
+			Endpoints []model.Endpoint `json:"endpoints"`
+		} `json:"status"`
+	}
 	for _, tc := range []struct {
 		name    string
-		corrupt func(*model.ServiceRecord)
+		corrupt func(*legacyServiceRecord)
 	}{
-		{"generation", func(r *model.ServiceRecord) { r.Status.Endpoints[0].Generation = 0 }},
-		{"address", func(r *model.ServiceRecord) { r.Status.Endpoints[0].Address = netip.MustParseAddrPort("0.0.0.0:8080") }},
-		{"duplicate", func(r *model.ServiceRecord) { r.Status.Endpoints = append(r.Status.Endpoints, r.Status.Endpoints[0]) }},
+		{"generation", func(r *legacyServiceRecord) { r.Status.Endpoints[0].Generation = 0 }},
+		{"address", func(r *legacyServiceRecord) { r.Status.Endpoints[0].Address = netip.MustParseAddrPort("0.0.0.0:8080") }},
+		{"duplicate", func(r *legacyServiceRecord) { r.Status.Endpoints = append(r.Status.Endpoints, r.Status.Endpoints[0]) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := memory.New()
@@ -74,10 +80,10 @@ func TestCompileIgnoresInlineEndpointStatus(t *testing.T) {
 				put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: service}, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Service: service, Source: model.Principal{ID: consumer.Workload}}})
 			}
 			put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.BindGrantKind, Name: "bad"}, map[string]any{"spec": model.BindGrant{Tenant: "acme", Service: "bad", Workload: model.Principal{ID: publisher.Workload}}})
-			record := model.ServiceRecord{
-				Spec:   model.Service{Tenant: "acme", Name: "bad", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}},
-				Status: model.ServiceStatus{Endpoints: []model.Endpoint{{Tenant: "acme", Service: "bad", Port: "api", InstanceID: "instance", Owner: publisher.Workload, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(time.Minute), Generation: 1}}},
+			record := legacyServiceRecord{
+				Spec: model.Service{Tenant: "acme", Name: "bad", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}},
 			}
+			record.Status.Endpoints = []model.Endpoint{{Tenant: "acme", Service: "bad", Port: "api", InstanceID: "instance", Owner: publisher.Workload, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(time.Minute), Generation: 1}}
 			tc.corrupt(&record)
 			key := store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "bad"}
 			written := put(t, s, key, record)

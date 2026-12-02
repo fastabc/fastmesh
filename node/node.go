@@ -39,7 +39,6 @@ type Node struct {
 	state             *state.Store
 	runtime           *dataplane.Runtime
 	pipeline          *apply.Pipeline
-	composition       *composition
 	mu                sync.Mutex
 	started, closed   bool
 	ctx               context.Context

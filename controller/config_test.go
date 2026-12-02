@@ -99,7 +99,7 @@ func TestControllerRequiresRevisionWatches(t *testing.T) {
 	}
 }
 
-func TestWithDiscoveryPreservesWithBuilder(t *testing.T) {
+func TestWithDiscoveryMergesFieldsAcrossOptions(t *testing.T) {
 	st := memory.New()
 	called := false
 	builder := discovery.BuilderFunc(func(context.Context, discovery.BuildRequest) (discovery.Artifact, error) {
@@ -108,7 +108,7 @@ func TestWithDiscoveryPreservesWithBuilder(t *testing.T) {
 	})
 	c, err := New(
 		Config{ID: "test", Objects: st, Leases: st, DevInsecure: true},
-		WithBuilder(builder),
+		WithDiscovery(discovery.Config{Builder: builder}),
 		WithDiscovery(discovery.Config{MaxStreams: 64}),
 	)
 	if err != nil {

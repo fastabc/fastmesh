@@ -111,7 +111,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if bytes.Equal(stored.MeshPlanEnvelope.Body, r.Resources[0].Resource.Value) {
 		t.Fatal("response mutation changed authenticated journal-holder body")
 	}
-	lastGood, _, err := n.state.LoadLastGood()
+	lastGood, err := n.state.LoadLastGood()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,14 +143,12 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		func(s *snapshot.Snapshot) { s.MeshPlan.Hash = "tampered-local-copy" },
 		func(s *snapshot.Snapshot) { s.MeshPlan = nil },
 	} {
-		record, _, err := n.state.LoadLastGood()
+		record, err := n.state.LoadLastGood()
 		if err != nil {
 			t.Fatal(err)
 		}
 		mutation(record)
-		if err := n.state.SaveLastGood(record, nil); err != nil {
-			t.Fatal(err)
-		}
+		saveLastGood(t, n.state, record)
 		if err := n.state.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -178,11 +176,9 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 			envelope.Body[len(envelope.Body)-1] ^= 1
 			record.MeshPlanEnvelope = &envelope
 			if target == "last-good" {
-				if err := n.state.SaveLastGood(&record, nil); err != nil {
-					t.Fatal(err)
-				}
+				saveLastGood(t, n.state, &record)
 			} else {
-				if err := n.state.SaveApplyPending(&record, nil); err != nil {
+				if err := n.state.SaveApplyPending(&record); err != nil {
 					t.Fatal(err)
 				}
 				if err := n.state.CommitApply(); err != nil {

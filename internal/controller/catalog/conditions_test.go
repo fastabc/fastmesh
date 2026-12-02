@@ -106,7 +106,7 @@ func TestRegisterRPCAdditiveConditions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := c.Services[req.Service].Status.Endpoints[0]
+		e := c.Services[req.Service].Endpoints[0]
 		if !e.Serving || e.Terminating != terminating || e.Ready == terminating {
 			t.Fatalf("conditions=%+v", e)
 		}

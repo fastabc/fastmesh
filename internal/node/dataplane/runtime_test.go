@@ -155,7 +155,11 @@ func TestRuntimeIdentityExpiryRenewalAndRevocation(t *testing.T) {
 	// connection survive, and no second bind is performed.
 	serverPlan.NotAfter = serverPlan.NotAfter.Add(time.Minute)
 	installPlan(t, server, serverPlan)
-	if got := server.addrs(); len(got) != 1 || got[0] != lis.Addr().String() {
+	server.mu.Lock()
+	listeners := len(server.listeners)
+	_, hasListener := server.listeners[lis]
+	server.mu.Unlock()
+	if listeners != 1 || !hasListener {
 		t.Fatal("renewal rebuilt listener")
 	}
 	echo()

@@ -51,10 +51,9 @@ type objectWatcher struct {
 }
 
 type state struct {
-	Extensions map[string]json.RawMessage `json:"-"`
-	Version    int64                      `json:"version"`
-	Objects    []store.Object             `json:"objects,omitempty"`
-	Leases     []store.Lease              `json:"leases,omitempty"`
+	Version int64          `json:"version"`
+	Objects []store.Object `json:"objects,omitempty"`
+	Leases  []store.Lease  `json:"leases,omitempty"`
 }
 
 // Open exclusively owns a file-backed store until Close. Do not remove the

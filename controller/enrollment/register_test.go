@@ -81,7 +81,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 			if _, err := m.Register(ctx, token.Raw, workload, id, build); !errors.Is(err, fault.failure) {
 				t.Fatal(err)
 			}
-			if tok, err := m.Validate(ctx, token.Raw); err != nil || tok.Uses != 0 {
+			if tok, err := m.Get(ctx, token.Token.ID); err != nil || tok.Uses != 0 {
 				t.Fatalf("token consumed: %+v %v", tok, err)
 			}
 			if _, err := objects.GetObject(ctx, model.NodeKey("node-one")); !errors.Is(err, store.ErrNotFound) {

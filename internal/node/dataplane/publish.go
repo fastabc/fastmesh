@@ -45,9 +45,6 @@ func (r *Runtime) Prepare(ctx context.Context, snap *snapshot.Snapshot) (apply.P
 }
 
 func (r *Runtime) CurrentPlan() *model.Plan {
-	if r.planSource != nil {
-		return r.planSource()
-	}
 	return r.plan.Load()
 }
 

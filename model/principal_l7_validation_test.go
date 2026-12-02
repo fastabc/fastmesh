@@ -19,12 +19,18 @@ func TestPrincipalAndExtendedL7Validation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(b) == 0 || b[0] != '{' {
+			t.Fatalf("principal encoded as non-object JSON: %s", b)
+		}
 		var round Principal
 		if err = json.Unmarshal(b, &round); err != nil || p != round {
 			t.Fatalf("roundtrip %s: %+v %v", b, round, err)
 		}
 	}
 	var p Principal
+	if err := json.Unmarshal([]byte(`"spiffe://test/orders"`), &p); err == nil {
+		t.Fatal("bare-string principal shim accepted")
+	}
 	if err := json.Unmarshal([]byte(`{"id":"spiffe://test/orders","future_constraint":true}`), &p); err == nil {
 		t.Fatal("unknown principal constraint ignored")
 	}

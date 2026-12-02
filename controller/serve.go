@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/fastabc/fastmesh/internal/backoff"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -120,7 +121,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	backoff := min(c.cfg.ReconcileInterval, 30*time.Second)
+	reconcileBackoff := backoff.Jittered{Base: min(c.cfg.ReconcileInterval, 30*time.Second), Max: 30 * time.Second}
 	var retryAt time.Time
 	for {
 		select {
@@ -142,12 +143,12 @@ func (c *Controller) Run(ctx context.Context) error {
 			continue
 		}
 		if err := c.reconcile(ctx); err != nil {
-			slog.Warn("mesh controller: reconciliation failed", "error", err, "retry_after", backoff)
-			retryAt = time.Now().Add(backoff)
-			backoff = min(2*backoff, 30*time.Second)
+			delay := reconcileBackoff.Next()
+			slog.Warn("mesh controller: reconciliation failed", "error", err, "retry_after", delay)
+			retryAt = time.Now().Add(delay)
 			continue
 		}
-		backoff = min(c.cfg.ReconcileInterval, 30*time.Second)
+		reconcileBackoff.Reset()
 		retryAt = time.Time{}
 	}
 }

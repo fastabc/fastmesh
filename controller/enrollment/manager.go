@@ -209,25 +209,6 @@ func (m *Manager) revoke(ctx context.Context, id string, managedOnly bool) error
 	return err
 }
 
-// Validate verifies a raw join token and returns its metadata.
-func (m *Manager) Validate(ctx context.Context, raw string) (Token, error) {
-	id, secret, err := parseRaw(raw)
-	if err != nil {
-		return Token{}, err
-	}
-	stored, err := m.getStored(ctx, id)
-	if err != nil {
-		return Token{}, err
-	}
-	if stored.Managed != nil {
-		return Token{}, ErrInvalidToken
-	}
-	if err := m.validate(stored, secret, true); err != nil {
-		return Token{}, err
-	}
-	return stored.Token, nil
-}
-
 func (m *Manager) getStored(ctx context.Context, id string) (storedToken, error) {
 	obj, err := m.objects.GetObject(ctx, store.ObjectKey{
 		Tenant: model.SystemTenant,
@@ -246,10 +227,6 @@ func decodeStored(data []byte) (storedToken, error) {
 		return storedToken{}, err
 	}
 	return stored, nil
-}
-
-func parseRaw(raw string) (id, secret string, err error) {
-	return parseRawWithPrefix(raw, tokenPrefix)
 }
 
 func parseRawWithPrefix(raw, prefix string) (id, secret string, err error) {
@@ -282,32 +259,6 @@ func cloneMap(in map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
-}
-
-func (m *Manager) Consume(ctx context.Context, raw string) (Token, error) {
-	id, secret, err := parseRaw(raw)
-	if err != nil {
-		return Token{}, err
-	}
-	var consumed Token
-	_, err = store.UpdateJSON(ctx, m.objects, store.ObjectKey{Tenant: model.SystemTenant, Kind: KindJoinToken, Name: id}, 32, func(stored *storedToken, exists bool) error {
-		if !exists {
-			return store.ErrNotFound
-		}
-		if stored.Managed != nil {
-			return ErrInvalidToken
-		}
-		if err := m.validate(*stored, secret, true); err != nil {
-			return err
-		}
-		stored.Uses++
-		consumed = stored.Token
-		return nil
-	})
-	if err != nil {
-		return Token{}, err
-	}
-	return consumed, nil
 }
 
 // Exhaustion prevents new registrations, but not retrieval of a committed result.

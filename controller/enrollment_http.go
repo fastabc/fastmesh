@@ -18,9 +18,9 @@ import (
 
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
@@ -199,7 +199,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 		node, chain, err = c.renewEnrollment(r, req.NodeID, csr, svid.Bundle, issue)
 	}
 	if err != nil {
-		http.Error(w, "enrollment failed", enrollmentHTTPStatus(err))
+		http.Error(w, "enrollment failed", grpcerr.EnrollmentHTTPStatus(err))
 		return
 	}
 	// A committed result remains bound to its original workload and cell.
@@ -299,17 +299,4 @@ func (c *Controller) enrollmentCellLabel() string {
 		return model.CellLabel
 	}
 	return c.cfg.CellLabel
-}
-
-func enrollmentHTTPStatus(err error) int {
-	switch {
-	case errors.Is(err, model.ErrInvalid):
-		return http.StatusBadRequest
-	case errors.Is(err, model.ErrDenied), errors.Is(err, store.ErrNotFound),
-		errors.Is(err, enrollment.ErrInvalidToken), errors.Is(err, enrollment.ErrRevokedToken),
-		errors.Is(err, enrollment.ErrExpiredToken), errors.Is(err, enrollment.ErrExhaustedToken):
-		return http.StatusForbidden
-	default:
-		return http.StatusServiceUnavailable
-	}
 }

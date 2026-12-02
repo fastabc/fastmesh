@@ -49,7 +49,7 @@ func TestDialFromCapturedPlanCannotBypassLiveRevocation(t *testing.T) {
 	n := &Node{cfg: Config{ConnectTimeout: time.Second}, runtime: client}
 	observer := &countingObserver{}
 	client.SetObserver(observer)
-	conn, err := DialFromPlan(ctx, n, ref, captured)
+	conn, err := n.dialPlan(ctx, ref, captured)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,13 +59,13 @@ func TestDialFromCapturedPlanCannotBypassLiveRevocation(t *testing.T) {
 	_ = conn.Close()
 	clientPlan.Outbound = nil
 	installPlan(t, client, clientPlan)
-	if conn, err := DialFromPlan(ctx, n, ref, captured); !errors.Is(err, ErrDenied) {
+	if conn, err := n.dialPlan(ctx, ref, captured); !errors.Is(err, ErrDenied) {
 		if conn != nil {
 			_ = conn.Close()
 		}
 		t.Fatalf("retired view bypassed revoked live plan: %v", err)
 	}
-	if _, err := DialFromPlan(ctx, n, ref, nil); !errors.Is(err, ErrDenied) {
+	if _, err := n.dialPlan(ctx, ref, nil); !errors.Is(err, ErrDenied) {
 		t.Fatalf("unloaded plan: %v", err)
 	}
 	if got := observer.denied.Load(); got != 1 {
@@ -95,7 +95,7 @@ func TestHostDialAvailabilityAndCancellationAreNotDenials(t *testing.T) {
 		{"canceled", canceled, &p, context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := DialFromPlan(tc.ctx, n, ref, tc.plan); !errors.Is(err, tc.want) {
+			if _, err := n.dialPlan(tc.ctx, ref, tc.plan); !errors.Is(err, tc.want) {
 				t.Fatalf("dial error = %v, want %v", err, tc.want)
 			}
 		})

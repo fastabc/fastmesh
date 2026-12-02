@@ -31,7 +31,7 @@ func newCacheFixture(t testing.TB, tenants, services int) (*cacheFixture, []*ind
 		tenant := fmt.Sprintf("tenant-%d", n)
 		for i := range services {
 			name := fmt.Sprintf("service-%d", i)
-			f.put(tenant, model.ServiceKind, name, model.ServiceRecord{Spec: model.Service{Tenant: tenant, Name: name, Ports: []model.ServicePort{{Name: "api", Protocol: "tcp"}}}})
+			f.put(tenant, model.ServiceKind, name, map[string]any{"spec": model.Service{Tenant: tenant, Name: name, Ports: []model.ServicePort{{Name: "api", Protocol: "tcp"}}}})
 			f.put(tenant, model.BindGrantKind, name, map[string]any{"spec": model.BindGrant{Tenant: tenant, Service: name, Workload: model.Principal{ID: f.owner}}})
 			f.put(tenant, model.ServiceAccessKind, name, map[string]any{"spec": model.ServiceAccess{Tenant: tenant, Service: name, Source: model.Principal{ID: f.owner}}})
 			e := f.endpoint(tenant, name)

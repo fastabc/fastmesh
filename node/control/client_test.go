@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"testing"
-	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/model"
@@ -119,16 +118,5 @@ func TestDeltaAfterApplyAndRecovery(t *testing.T) {
 	}
 	if hooks != 2 || contacts != 1 || len(stream.sent) != 2 {
 		t.Fatal("recovery must exit before callbacks or a response")
-	}
-}
-
-func TestReconnectDelayStaysInsideJitterWindow(t *testing.T) {
-	for _, backoff := range []time.Duration{time.Nanosecond, 100 * time.Millisecond, time.Second, 30 * time.Second} {
-		for range 100 {
-			delay := reconnectDelay(backoff)
-			if delay < backoff/2 || delay >= backoff {
-				t.Fatalf("delay=%s outside [%s,%s)", delay, backoff/2, backoff)
-			}
-		}
 	}
 }

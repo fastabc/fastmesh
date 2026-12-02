@@ -12,7 +12,7 @@ func TestInputRevisionFollowsDurableDecisionAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	st := openState(t, dir)
 	snap := &snapshot.Snapshot{Tenant: "default", NodeID: "node", MeshPlan: &model.Plan{InputRevision: 100}}
-	if err := st.SaveApplyPending(snap, nil); err != nil {
+	if err := st.SaveApplyPending(snap); err != nil {
 		t.Fatal(err)
 	}
 	st = reopenState(t, st, dir)
@@ -34,16 +34,14 @@ func TestInputRevisionFollowsDurableDecisionAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap.MeshPlan = &model.Plan{InputRevision: 98}
-	if err := st.SaveApplyPending(snap, nil); !errors.Is(err, ErrRevisionRegression) {
+	if err := st.SaveApplyPending(snap); !errors.Is(err, ErrRevisionRegression) {
 		t.Fatalf("rollback accepted: %v", err)
 	}
-	// A gateway-only checkpoint cannot reset the independent mesh watermark.
+	// A snapshot without a mesh plan cannot reset the independent mesh watermark.
 	snap.MeshPlan = nil
-	if err := st.SaveLastGood(snap, nil); err != nil {
-		t.Fatal(err)
-	}
+	commitLastGood(t, st, snap)
 	st = reopenState(t, st, dir)
 	if got, err := st.InputRevision(); err != nil || got != 100 {
-		t.Fatalf("gateway erased watermark: %d %v", got, err)
+		t.Fatalf("checkpoint erased watermark: %d %v", got, err)
 	}
 }

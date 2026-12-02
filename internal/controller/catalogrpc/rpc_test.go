@@ -10,6 +10,7 @@ import (
 	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -35,7 +36,7 @@ func TestRPCErrorClassification(t *testing.T) {
 		{"not-found", store.ErrNotFound, codes.NotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := rpcError(fmt.Errorf("wrapped: %w", tc.err))
+			err := grpcerr.FromError(fmt.Errorf("wrapped: %w", tc.err))
 			if status.Code(err) != tc.code {
 				t.Fatalf("code=%v, want %v: %v", status.Code(err), tc.code, err)
 			}

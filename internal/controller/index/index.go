@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/controller/expiry"
 	"github.com/fastabc/fastmesh/internal/storeutil"
@@ -75,10 +76,10 @@ func (s *TenantView) Catalog() (catalog.Catalog, error) {
 		decoded, err := catalog.Decode(s.View(), s.Tenant)
 		if err == nil && len(s.deadlines) > 0 {
 			for name, svc := range decoded.Services {
-				for idx, e := range svc.Status.Endpoints {
+				for idx, e := range svc.Endpoints {
 					key := model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID)
 					if d, ok := s.deadlines[key]; ok {
-						svc.Status.Endpoints[idx].LeaseExpiresAt = d
+						svc.Endpoints[idx].LeaseExpiresAt = d
 					}
 				}
 				decoded.Services[name] = svc
@@ -438,7 +439,7 @@ func (i *Index) Run(ctx context.Context) error {
 		kinds = append(kinds, r.Kind)
 	}
 	kinds = append(kinds, model.NodeKind)
-	backoff := 10 * time.Millisecond
+	retryBackoff := backoff.Jittered{Base: 10 * time.Millisecond, Max: time.Second}
 	for ctx.Err() == nil {
 		watchCtx, cancel := context.WithCancel(ctx)
 		var batches <-chan store.RevisionBatch
@@ -451,7 +452,7 @@ func (i *Index) Run(ctx context.Context) error {
 			v, err = i.viewer.View(watchCtx, ranges)
 			if err == nil {
 				i.reset(v)
-				backoff = 10 * time.Millisecond
+				retryBackoff.Reset()
 				err = i.consume(watchCtx, batches)
 			}
 		}
@@ -460,14 +461,9 @@ func (i *Index) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		if err := retryBackoff.Wait(ctx); err != nil {
+			return err
 		}
-		backoff = min(backoff*2, time.Second)
 	}
 	return ctx.Err()
 }

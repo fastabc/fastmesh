@@ -137,7 +137,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 	backing := memory.New()
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
 	svc := model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "http", Number: 80, Protocol: "http"}}}
-	svcBytes, _ := json.Marshal(model.ServiceRecord{Spec: svc})
+	svcBytes, _ := json.Marshal(storedSpec[model.Service]{Spec: svc})
 	if _, err := backing.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: "default", Kind: model.ServiceKind, Name: "api"}, Data: svcBytes}); err != nil {
 		t.Fatal(err)
 	}

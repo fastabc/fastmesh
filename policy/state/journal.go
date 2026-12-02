@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/fastabc/fastmesh/policy/material"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
@@ -14,18 +13,16 @@ import (
 // or has crossed the durable commit decision and must be completed forward.
 type ApplyDecision string
 
-// ApplyJournal is the decrypted view of an in-progress apply transaction.
-// Callers that inspect Materials must clear them after use.
+// ApplyJournal is the view of an in-progress apply transaction.
 type ApplyJournal struct {
 	InputRevision int64
 	Decision      ApplyDecision
 	Snapshot      *snapshot.Snapshot
-	Materials     []material.ResolvedMaterial
 }
 
 // SaveApplyPending durably records a fully prepared target before any hook is
 // allowed to publish it.
-func (s *Store) SaveApplyPending(snap *snapshot.Snapshot, materials []material.ResolvedMaterial) error {
+func (s *Store) SaveApplyPending(snap *snapshot.Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.loadApplyJournalEnvelope(); err == nil {
@@ -33,7 +30,7 @@ func (s *Store) SaveApplyPending(snap *snapshot.Snapshot, materials []material.R
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	target, err := s.makeLastGoodEnvelope(snap, materials)
+	target, err := s.makeLastGoodEnvelope(snap)
 	if err != nil {
 		return err
 	}
@@ -130,7 +127,7 @@ func (s *Store) ClearApplyJournal() error {
 	return s.clearApplyJournal()
 }
 
-// LoadApplyJournal returns the decrypted current journal.
+// LoadApplyJournal returns the current journal.
 func (s *Store) LoadApplyJournal() (ApplyJournal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,11 +135,11 @@ func (s *Store) LoadApplyJournal() (ApplyJournal, error) {
 	if err != nil {
 		return ApplyJournal{}, err
 	}
-	snap, materials, err := s.decodeLastGoodEnvelope(journal.Target)
+	snap, err := s.decodeLastGoodEnvelope(journal.Target)
 	if err != nil {
 		return ApplyJournal{}, err
 	}
-	return ApplyJournal{Decision: journal.Decision, Snapshot: snap, Materials: materials, InputRevision: journal.Target.InputRevision}, nil
+	return ApplyJournal{Decision: journal.Decision, Snapshot: snap, InputRevision: journal.Target.InputRevision}, nil
 }
 
 type applyJournalEnvelope struct {

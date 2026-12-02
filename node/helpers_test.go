@@ -21,6 +21,7 @@ import (
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/apply"
 	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/fastabc/fastmesh/policy/state"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -49,12 +50,25 @@ func lifecycleIdentities(t *testing.T) (lifecycleIdentity, lifecycleIdentity, *x
 func newPlanTestNode(t testing.TB, cfg Config, options ...Option) (*Node, error) {
 	t.Helper()
 	n, err := New(cfg, options...)
-	if err == nil && n.composition == nil {
+	if err == nil {
 		n.state = fixture.OpenState(t, cfg.StateDir)
 		n.pipeline = apply.NewPipeline(apply.NewHolder(), n.state)
 		n.pipeline.AddCommitHook(n.runtime)
 	}
 	return n, err
+}
+
+func saveLastGood(t testing.TB, st *state.Store, snap *snapshot.Snapshot) {
+	t.Helper()
+	if err := st.SaveApplyPending(snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CommitApply(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteApply(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func installPlan(t testing.TB, r *dataplane.Runtime, p model.Plan) {
@@ -156,7 +170,7 @@ func startNodePairWithObserver(t *testing.T, preEnrolled bool, observer controll
 			if err != nil {
 				t.Fatal(err)
 			}
-			registration, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{JoinToken: token.Raw, NodeName: identity.svid.ID.String(), Capabilities: []string{model.PlanCapability}})
+			registration, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: token.Raw, NodeName: identity.svid.ID.String(), Capabilities: []string{model.PlanCapability}})
 			_ = conn.Close()
 			if err != nil {
 				t.Fatal(err)

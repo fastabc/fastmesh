@@ -121,7 +121,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	register, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{JoinToken: token.Raw, NodeName: "payments", Capabilities: []string{model.PlanCapability, model.PlanCapability}})
+	register, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: token.Raw, NodeName: "payments", Capabilities: []string{model.PlanCapability, model.PlanCapability}})
 	if err != nil {
 		t.Fatal(err)
 	}

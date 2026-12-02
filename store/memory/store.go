@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"encoding/json"
 	"sync"
 
 	"github.com/fastabc/fastmesh/store"
@@ -9,7 +8,6 @@ import (
 
 // Store is a deterministic in-memory backend for tests and standalone mode.
 type Store struct {
-	extensions         map[string]json.RawMessage
 	mu                 sync.Mutex
 	version            int64
 	nextWatcherID      uint64

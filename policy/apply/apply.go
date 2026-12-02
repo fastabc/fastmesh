@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/fastabc/fastmesh/policy/material"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/state"
 )
@@ -45,23 +44,12 @@ type Applier interface {
 	Snapshot() *snapshot.Snapshot
 }
 
-// MaterialResolver optionally captures host-resolved secrets for recovery.
-// Mesh-only pipelines do not need a resolver.
-type MaterialResolver interface {
-	BeginApply()
-	BeginRestore([]material.ResolvedMaterial)
-	SeedSnapshotMaterials(*snapshot.Snapshot)
-	Captured() []material.ResolvedMaterial
-	Finish()
-}
-
 // Pipeline is the concrete Applier backed by a data-plane holder and optional
 // last-good persistence.
 type Pipeline struct {
 	mu         sync.Mutex
 	holder     *Holder
 	state      *state.Store
-	materials  MaterialResolver
 	validators []Validator
 	hooks      []CommitHook
 }
@@ -80,13 +68,6 @@ func (p *Pipeline) AddCommitHook(h CommitHook) {
 	if h != nil {
 		p.hooks = append(p.hooks, h)
 	}
-}
-
-// SetMaterialResolver binds apply-time capture and restore-time local-only
-// resolution to this pipeline. The same resolver must be passed to hooks that
-// resolve snapshot SecretRefs. Configure it before Apply, Update or Restore.
-func (p *Pipeline) SetMaterialResolver(resolver MaterialResolver) {
-	p.materials = resolver
 }
 
 // Apply validates and prepares snap, records a durable commit decision, then
@@ -122,26 +103,13 @@ func (p *Pipeline) apply(ctx context.Context, snap *snapshot.Snapshot) error {
 			return err
 		}
 	}
-	if p.materials != nil {
-		p.materials.BeginApply()
-		defer p.materials.Finish()
-		// Material the controller resolved for this node travels inside the
-		// snapshot; seed it before Prepare so refs whose provider only the
-		// control plane can reach never hit the local provider set.
-		p.materials.SeedSnapshotMaterials(snap)
-	}
 	changes, err := p.prepare(ctx, snap)
 	if err != nil {
 		return err
 	}
 	decisionCommitted := false
 	if p.state != nil {
-		var materials []material.ResolvedMaterial
-		if p.materials != nil {
-			materials = p.materials.Captured()
-			defer material.ClearResolvedMaterials(materials)
-		}
-		if err := p.state.SaveApplyPending(snap, materials); err != nil {
+		if err := p.state.SaveApplyPending(snap); err != nil {
 			rollback(ctx, changes)
 			return err
 		}
@@ -196,23 +164,20 @@ func (p *Pipeline) Restore() (snapshot.Revision, error) {
 	}
 	var (
 		snap              *snapshot.Snapshot
-		materials         []material.ResolvedMaterial
 		decisionCommitted bool
 	)
 	journal, err := p.state.LoadApplyJournal()
 	switch {
 	case err == nil && journal.Decision == state.ApplyDecisionCommitted:
 		snap = journal.Snapshot
-		materials = journal.Materials
 		decisionCommitted = true
 	case err == nil && journal.Decision == state.ApplyDecisionPending:
-		material.ClearResolvedMaterials(journal.Materials)
 		if err := p.state.ClearApplyJournal(); err != nil {
 			return "", err
 		}
-		snap, materials, err = p.state.LoadLastGood()
+		snap, err = p.state.LoadLastGood()
 	case errors.Is(err, state.ErrNotFound):
-		snap, materials, err = p.state.LoadLastGood()
+		snap, err = p.state.LoadLastGood()
 	default:
 		return "", err
 	}
@@ -221,11 +186,6 @@ func (p *Pipeline) Restore() (snapshot.Revision, error) {
 			return "", nil
 		}
 		return "", err
-	}
-	defer material.ClearResolvedMaterials(materials)
-	if p.materials != nil {
-		p.materials.BeginRestore(materials)
-		defer p.materials.Finish()
 	}
 	ctx := context.Background()
 	changes, err := p.prepare(ctx, snap)

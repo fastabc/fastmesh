@@ -18,6 +18,19 @@ func snap(rev snapshot.Revision) *snapshot.Snapshot {
 	return &snapshot.Snapshot{Tenant: "default", NodeID: "node-1", Revision: rev}
 }
 
+func seedLastGood(t *testing.T, st *state.Store, s *snapshot.Snapshot) {
+	t.Helper()
+	if err := st.SaveApplyPending(s); err != nil {
+		t.Fatalf("SaveApplyPending: %v", err)
+	}
+	if err := st.CommitApply(); err != nil {
+		t.Fatalf("CommitApply: %v", err)
+	}
+	if err := st.CompleteApply(); err != nil {
+		t.Fatalf("CompleteApply: %v", err)
+	}
+}
+
 func TestApplyCommitsToHolder(t *testing.T) {
 	h := NewHolder()
 	p := NewPipeline(h, nil)
@@ -54,9 +67,9 @@ func TestApplyPersistsLastGood(t *testing.T) {
 	if err := p.Apply(context.Background(), snap("sha256:r1")); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	got, err := st.LoadSnapshot()
+	got, err := st.LoadLastGood()
 	if err != nil {
-		t.Fatalf("LoadSnapshot: %v", err)
+		t.Fatalf("LoadLastGood: %v", err)
 	}
 	if got.Revision != "sha256:r1" {
 		t.Errorf("persisted revision = %q, want sha256:r1", got.Revision)
@@ -139,9 +152,7 @@ func TestApplyCommitFailureAfterDecisionRequiresForwardRecovery(t *testing.T) {
 	dir := t.TempDir()
 	st := fixture.OpenState(t, dir)
 	old := snap("sha256:old")
-	if err := st.SaveLastGood(old, nil); err != nil {
-		t.Fatal(err)
-	}
+	seedLastGood(t, st, old)
 	holder := NewHolder()
 	holder.Store(old)
 	p := NewPipeline(holder, st)
@@ -168,7 +179,7 @@ func TestApplyCommitFailureAfterDecisionRequiresForwardRecovery(t *testing.T) {
 	if got := holder.Revision(); got != old.Revision {
 		t.Fatalf("holder revision = %q, want old %q until recovery", got, old.Revision)
 	}
-	got, err := st.LoadSnapshot()
+	got, err := st.LoadLastGood()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,9 +215,7 @@ func TestApplyCommitFailureAfterDecisionRequiresForwardRecovery(t *testing.T) {
 func TestApplyPrepareFailureLeavesOldLastGoodAndNoJournal(t *testing.T) {
 	st := fixture.OpenState(t, t.TempDir())
 	old := snap("sha256:old")
-	if err := st.SaveLastGood(old, nil); err != nil {
-		t.Fatal(err)
-	}
+	seedLastGood(t, st, old)
 	p := NewPipeline(NewHolder(), st)
 	p.AddCommitHook(commitHookFunc(func(context.Context, *snapshot.Snapshot) (PreparedChange, error) {
 		return nil, errors.New("prepare failed")
@@ -214,7 +223,7 @@ func TestApplyPrepareFailureLeavesOldLastGoodAndNoJournal(t *testing.T) {
 	if err := p.Apply(context.Background(), snap("sha256:target")); err == nil {
 		t.Fatal("Apply = nil, want prepare error")
 	}
-	got, err := st.LoadSnapshot()
+	got, err := st.LoadLastGood()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,9 +267,7 @@ func TestApplyDoesNotExposeSnapshotWhenPersistFails(t *testing.T) {
 func TestRestoreLoadsLastGoodIntoHolder(t *testing.T) {
 	dir := t.TempDir()
 	st := fixture.OpenState(t, dir)
-	if err := st.SaveLastGood(snap("sha256:r9"), nil); err != nil {
-		t.Fatalf("seed last-good: %v", err)
-	}
+	seedLastGood(t, st, snap("sha256:r9"))
 	h := NewHolder()
 	p := NewPipeline(h, st)
 	ph := &hook{}
@@ -283,10 +290,8 @@ func TestRestoreLoadsLastGoodIntoHolder(t *testing.T) {
 func TestRestoreDiscardsPendingJournalAndLoadsOldLastGood(t *testing.T) {
 	st := fixture.OpenState(t, t.TempDir())
 	old := snap("sha256:old")
-	if err := st.SaveLastGood(old, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveApplyPending(snap("sha256:pending"), nil); err != nil {
+	seedLastGood(t, st, old)
+	if err := st.SaveApplyPending(snap("sha256:pending")); err != nil {
 		t.Fatal(err)
 	}
 	holder := NewHolder()
