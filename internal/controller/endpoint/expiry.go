@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
 
@@ -14,6 +15,17 @@ import (
 // ExpireObject compares the scheduled version before changing an instance.
 // A renewal or generation replacement makes old expiry work harmless.
 func (m *Manager) ExpireObject(ctx context.Context, obj store.Object) error {
+	return m.ExpireObjectAt(ctx, obj, m.now())
+}
+
+// ExpireObjectAt runs expiration using the caller-supplied clock so the expiry
+// schedule and object deadline check observe the exact same timestamp.
+func (m *Manager) ExpireObjectAt(ctx context.Context, obj store.Object, now time.Time) error {
+	if now.IsZero() {
+		now = m.now()
+	} else {
+		now = now.UTC()
+	}
 	current, err := m.Objects.GetObject(ctx, obj.Key)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -31,7 +43,6 @@ func (m *Manager) ExpireObject(ctx context.Context, obj store.Object) error {
 	if err != nil {
 		return err
 	}
-	now := m.now()
 	if !record.RemovedAt.IsZero() {
 		if now.Before(record.RetainUntil) {
 			return nil

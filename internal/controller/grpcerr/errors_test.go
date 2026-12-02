@@ -1,0 +1,72 @@
+package grpcerr
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/fastabc/fastmesh/controller/enrollment"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func TestFromError(t *testing.T) {
+	if err := FromError(nil); err != nil {
+		t.Fatalf("FromError(nil) = %v", err)
+	}
+	existing := status.Error(codes.ResourceExhausted, "quota")
+	if got := FromError(existing); got != existing {
+		t.Fatalf("existing gRPC status was rewritten: %v", got)
+	}
+	cases := []struct {
+		name string
+		err  error
+		want codes.Code
+	}{
+		{"not_leader", &store.NotLeaderError{Hint: "127.0.0.1:8443"}, codes.Unavailable},
+		{"commit_uncertain", store.ErrCommitUncertain, codes.Unavailable},
+		{"canceled", fmt.Errorf("wrap: %w", context.Canceled), codes.Canceled},
+		{"deadline", context.DeadlineExceeded, codes.DeadlineExceeded},
+		{"model_denied", model.ErrDenied, codes.PermissionDenied},
+		{"endpoint_denied", endpoint.ErrDenied, codes.PermissionDenied},
+		{"invalid_token", enrollment.ErrInvalidToken, codes.PermissionDenied},
+		{"revoked_token", enrollment.ErrRevokedToken, codes.PermissionDenied},
+		{"expired_token", enrollment.ErrExpiredToken, codes.PermissionDenied},
+		{"exhausted_token", enrollment.ErrExhaustedToken, codes.PermissionDenied},
+		{"stale_generation", endpoint.ErrGeneration, codes.FailedPrecondition},
+		{"invalid", model.ErrInvalid, codes.InvalidArgument},
+		{"not_found", store.ErrNotFound, codes.NotFound},
+		{"conflict", store.ErrConflict, codes.Aborted},
+		{"unknown", errors.New("boom"), codes.Internal},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := status.Code(FromError(tc.err)); got != tc.want {
+				t.Fatalf("FromError(%v) code = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFromStoreErrorAndEnrollmentHTTPStatus(t *testing.T) {
+	if got := status.Code(FromStoreError(errors.New("backend down"))); got != codes.Unavailable {
+		t.Fatalf("FromStoreError code = %v, want Unavailable", got)
+	}
+	if got := status.Code(FromStoreError(context.DeadlineExceeded)); got != codes.DeadlineExceeded {
+		t.Fatalf("FromStoreError(DeadlineExceeded) = %v", got)
+	}
+	if got := EnrollmentHTTPStatus(model.ErrInvalid); got != http.StatusBadRequest {
+		t.Fatalf("EnrollmentHTTPStatus(ErrInvalid) = %d", got)
+	}
+	if got := EnrollmentHTTPStatus(enrollment.ErrExpiredToken); got != http.StatusForbidden {
+		t.Fatalf("EnrollmentHTTPStatus(ErrExpiredToken) = %d", got)
+	}
+	if got := EnrollmentHTTPStatus(errors.New("transient")); got != http.StatusServiceUnavailable {
+		t.Fatalf("EnrollmentHTTPStatus(transient) = %d", got)
+	}
+}

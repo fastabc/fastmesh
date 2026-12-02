@@ -5,11 +5,18 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 // Compile projects an already decoded immutable tenant catalog.
 func Compile(c Catalog, revision int64, recipient model.Session, now time.Time, validity time.Duration) (model.Plan, error) {
+	return CompileWithDeadlines(c, revision, recipient, now, validity, nil)
+}
+
+// CompileWithDeadlines projects an immutable tenant catalog while overriding
+// endpoint lease deadlines from an optional lightweight deadline view.
+func CompileWithDeadlines(c Catalog, revision int64, recipient model.Session, now time.Time, validity time.Duration, deadline func(store.ObjectKey) (time.Time, bool)) (model.Plan, error) {
 	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
 	if recipient.Workload.IsZero() || recipient.NodeID == "" || validity <= 0 {
 		return p, model.ErrInvalid
@@ -48,6 +55,11 @@ func Compile(c Catalog, revision int64, recipient model.Session, now time.Time, 
 			}
 			out := model.OutboundService{Service: name, Port: port, RequiresL7: record.Spec.RequiresL7, Owners: owners, Endpoints: []model.Endpoint{}}
 			for _, e := range record.Status.Endpoints {
+				if deadline != nil {
+					if updated, ok := deadline(model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {
+						e.LeaseExpiresAt = updated
+					}
+				}
 				if e.Tenant == recipient.Tenant && e.Service == name && e.Port == port.Name && e.Serving && now.Before(e.LeaseExpiresAt) {
 					if _, ok := ownerSet[e.Owner]; ok {
 						out.Endpoints = append(out.Endpoints, e)

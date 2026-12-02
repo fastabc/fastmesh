@@ -3,6 +3,7 @@ package etcd
 import (
 	"context"
 
+	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -25,7 +26,7 @@ func (s *Store) WatchObjects(ctx context.Context, tenantName string, kinds ...st
 	watch := s.client.Watch(ctx, prefix, clientv3.WithPrefix(), clientv3.WithRev(resp.Header.Revision+1))
 	go func() {
 		defer close(out)
-		tenantFilter := defaultTenantFilter(tenantName)
+		tenantFilter := storeutil.DefaultTenantFilter(tenantName)
 		for resp := range watch {
 			if err := resp.Err(); err != nil {
 				return

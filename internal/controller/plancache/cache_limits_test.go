@@ -49,7 +49,7 @@ func TestCacheCanceledWaiterDoesNotCancelOtherWaiters(t *testing.T) {
 	waitCache(t, c, func(Stats) bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.entries[cacheKey{s, recipient}].waiters == 2
+		return c.entries[cacheKey{tenant: s.Tenant, topologyEpoch: s.TopologyEpoch, recipient: recipient}].waiters == 2
 	})
 	cancel()
 	select {

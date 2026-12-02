@@ -17,14 +17,15 @@ func (c *Controller) reconcile(ctx context.Context) error {
 	// A rebuilding index or a slow backend must yield to election renewal.
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	due := c.index.Expiry.Due(time.Now())
+	now := time.Now().UTC()
+	due := c.index.Expiry.Due(now)
 	for n, obj := range due {
 		err := ctx.Err()
 		if err == nil {
 			if obj.Key.Kind == model.NodeKind {
 				err = c.expireNode(ctx, obj)
 			} else {
-				err = c.endpoints.ExpireObject(ctx, obj)
+				err = c.endpoints.ExpireObjectAt(ctx, obj, now)
 			}
 		}
 		if err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrNotFound) {

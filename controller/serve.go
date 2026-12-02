@@ -5,12 +5,16 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
+
+const gracefulStopTimeout = 5 * time.Second
 
 // Serve runs a standalone controller until cancellation. Embedded products use
 // RegisterServices to attach its RPC services to their own server.
@@ -20,7 +24,12 @@ func (c *Controller) Serve(ctx context.Context, listener net.Listener) error {
 	}
 	c.addressesMu.Lock()
 	if len(c.cfg.ControllerAddrs) == 0 {
-		c.cfg.ControllerAddrs = []string{listener.Addr().String()}
+		addr := listener.Addr().String()
+		if addrPort, err := netip.ParseAddrPort(addr); err == nil && (addrPort.Addr().IsUnspecified() || addrPort.Addr().IsMulticast()) {
+			c.addressesMu.Unlock()
+			return errors.New("mesh controller: wildcard listener requires explicit ControllerAddrs")
+		}
+		c.cfg.ControllerAddrs = []string{addr}
 	}
 	c.addressesMu.Unlock()
 	opts := []grpc.ServerOption{grpc.MaxConcurrentStreams(128)}
@@ -53,7 +62,7 @@ func (c *Controller) Serve(ctx context.Context, listener net.Listener) error {
 		err = ctx.Err()
 	}
 	cancel()
-	gs.Stop()
+	stopServerBounded(gs, gracefulStopTimeout)
 	for completed < 2 {
 		<-done
 		completed++
@@ -64,10 +73,26 @@ func (c *Controller) Serve(ctx context.Context, listener net.Listener) error {
 	return err
 }
 
+func stopServerBounded(gs *grpc.Server, timeout time.Duration) {
+	stopped := make(chan struct{})
+	go func() {
+		gs.GracefulStop()
+		close(stopped)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-stopped:
+	case <-timer.C:
+		gs.Stop()
+		<-stopped
+	}
+}
+
 func (c *Controller) controllerAddresses() []string {
 	c.addressesMu.RLock()
 	defer c.addressesMu.RUnlock()
-	return c.cfg.ControllerAddrs
+	return slices.Clone(c.cfg.ControllerAddrs)
 }
 
 // Run owns expiry reconciliation and, unless injected, lease renewal. Each

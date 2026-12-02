@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
+	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -24,7 +24,7 @@ func (s *Store) GetLease(ctx context.Context, name string) (store.Lease, error) 
 
 // AcquireLease satisfies store.LeaseStore.
 func (s *Store) AcquireLease(ctx context.Context, req store.LeaseRequest) (store.Lease, bool, error) {
-	now := requestNow(req)
+	now := storeutil.RequestNow(req)
 	key := s.leaseKey(req.Name)
 	current, modRevision, err := s.getLeaseWithRevision(ctx, key)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -73,7 +73,7 @@ func (s *Store) AcquireLease(ctx context.Context, req store.LeaseRequest) (store
 
 // RenewLease satisfies store.LeaseStore.
 func (s *Store) RenewLease(ctx context.Context, req store.LeaseRequest) (store.Lease, bool, error) {
-	now := requestNow(req)
+	now := storeutil.RequestNow(req)
 	key := s.leaseKey(req.Name)
 	current, modRevision, err := s.getLeaseWithRevision(ctx, key)
 	if err != nil {
@@ -129,9 +129,4 @@ func (s *Store) ReleaseLease(ctx context.Context, req store.LeaseRequest) error 
 	return nil
 }
 
-func requestNow(req store.LeaseRequest) time.Time {
-	if req.Now.IsZero() {
-		return time.Now().UTC()
-	}
-	return req.Now.UTC()
-}
+

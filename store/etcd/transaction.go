@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -55,7 +56,7 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 	now := time.Now().UTC()
 	for _, change := range changes {
 		obj := change.Object
-		key := s.objectKey(normalizeObjectKey(obj.Key))
+		key := s.objectKey(storeutil.NormalizeObjectKey(obj.Key))
 		cmps = append(cmps, clientv3.Compare(clientv3.ModRevision(key), "=", obj.ResourceVersion))
 		if change.Delete {
 			ops = append(ops, clientv3.OpDelete(key))

@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"sort"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/storeutil"
@@ -14,7 +13,7 @@ func (s *Store) GetObject(_ context.Context, key store.ObjectKey) (store.Object,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	obj, ok := s.objects[key]
 	if !ok {
 		return store.Object{}, store.ErrNotFound
@@ -37,15 +36,7 @@ func (s *Store) ListObjects(_ context.Context, tenantName, kind string) ([]store
 		}
 		out = append(out, storeutil.CloneObject(obj))
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Key.Tenant != out[j].Key.Tenant {
-			return out[i].Key.Tenant < out[j].Key.Tenant
-		}
-		if out[i].Key.Kind != out[j].Key.Kind {
-			return out[i].Key.Kind < out[j].Key.Kind
-		}
-		return out[i].Key.Name < out[j].Key.Name
-	})
+	storeutil.SortObjects(out)
 	return out, nil
 }
 
@@ -63,7 +54,7 @@ func (s *Store) putObject(obj store.Object, createOnly bool) (store.Object, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	obj.Key = normalizeObjectKey(obj.Key)
+	obj.Key = storeutil.NormalizeObjectKey(obj.Key)
 	if _, exists := s.objects[obj.Key]; createOnly && exists {
 		return store.Object{}, store.ErrConflict
 	}
@@ -95,7 +86,7 @@ func (s *Store) deleteObject(key store.ObjectKey, resourceVersion int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	current, ok := s.objects[key]
 	if !ok {
 		return store.ErrNotFound

@@ -73,7 +73,7 @@ func BenchmarkCache(b *testing.B) {
 		b.Fatal(err)
 	}
 	topology := f.capture(e.Tenant, revision+1)
-	for name, next := range map[string]*index.Snapshot{"LeaseRevision": lease, "RevocationRevision": topology} {
+	for name, next := range map[string]*index.TenantView{"LeaseRevision": lease, "RevocationRevision": topology} {
 		b.Run(name, func(b *testing.B) {
 			if _, err := next.Catalog(); err != nil {
 				b.Fatal(err)
@@ -83,7 +83,7 @@ func BenchmarkCache(b *testing.B) {
 			b.ResetTimer()
 			for range b.N {
 				var cache Cache
-				for _, s := range []*index.Snapshot{snapshots[0], next} {
+				for _, s := range []*index.TenantView{snapshots[0], next} {
 					if _, _, err := cache.Resource(context.Background(), s, recipient, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 						b.Fatal(err)
 					}

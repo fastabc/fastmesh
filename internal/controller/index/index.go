@@ -15,20 +15,30 @@ import (
 	"github.com/fastabc/fastmesh/store"
 )
 
-type Snapshot struct {
-	Revision int64
-	Tenant   string
-	objects  map[store.ObjectKey]store.Object
-	grants   map[store.ObjectKey]model.BindGrant
-	groups   map[string]model.WorkloadGroup
-	once     sync.Once
-	decoded  catalog.Catalog
-	err      error
+type sharedCatalog struct {
+	once    sync.Once
+	decoded catalog.Catalog
+	err     error
+}
+
+// TenantView is an immutable per-tenant snapshot of the control-plane index.
+// Revision tracks the store revision watermark (including lease-only renewals),
+// while TopologyEpoch advances only when services, grants, access rules,
+// workload groups, or endpoint membership/serving state change.
+type TenantView struct {
+	Revision      int64
+	TopologyEpoch uint64
+	Tenant        string
+	objects       map[store.ObjectKey]store.Object
+	grants        map[store.ObjectKey]model.BindGrant
+	groups        map[string]model.WorkloadGroup
+	deadlines     map[store.ObjectKey]time.Time
+	cat           *sharedCatalog
 }
 
 // CanBind uses grants decoded at publication, independently of lease revisions.
 // Renewal must not decode every service and endpoint in the tenant.
-func (s *Snapshot) CanBind(service, workload string) bool {
+func (s *TenantView) CanBind(service, workload string) bool {
 	for _, g := range s.grants {
 		if g.Service != service {
 			continue
@@ -45,11 +55,41 @@ func (s *Snapshot) CanBind(service, workload string) bool {
 	return false
 }
 
-func (s *Snapshot) Catalog() (catalog.Catalog, error) {
-	s.once.Do(func() { s.decoded, s.err = catalog.Decode(s.View(), s.Tenant) })
-	return s.decoded, s.err
+// EndpointDeadline returns the active endpoint lease expiration recorded at
+// this view's Revision, if any.
+func (s *TenantView) EndpointDeadline(key store.ObjectKey) (time.Time, bool) {
+	if s == nil || len(s.deadlines) == 0 {
+		return time.Time{}, false
+	}
+	t, ok := s.deadlines[key]
+	return t, ok
 }
-func (s *Snapshot) View() store.View {
+
+// Catalog decodes the tenant catalog once per TopologyEpoch and shares the
+// decoded structure across lease-only renewals.
+func (s *TenantView) Catalog() (catalog.Catalog, error) {
+	if s.cat == nil {
+		s.cat = &sharedCatalog{}
+	}
+	s.cat.once.Do(func() {
+		decoded, err := catalog.Decode(s.View(), s.Tenant)
+		if err == nil && len(s.deadlines) > 0 {
+			for name, svc := range decoded.Services {
+				for idx, e := range svc.Status.Endpoints {
+					key := model.EndpointKey(e.Tenant, e.Service, e.Owner, e.InstanceID)
+					if d, ok := s.deadlines[key]; ok {
+						svc.Status.Endpoints[idx].LeaseExpiresAt = d
+					}
+				}
+				decoded.Services[name] = svc
+			}
+		}
+		s.cat.decoded, s.cat.err = decoded, err
+	})
+	return s.cat.decoded, s.cat.err
+}
+
+func (s *TenantView) View() store.View {
 	v := store.View{Revision: s.Revision, Objects: map[store.Range][]store.Object{}}
 	for _, r := range catalog.Ranges(s.Tenant) {
 		v.Objects[r] = []store.Object{}
@@ -67,30 +107,51 @@ func (s *Snapshot) View() store.View {
 }
 
 type Index struct {
-	objects     store.RevisionWatcher
-	viewer      store.Viewer
-	mu          sync.Mutex
-	snapshots   map[string]*Snapshot
-	nodes       map[store.ObjectKey]store.Object
-	revision    int64
-	available   bool
-	changed     chan struct{}
-	subscribers map[string]map[chan struct{}]struct{}
-	Expiry      expiry.Schedule
+	objects        store.RevisionWatcher
+	viewer         store.Viewer
+	mu             sync.Mutex
+	views          map[string]*TenantView
+	topologyEpochs map[string]uint64
+	nodes          map[store.ObjectKey]store.Object
+	revision       int64
+	available      bool
+	changed        chan struct{}
+	subscribers    map[string]map[chan struct{}]struct{}
+	Expiry         expiry.Schedule
 }
 
 func New(objects store.RevisionWatcher, viewer store.Viewer) *Index {
-	return &Index{objects: objects, viewer: viewer, snapshots: map[string]*Snapshot{}, changed: make(chan struct{}), subscribers: map[string]map[chan struct{}]struct{}{}}
+	return &Index{
+		objects:        objects,
+		viewer:         viewer,
+		views:          map[string]*TenantView{},
+		topologyEpochs: map[string]uint64{},
+		changed:        make(chan struct{}),
+		subscribers:    map[string]map[chan struct{}]struct{}{},
+	}
 }
-func (i *Index) Snapshot(ctx context.Context, tenant string) (*Snapshot, error) {
+
+func (i *Index) nextEpochLocked(tenant string) uint64 {
+	i.topologyEpochs[tenant]++
+	return i.topologyEpochs[tenant]
+}
+
+func (i *Index) TenantView(ctx context.Context, tenant string) (*TenantView, error) {
 	for {
 		i.mu.Lock()
 		if i.available {
-			s := i.snapshots[tenant]
+			s := i.views[tenant]
 			if s == nil {
-				s = &Snapshot{Tenant: tenant, Revision: i.revision, objects: map[store.ObjectKey]store.Object{}}
+				s = &TenantView{
+					Tenant:        tenant,
+					Revision:      i.revision,
+					TopologyEpoch: i.nextEpochLocked(tenant),
+					objects:       map[store.ObjectKey]store.Object{},
+					deadlines:     map[store.ObjectKey]time.Time{},
+					cat:           &sharedCatalog{},
+				}
 				s.loadGroups()
-				i.snapshots[tenant] = s
+				i.views[tenant] = s
 			}
 			i.mu.Unlock()
 			return s, nil
@@ -104,8 +165,9 @@ func (i *Index) Snapshot(ctx context.Context, tenant string) (*Snapshot, error) 
 		}
 	}
 }
+
 func (i *Index) Subscribe(ctx context.Context, tenant string) (<-chan struct{}, error) {
-	if _, err := i.Snapshot(ctx, tenant); err != nil {
+	if _, err := i.TenantView(ctx, tenant); err != nil {
 		return nil, err
 	}
 	out := make(chan struct{}, 1)
@@ -115,9 +177,30 @@ func (i *Index) Subscribe(ctx context.Context, tenant string) (<-chan struct{}, 
 	}
 	i.subscribers[tenant][out] = struct{}{}
 	i.mu.Unlock()
-	go func() { <-ctx.Done(); i.mu.Lock(); delete(i.subscribers[tenant], out); close(out); i.mu.Unlock() }()
+	go func() {
+		<-ctx.Done()
+		i.mu.Lock()
+		if _, ok := i.subscribers[tenant][out]; ok {
+			delete(i.subscribers[tenant], out)
+			close(out)
+		}
+		i.mu.Unlock()
+	}()
 	return out, nil
 }
+
+func (i *Index) closeSubscribers() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for tenant, subs := range i.subscribers {
+		for ch := range subs {
+			delete(subs, ch)
+			close(ch)
+		}
+		delete(i.subscribers, tenant)
+	}
+}
+
 func (i *Index) notify(tenant string) {
 	for ch := range i.subscribers[tenant] {
 		select {
@@ -126,12 +209,13 @@ func (i *Index) notify(tenant string) {
 		}
 	}
 }
+
 func (i *Index) signal() { close(i.changed); i.changed = make(chan struct{}) }
 
 func (i *Index) reset(v store.View) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	next := map[string]*Snapshot{}
+	next := map[string]*TenantView{}
 	var all []store.Object
 	i.nodes = map[store.ObjectKey]store.Object{}
 	for r, objects := range v.Objects {
@@ -145,14 +229,27 @@ func (i *Index) reset(v store.View) {
 		for _, obj := range objects {
 			s := next[obj.Key.Tenant]
 			if s == nil {
-				s = &Snapshot{Tenant: obj.Key.Tenant, Revision: v.Revision, objects: map[store.ObjectKey]store.Object{}, grants: map[store.ObjectKey]model.BindGrant{}}
+				s = &TenantView{
+					Tenant:        obj.Key.Tenant,
+					Revision:      v.Revision,
+					TopologyEpoch: i.nextEpochLocked(obj.Key.Tenant),
+					objects:       map[store.ObjectKey]store.Object{},
+					grants:        map[store.ObjectKey]model.BindGrant{},
+					deadlines:     map[store.ObjectKey]time.Time{},
+					cat:           &sharedCatalog{},
+				}
 				next[obj.Key.Tenant] = s
 			}
 			obj = storeutil.CloneObject(obj)
 			s.objects[obj.Key] = obj
-			if obj.Key.Kind == model.BindGrantKind {
+			switch obj.Key.Kind {
+			case model.BindGrantKind:
 				if grant, err := catalog.DecodeBindGrant(obj); err == nil {
 					s.grants[obj.Key] = grant
+				}
+			case model.EndpointKind:
+				if rec, err := catalog.DecodeEndpoint(obj); err == nil && rec.RemovedAt.IsZero() {
+					s.deadlines[obj.Key] = rec.Endpoint.LeaseExpiresAt
 				}
 			}
 			all = append(all, obj)
@@ -161,7 +258,7 @@ func (i *Index) reset(v store.View) {
 	for _, s := range next {
 		s.loadGroups()
 	}
-	i.snapshots = next
+	i.views = next
 	i.revision = v.Revision
 	i.available = true
 	i.Expiry.Reset(all)
@@ -170,15 +267,15 @@ func (i *Index) reset(v store.View) {
 		i.notify(tenant)
 	}
 }
+
 func (i *Index) apply(batch store.RevisionBatch) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if batch.Revision <= i.revision {
 		return
 	}
-	next := map[string]*Snapshot{}
 	notify := map[string]bool{}
-	grantsCopied := map[string]bool{}
+	tenantEvents := map[string][]store.Event{}
 	for _, e := range batch.Events {
 		if e.Object.Key.Kind == model.NodeKind {
 			previous := i.nodes[e.Object.Key]
@@ -208,58 +305,134 @@ func (i *Index) apply(batch store.RevisionBatch) {
 			continue
 		}
 		tenant := e.Object.Key.Tenant
-		s := next[tenant]
-		if s == nil {
-			s = &Snapshot{Tenant: tenant, Revision: batch.Revision, objects: map[store.ObjectKey]store.Object{}}
-			if old := i.snapshots[tenant]; old != nil {
-				s.grants = old.grants
-				s.groups = old.groups
-				for key, obj := range old.objects {
-					s.objects[key] = obj
-				}
-			}
-			next[tenant] = s
-		}
-		old := s.objects[e.Object.Key]
-		if e.Object.Key.Kind == model.BindGrantKind {
-			if !grantsCopied[tenant] {
-				grants := make(map[store.ObjectKey]model.BindGrant, len(s.grants))
-				for key, grant := range s.grants {
-					grants[key] = grant
-				}
-				s.grants = grants
-				grantsCopied[tenant] = true
-			}
-			delete(s.grants, e.Object.Key)
-			if e.Type != store.EventDelete {
-				if grant, err := catalog.DecodeBindGrant(e.Object); err == nil {
-					s.grants[e.Object.Key] = grant
-				}
-			}
-		}
-		if e.Type == store.EventDelete {
-			delete(s.objects, e.Object.Key)
-		} else {
-			s.objects[e.Object.Key] = storeutil.CloneObject(e.Object)
-		}
-		if e.Type == store.EventDelete || catalog.TopologyChanged(old, e.Object) {
-			notify[tenant] = true
-		}
+		tenantEvents[tenant] = append(tenantEvents[tenant], e)
 	}
-	for tenant, s := range next {
-		if s.groups == nil || groupChanged(batch.Events, tenant) {
+
+	for tenant, events := range tenantEvents {
+		old := i.views[tenant]
+		topologyChanged := old == nil
+		if !topologyChanged {
+			// Check whether every event in this tenant batch is a pure lease
+			// renewal or tombstone retention update.
+			for _, e := range events {
+				prev := old.objects[e.Object.Key]
+				if e.Type == store.EventDelete || catalog.TopologyChanged(prev, e.Object) {
+					topologyChanged = true
+					break
+				}
+			}
+		}
+
+		if !topologyChanged {
+			// Pure lease renewal: preserve TopologyEpoch, share decoded Catalog,
+			// objects, grants, and groups, and only update active endpoint deadlines.
+			deadlines := old.deadlines
+			copiedDeadlines := false
+			for _, e := range events {
+				if e.Object.Key.Kind != model.EndpointKind || e.Type == store.EventDelete {
+					continue
+				}
+				rec, err := catalog.DecodeEndpoint(e.Object)
+				if err != nil || !rec.RemovedAt.IsZero() {
+					continue
+				}
+				if !copiedDeadlines {
+					deadlines = cloneDeadlines(old.deadlines)
+					copiedDeadlines = true
+				}
+				deadlines[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
+			}
+			i.views[tenant] = &TenantView{
+				Tenant:        tenant,
+				Revision:      batch.Revision,
+				TopologyEpoch: old.TopologyEpoch,
+				objects:       old.objects,
+				grants:        old.grants,
+				groups:        old.groups,
+				deadlines:     deadlines,
+				cat:           old.cat,
+			}
+			continue
+		}
+
+		s := &TenantView{
+			Tenant:        tenant,
+			Revision:      batch.Revision,
+			TopologyEpoch: i.nextEpochLocked(tenant),
+			objects:       make(map[store.ObjectKey]store.Object),
+			deadlines:     make(map[store.ObjectKey]time.Time),
+			cat:           &sharedCatalog{},
+		}
+		if old != nil {
+			s.grants = old.grants
+			s.groups = old.groups
+			s.objects = make(map[store.ObjectKey]store.Object, len(old.objects)+len(events))
+			for key, obj := range old.objects {
+				s.objects[key] = obj
+			}
+			s.deadlines = cloneDeadlines(old.deadlines)
+		}
+		grantsCopied := false
+		for _, e := range events {
+			if e.Object.Key.Kind == model.BindGrantKind {
+				if !grantsCopied {
+					grants := make(map[store.ObjectKey]model.BindGrant, len(s.grants))
+					for key, grant := range s.grants {
+						grants[key] = grant
+					}
+					s.grants = grants
+					grantsCopied = true
+				}
+				delete(s.grants, e.Object.Key)
+				if e.Type != store.EventDelete {
+					if grant, err := catalog.DecodeBindGrant(e.Object); err == nil {
+						s.grants[e.Object.Key] = grant
+					}
+				}
+			}
+			if e.Type == store.EventDelete {
+				delete(s.objects, e.Object.Key)
+				if e.Object.Key.Kind == model.EndpointKind {
+					delete(s.deadlines, e.Object.Key)
+				}
+			} else {
+				cloned := storeutil.CloneObject(e.Object)
+				s.objects[e.Object.Key] = cloned
+				if e.Object.Key.Kind == model.EndpointKind {
+					if rec, err := catalog.DecodeEndpoint(cloned); err == nil && rec.RemovedAt.IsZero() {
+						s.deadlines[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
+					} else {
+						delete(s.deadlines, e.Object.Key)
+					}
+				}
+			}
+		}
+		if s.groups == nil || groupChanged(events, tenant) {
 			s.loadGroups()
 		}
-		i.snapshots[tenant] = s
+		i.views[tenant] = s
+		notify[tenant] = true
 	}
+
 	i.revision = batch.Revision
 	i.Expiry.Apply(batch.Events)
 	for tenant := range notify {
 		i.notify(tenant)
 	}
 }
+
+func cloneDeadlines(in map[store.ObjectKey]time.Time) map[store.ObjectKey]time.Time {
+	out := make(map[store.ObjectKey]time.Time, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 func (i *Index) invalidate() { i.mu.Lock(); i.available = false; i.signal(); i.mu.Unlock() }
+
 func (i *Index) Run(ctx context.Context) error {
+	defer i.closeSubscribers()
 	kinds := []string{}
 	for _, r := range catalog.Ranges("") {
 		kinds = append(kinds, r.Kind)
@@ -298,6 +471,7 @@ func (i *Index) Run(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
+
 func (i *Index) consume(ctx context.Context, batches <-chan store.RevisionBatch) error {
 	for {
 		select {
@@ -312,7 +486,7 @@ func (i *Index) consume(ctx context.Context, batches <-chan store.RevisionBatch)
 	}
 }
 
-func (s *Snapshot) loadGroups() {
+func (s *TenantView) loadGroups() {
 	s.groups = map[string]model.WorkloadGroup{}
 	for _, obj := range s.objects {
 		if obj.Key.Kind == model.WorkloadGroupKind {
@@ -322,6 +496,7 @@ func (s *Snapshot) loadGroups() {
 		}
 	}
 }
+
 func groupChanged(events []store.Event, tenant string) bool {
 	for _, e := range events {
 		if e.Object.Key.Tenant == tenant && e.Object.Key.Kind == model.WorkloadGroupKind {

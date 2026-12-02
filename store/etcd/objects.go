@@ -6,13 +6,14 @@ import (
 	"errors"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
 // GetObject satisfies store.ObjectStore.
 func (s *Store) GetObject(ctx context.Context, key store.ObjectKey) (store.Object, error) {
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	resp, err := s.client.Get(ctx, s.objectKey(key))
 	if err != nil {
 		return store.Object{}, err
@@ -36,17 +37,18 @@ func (s *Store) ListObjects(ctx context.Context, tenantName, kind string) ([]sto
 		if err != nil {
 			return nil, err
 		}
-		if !objectMatches(obj, defaultTenantFilter(tenantName), store.NewKindFilter([]string{kind})) {
+		if !objectMatches(obj, storeutil.DefaultTenantFilter(tenantName), store.NewKindFilter([]string{kind})) {
 			continue
 		}
 		out = append(out, obj)
 	}
+	storeutil.SortObjects(out)
 	return out, nil
 }
 
 // PutObject satisfies store.ObjectStore.
 func (s *Store) PutObject(ctx context.Context, obj store.Object) (store.Object, error) {
-	obj.Key = normalizeObjectKey(obj.Key)
+	obj.Key = storeutil.NormalizeObjectKey(obj.Key)
 	obj.UpdatedAt = time.Now().UTC()
 	value, err := json.Marshal(storedObject{
 		UpdatedAt: obj.UpdatedAt,
@@ -78,7 +80,7 @@ func (s *Store) PutObject(ctx context.Context, obj store.Object) (store.Object, 
 		revision = resp.Header.Revision
 	}
 	obj.ResourceVersion = revision
-	return cloneObject(obj), nil
+	return storeutil.CloneObject(obj), nil
 }
 
 // CreateObject satisfies store.AtomicObjectCreator.
@@ -86,7 +88,7 @@ func (s *Store) CreateObject(ctx context.Context, obj store.Object) (store.Objec
 	if obj.ResourceVersion != 0 {
 		return store.Object{}, store.ErrConflict
 	}
-	obj.Key = normalizeObjectKey(obj.Key)
+	obj.Key = storeutil.NormalizeObjectKey(obj.Key)
 	obj.UpdatedAt = time.Now().UTC()
 	value, err := json.Marshal(storedObject{
 		UpdatedAt: obj.UpdatedAt,
@@ -108,7 +110,7 @@ func (s *Store) CreateObject(ctx context.Context, obj store.Object) (store.Objec
 		return store.Object{}, store.ErrConflict
 	}
 	obj.ResourceVersion = txn.Header.Revision
-	return cloneObject(obj), nil
+	return storeutil.CloneObject(obj), nil
 }
 
 func (s fencedObjectStore) PutObject(ctx context.Context, obj store.Object) (store.Object, error) {
@@ -116,7 +118,7 @@ func (s fencedObjectStore) PutObject(ctx context.Context, obj store.Object) (sto
 	if err != nil {
 		return store.Object{}, err
 	}
-	obj.Key = normalizeObjectKey(obj.Key)
+	obj.Key = storeutil.NormalizeObjectKey(obj.Key)
 	obj.UpdatedAt = time.Now().UTC()
 	value, err := json.Marshal(storedObject{
 		UpdatedAt: obj.UpdatedAt,
@@ -144,7 +146,7 @@ func (s fencedObjectStore) PutObject(ctx context.Context, obj store.Object) (sto
 		return store.Object{}, s.conflictError(ctx, token)
 	}
 	obj.ResourceVersion = txn.Header.Revision
-	return cloneObject(obj), nil
+	return storeutil.CloneObject(obj), nil
 }
 
 func (s fencedObjectStore) CreateObject(ctx context.Context, obj store.Object) (store.Object, error) {
@@ -155,7 +157,7 @@ func (s fencedObjectStore) CreateObject(ctx context.Context, obj store.Object) (
 	if obj.ResourceVersion != 0 {
 		return store.Object{}, store.ErrConflict
 	}
-	obj.Key = normalizeObjectKey(obj.Key)
+	obj.Key = storeutil.NormalizeObjectKey(obj.Key)
 	obj.UpdatedAt = time.Now().UTC()
 	value, err := json.Marshal(storedObject{
 		UpdatedAt: obj.UpdatedAt,
@@ -180,12 +182,12 @@ func (s fencedObjectStore) CreateObject(ctx context.Context, obj store.Object) (
 		return store.Object{}, s.conflictError(ctx, token)
 	}
 	obj.ResourceVersion = txn.Header.Revision
-	return cloneObject(obj), nil
+	return storeutil.CloneObject(obj), nil
 }
 
 // DeleteObject satisfies store.ObjectStore.
 func (s *Store) DeleteObject(ctx context.Context, key store.ObjectKey) error {
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	resp, err := s.client.Delete(ctx, s.objectKey(key))
 	if err != nil {
 		return err
@@ -207,7 +209,7 @@ func (s *Store) DeleteObjects(ctx context.Context, keys []store.ObjectKey) (int,
 		end := min(start+txnOpLimit, len(keys))
 		ops := make([]clientv3.Op, 0, end-start)
 		for _, key := range keys[start:end] {
-			ops = append(ops, clientv3.OpDelete(s.objectKey(normalizeObjectKey(key))))
+			ops = append(ops, clientv3.OpDelete(s.objectKey(storeutil.NormalizeObjectKey(key))))
 		}
 		txn, err := s.client.Txn(ctx).Then(ops...).Commit()
 		if err != nil {
@@ -222,7 +224,7 @@ func (s *Store) DeleteObjects(ctx context.Context, keys []store.ObjectKey) (int,
 
 // DeleteObjectIfVersion satisfies store.ConditionalObjectDeleter.
 func (s *Store) DeleteObjectIfVersion(ctx context.Context, key store.ObjectKey, resourceVersion int64) error {
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	objectKey := s.objectKey(key)
 	txn, err := s.client.Txn(ctx).
 		If(clientv3.Compare(clientv3.ModRevision(objectKey), "=", resourceVersion)).
@@ -277,7 +279,7 @@ func (s fencedObjectStore) DeleteObjects(ctx context.Context, keys []store.Objec
 }
 
 func (s fencedObjectStore) deleteObjectWithToken(ctx context.Context, key store.ObjectKey, token store.FenceToken) error {
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	txn, err := s.client.Txn(ctx).
 		If(clientv3.Compare(clientv3.LeaseValue(s.leaseKey(token.Name)), "=", token.Token)).
 		Then(clientv3.OpDelete(s.objectKey(key))).
@@ -299,7 +301,7 @@ func (s fencedObjectStore) DeleteObjectIfVersion(ctx context.Context, key store.
 	if err != nil {
 		return err
 	}
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	objectKey := s.objectKey(key)
 	txn, err := s.client.Txn(ctx).
 		If(

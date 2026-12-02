@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"sort"
 
 	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
@@ -24,16 +23,7 @@ func (s *Store) View(ctx context.Context, ranges []store.Range) (store.View, err
 				objects = append(objects, storeutil.CloneObject(obj))
 			}
 		}
-		sort.Slice(objects, func(i, j int) bool {
-			a, b := objects[i].Key, objects[j].Key
-			if a.Tenant != b.Tenant {
-				return a.Tenant < b.Tenant
-			}
-			if a.Kind != b.Kind {
-				return a.Kind < b.Kind
-			}
-			return a.Name < b.Name
-		})
+		storeutil.SortObjects(objects)
 		view.Objects[r] = objects
 	}
 	return view, nil

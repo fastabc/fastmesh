@@ -28,7 +28,7 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingOldSnapshot(t *
 	}
 	i := New(s, s)
 	i.reset(v)
-	old, err := i.Snapshot(ctx, "default")
+	old, err := i.TenantView(ctx, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingOldSnapshot(t *
 	}
 	group = object(t, model.WorkloadGroupKind, "owners", model.WorkloadGroup{Tenant: "default", Name: "owners"})
 	i.apply(store.RevisionBatch{Revision: v.Revision + 1, Events: []store.Event{{Object: group}}})
-	next, err := i.Snapshot(ctx, "default")
+	next, err := i.TenantView(ctx, "default")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package file
 import (
 	"context"
 	"errors"
-	"sort"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/storeutil"
@@ -15,7 +14,7 @@ func (s *Store) GetObject(_ context.Context, key store.ObjectKey) (store.Object,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	idx := s.objectIndex(key)
 	if idx < 0 {
 		return store.Object{}, store.ErrNotFound
@@ -38,15 +37,7 @@ func (s *Store) ListObjects(_ context.Context, tenantName, kind string) ([]store
 		}
 		out = append(out, storeutil.CloneObject(obj))
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Key.Tenant != out[j].Key.Tenant {
-			return out[i].Key.Tenant < out[j].Key.Tenant
-		}
-		if out[i].Key.Kind != out[j].Key.Kind {
-			return out[i].Key.Kind < out[j].Key.Kind
-		}
-		return out[i].Key.Name < out[j].Key.Name
-	})
+	storeutil.SortObjects(out)
 	return out, nil
 }
 
@@ -67,12 +58,12 @@ func (s *Store) putObject(obj store.Object, createOnly bool) (store.Object, erro
 	previousVersion := s.state.Version
 	previousObjects := append([]store.Object(nil), s.state.Objects...)
 
-	obj.Key = normalizeObjectKey(obj.Key)
-	if createOnly && s.objectIndex(obj.Key) >= 0 {
+	obj.Key = storeutil.NormalizeObjectKey(obj.Key)
+	idx := s.objectIndex(obj.Key)
+	if createOnly && idx >= 0 {
 		return store.Object{}, store.ErrConflict
 	}
 	if obj.ResourceVersion != 0 {
-		idx := s.objectIndex(obj.Key)
 		if idx < 0 || s.state.Objects[idx].ResourceVersion != obj.ResourceVersion {
 			return store.Object{}, store.ErrConflict
 		}
@@ -80,16 +71,17 @@ func (s *Store) putObject(obj store.Object, createOnly bool) (store.Object, erro
 	s.state.Version++
 	obj.ResourceVersion = s.state.Version
 	obj.UpdatedAt = time.Now().UTC()
-	idx := s.objectIndex(obj.Key)
 	if idx >= 0 {
 		s.state.Objects[idx] = storeutil.CloneObject(obj)
 	} else {
+		s.objectIdx[obj.Key] = len(s.state.Objects)
 		s.state.Objects = append(s.state.Objects, storeutil.CloneObject(obj))
 	}
 	if err := s.saveLocked(); err != nil {
 		if !errors.Is(err, store.ErrCommitUncertain) {
 			s.state.Version = previousVersion
 			s.state.Objects = previousObjects
+			s.rebuildObjectIndexLocked()
 		}
 		return store.Object{}, err
 	}
@@ -114,7 +106,7 @@ func (s *Store) deleteObject(key store.ObjectKey, resourceVersion int64) error {
 	previousVersion := s.state.Version
 	previousObjects := append([]store.Object(nil), s.state.Objects...)
 
-	key = normalizeObjectKey(key)
+	key = storeutil.NormalizeObjectKey(key)
 	idx := s.objectIndex(key)
 	if idx < 0 {
 		return store.ErrNotFound
@@ -122,13 +114,21 @@ func (s *Store) deleteObject(key store.ObjectKey, resourceVersion int64) error {
 	if resourceVersion != 0 && s.state.Objects[idx].ResourceVersion != resourceVersion {
 		return store.ErrConflict
 	}
-	s.state.Objects = append(s.state.Objects[:idx], s.state.Objects[idx+1:]...)
+	last := len(s.state.Objects) - 1
+	if idx != last {
+		moved := s.state.Objects[last]
+		s.state.Objects[idx] = moved
+		s.objectIdx[moved.Key] = idx
+	}
+	s.state.Objects = s.state.Objects[:last]
+	delete(s.objectIdx, key)
 	s.state.Version++
 	deleted := store.Object{Key: key, ResourceVersion: s.state.Version, UpdatedAt: time.Now().UTC()}
 	if err := s.saveLocked(); err != nil {
 		if !errors.Is(err, store.ErrCommitUncertain) {
 			s.state.Version = previousVersion
 			s.state.Objects = previousObjects
+			s.rebuildObjectIndexLocked()
 		}
 		return err
 	}
@@ -157,7 +157,7 @@ func (s *Store) DeleteObjects(_ context.Context, keys []store.ObjectKey) (int, e
 
 	doomed := make(map[store.ObjectKey]bool, len(keys))
 	for _, key := range keys {
-		doomed[normalizeObjectKey(key)] = true
+		doomed[storeutil.NormalizeObjectKey(key)] = true
 	}
 	kept := s.state.Objects[:0]
 	removed := make([]store.ObjectKey, 0, len(keys))
@@ -173,10 +173,12 @@ func (s *Store) DeleteObjects(_ context.Context, keys []store.ObjectKey) (int, e
 	}
 	s.state.Objects = kept
 	s.state.Version++
+	s.rebuildObjectIndexLocked()
 	if err := s.saveLocked(); err != nil {
 		if !errors.Is(err, store.ErrCommitUncertain) {
 			s.state.Version = previousVersion
 			s.state.Objects = previousObjects
+			s.rebuildObjectIndexLocked()
 		}
 		return 0, err
 	}

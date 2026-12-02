@@ -23,7 +23,7 @@ type cacheFixture struct {
 	owner   spiffeid.ID
 }
 
-func newCacheFixture(t testing.TB, tenants, services int) (*cacheFixture, []*index.Snapshot) {
+func newCacheFixture(t testing.TB, tenants, services int) (*cacheFixture, []*index.TenantView) {
 	t.Helper()
 	f := &cacheFixture{t: t, objects: memory.New(), now: time.Now().UTC(), owner: spiffeid.RequireFromString("spiffe://test/owner")}
 	for n := range tenants {
@@ -43,7 +43,7 @@ func newCacheFixture(t testing.TB, tenants, services int) (*cacheFixture, []*ind
 	done := make(chan error, 1)
 	go func() { done <- f.index.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	snapshots := make([]*index.Snapshot, tenants)
+	snapshots := make([]*index.TenantView, tenants)
 	for n := range snapshots {
 		snapshots[n] = f.capture(fmt.Sprintf("tenant-%d", n), 0)
 	}
@@ -66,12 +66,12 @@ func (f *cacheFixture) put(tenant, kind, name string, value any) int64 {
 	}
 	return saved.ResourceVersion
 }
-func (f *cacheFixture) capture(tenant string, revision int64) *index.Snapshot {
+func (f *cacheFixture) capture(tenant string, revision int64) *index.TenantView {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for {
-		s, err := f.index.Snapshot(ctx, tenant)
+		s, err := f.index.TenantView(ctx, tenant)
 		if err != nil {
 			f.t.Fatal(err)
 		}

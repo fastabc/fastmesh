@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
 	mvccpb "go.etcd.io/etcd/api/v3/mvccpb"
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -223,12 +224,16 @@ func decodeObjectKV(kv *mvccpb.KeyValue) (store.Object, error) {
 	if err := json.Unmarshal(kv.Value, &stored); err != nil {
 		return store.Object{}, err
 	}
+	var labels map[string]string
+	if len(stored.Labels) > 0 {
+		labels = storeutil.CloneMap(stored.Labels)
+	}
 	return store.Object{
 		Key:             key,
 		ResourceVersion: kv.ModRevision,
 		UpdatedAt:       stored.UpdatedAt,
 		Data:            append([]byte(nil), stored.Data...),
-		Labels:          cloneMap(stored.Labels),
+		Labels:          labels,
 	}, nil
 }
 
@@ -263,7 +268,7 @@ func (s *Store) objectKey(key store.ObjectKey) string {
 }
 
 func (s *Store) objectListPrefix(tenantName, kind string) string {
-	tenantName = defaultTenantFilter(tenantName)
+	tenantName = storeutil.DefaultTenantFilter(tenantName)
 	switch {
 	case tenantName != "" && kind != "":
 		return path.Join(s.prefix, "objects", escape(tenantName), escape(kind)) + "/"
@@ -297,25 +302,6 @@ func objectMatches(obj store.Object, tenantName string, kinds store.KindFilter) 
 	return kinds.Matches(obj.Key.Kind)
 }
 
-func normalizeObjectKey(key store.ObjectKey) store.ObjectKey {
-	key.Tenant = defaultTenant(key.Tenant)
-	return key
-}
-
-func defaultTenant(name string) string {
-	if name == "" {
-		return store.DefaultTenant
-	}
-	return name
-}
-
-func defaultTenantFilter(name string) string {
-	if name == "" {
-		return ""
-	}
-	return defaultTenant(name)
-}
-
 func ttlSeconds(ttl time.Duration) int64 {
 	if ttl <= 0 {
 		return 1
@@ -331,23 +317,6 @@ func unescape(value string) string {
 	out, err := url.PathUnescape(value)
 	if err != nil {
 		return value
-	}
-	return out
-}
-
-func cloneObject(obj store.Object) store.Object {
-	obj.Data = append([]byte(nil), obj.Data...)
-	obj.Labels = cloneMap(obj.Labels)
-	return obj
-}
-
-func cloneMap(in map[string]string) map[string]string {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
 	}
 	return out
 }

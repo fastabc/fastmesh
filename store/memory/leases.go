@@ -2,8 +2,8 @@ package memory
 
 import (
 	"context"
-	"time"
 
+	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
 )
 
@@ -24,7 +24,7 @@ func (s *Store) AcquireLease(_ context.Context, req store.LeaseRequest) (store.L
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := requestNow(req)
+	now := storeutil.RequestNow(req)
 	current, ok := s.leases[req.Name]
 	if ok && current.Holder != req.Holder && current.ExpiresAt.After(now) {
 		return current, false, nil
@@ -51,7 +51,7 @@ func (s *Store) RenewLease(_ context.Context, req store.LeaseRequest) (store.Lea
 	if !ok {
 		return store.Lease{}, false, store.ErrNotFound
 	}
-	now := requestNow(req)
+	now := storeutil.RequestNow(req)
 	if current.Holder != req.Holder || current.Token != req.Token || !current.ExpiresAt.After(now) {
 		return current, false, nil
 	}
@@ -78,9 +78,4 @@ func (s *Store) ReleaseLease(_ context.Context, req store.LeaseRequest) error {
 	return nil
 }
 
-func requestNow(req store.LeaseRequest) time.Time {
-	if req.Now.IsZero() {
-		return time.Now().UTC()
-	}
-	return req.Now.UTC()
-}
+

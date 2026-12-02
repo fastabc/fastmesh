@@ -61,7 +61,7 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 		}
 		return c.cfg.discovery.Builder.Build(ctx, r)
 	}
-	captured, err := c.index.Snapshot(ctx, r.Session.Principal.Tenant)
+	captured, err := c.index.TenantView(ctx, r.Session.Principal.Tenant)
 	if err != nil {
 		return discovery.Artifact{}, err
 	}

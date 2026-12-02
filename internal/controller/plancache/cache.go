@@ -24,9 +24,11 @@ type projection struct {
 var ErrCapacity = errors.New("plancache: pending capacity reached")
 
 type cacheKey struct {
-	snapshot  *index.Snapshot
-	recipient model.Session
+	tenant        string
+	topologyEpoch uint64
+	recipient     model.Session
 }
+
 type pendingProjection struct {
 	ready, observed chan struct{}
 	value           projection
@@ -40,7 +42,7 @@ type pendingProjection struct {
 // Cache has bounded completed and pending entries. Configure limits before use;
 // zero values select 1024 results, 64 MiB of serialized topology, 128 pending
 // builds and GOMAXPROCS workers. The byte limit excludes decoded plans, retained
-// snapshots and in-flight builds; it is not a process memory limit.
+// views and in-flight builds; it is not a process memory limit.
 type Cache struct {
 	MaxEntries, MaxPending, Parallelism int
 	MaxTopologyBytes                    int
@@ -71,16 +73,18 @@ func (c *Cache) Stats() Stats {
 		QueueWait: c.queueWait, TopologyBytes: c.topologyBytes}
 }
 
-// Resource changes only the signed deadline on an unchanged revision. The
-// topology bytes are serialized once and copied verbatim into each new body.
+// Resource reuses compiled projections across heartbeats and lease-only
+// endpoint renewals within the same TopologyEpoch. On unchanged revisions the
+// serialized topology bytes are copied verbatim into each new body; on
+// lease-only renewals only the affected endpoint deadlines are refreshed.
 // Cancellation releases this caller; a shared build continues for other waiters.
 // Compilation itself is synchronous CPU work and finishes once admitted. The
 // observer must return promptly; it runs once, after publishing the result.
-func (c *Cache) Resource(ctx context.Context, s *index.Snapshot, recipient model.Session, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, error) {
+func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient model.Session, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, model.Plan{}, err
 	}
-	key := cacheKey{s, recipient}
+	key := cacheKey{tenant: s.Tenant, topologyEpoch: s.TopologyEpoch, recipient: recipient}
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = make(map[cacheKey]*pendingProjection)
@@ -110,7 +114,7 @@ func (c *Cache) Resource(ctx context.Context, s *index.Snapshot, recipient model
 		c.entries[key] = pending
 		c.pending++
 		c.misses++
-		go c.build(workCtx, key, pending, now, validity, record)
+		go c.build(workCtx, key, s, pending, now, validity, record)
 	} else {
 		c.hits++
 		if pending.retained != nil {
@@ -137,7 +141,7 @@ func (c *Cache) Resource(ctx context.Context, s *index.Snapshot, recipient model
 	if pending.err != nil {
 		return nil, model.Plan{}, pending.err
 	}
-	return resource(pending.value, typeURL, now, validity)
+	return resource(pending.value, s, typeURL, now, validity)
 }
 
 func (c *Cache) release(key cacheKey, p *pendingProjection) {
@@ -152,7 +156,7 @@ func (c *Cache) release(key cacheKey, p *pendingProjection) {
 	}
 }
 
-func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProjection, now time.Time, validity time.Duration, record func(time.Duration, error)) {
+func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView, pending *pendingProjection, now time.Time, validity time.Duration, record func(time.Duration, error)) {
 	started := time.Now()
 	var compileElapsed time.Duration
 	var p projection
@@ -172,9 +176,9 @@ func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProject
 				compileStarted := time.Now()
 				compiled = true
 				var decoded catalog.Catalog
-				decoded, err = key.snapshot.Catalog()
+				decoded, err = view.Catalog()
 				if err == nil {
-					p.plan, err = catalog.Compile(decoded, key.snapshot.Revision, key.recipient, now, validity)
+					p.plan, err = catalog.CompileWithDeadlines(decoded, view.Revision, key.recipient, now, validity, view.EndpointDeadline)
 				}
 				if err == nil {
 					p.topology, err = json.Marshal(p.plan.Wire().Topology)
@@ -198,14 +202,14 @@ func (c *Cache) build(ctx context.Context, key cacheKey, pending *pendingProject
 		if err != nil || pending.waiters == 0 {
 			delete(c.entries, key)
 		} else {
-			// Keep only the newest completed generation of each tenant. An old
-			// captured view can finish, but must not evict current projections.
+			// Keep only the newest completed topology epoch of each tenant. An
+			// old captured view can finish, but must not evict current projections.
 			retain := true
 			for e := c.lru.Front(); e != nil; {
 				next := e.Next()
 				other := e.Value.(cacheKey)
-				if other.snapshot.Tenant == key.snapshot.Tenant && other.snapshot != key.snapshot {
-					if other.snapshot.Revision > key.snapshot.Revision {
+				if other.tenant == key.tenant && other.topologyEpoch != key.topologyEpoch {
+					if other.topologyEpoch > key.topologyEpoch {
 						retain = false
 					} else {
 						c.evict(e)

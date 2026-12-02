@@ -42,7 +42,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- idx.Run(ctx) }()
 	defer func() { cancel(); <-done }()
-	snap, err := idx.Snapshot(ctx, "default")
+	snap, err := idx.TenantView(ctx, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	for {
-		snap, err = idx.Snapshot(ctx, "default")
+		snap, err = idx.TenantView(ctx, "default")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if compiles != 2 || updated.Hash != plan.Hash || !updated.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt) || !plan.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt.Add(-time.Minute)) {
-		t.Fatal("renewal stale or cached plan mutated")
+	if compiles != 1 || updated.Hash != plan.Hash || !updated.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt) || !plan.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt.Add(-time.Minute)) {
+		t.Fatalf("renewal stale, recompiled (%d) or cached plan mutated", compiles)
 	}
 }

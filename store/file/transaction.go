@@ -42,7 +42,7 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 	}
 	changed := make(map[store.ObjectKey]bool, len(changes))
 	for _, change := range changes {
-		key := normalizeObjectKey(change.Object.Key)
+		key := storeutil.NormalizeObjectKey(change.Object.Key)
 		idx := s.objectIndex(key)
 		var version int64
 		if idx >= 0 {
@@ -64,7 +64,7 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 	batch := store.RevisionBatch{Revision: previousVersion + 1}
 	for _, change := range changes {
 		obj := storeutil.CloneObject(change.Object)
-		obj.Key = normalizeObjectKey(obj.Key)
+		obj.Key = storeutil.NormalizeObjectKey(obj.Key)
 		obj.ResourceVersion, obj.UpdatedAt = batch.Revision, now
 		eventType := store.EventDelete
 		if !change.Delete {
@@ -74,9 +74,11 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 		batch.Events = append(batch.Events, store.Event{Type: eventType, Object: obj})
 	}
 	s.state.Version = batch.Revision
+	s.rebuildObjectIndexLocked()
 	if err := s.saveLocked(); err != nil {
 		if !errors.Is(err, store.ErrCommitUncertain) {
 			s.state.Objects, s.state.Version = previous, previousVersion
+			s.rebuildObjectIndexLocked()
 		}
 		return err
 	}

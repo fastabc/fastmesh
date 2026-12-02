@@ -39,22 +39,3 @@ type objectWatcher struct {
 func New() *Store {
 	return &Store{objects: map[store.ObjectKey]store.Object{}, watchers: map[uint64]objectWatcher{}, leases: map[string]store.Lease{}}
 }
-
-func normalizeObjectKey(key store.ObjectKey) store.ObjectKey {
-	key.Tenant = defaultTenant(key.Tenant)
-	return key
-}
-
-func defaultTenant(name string) string {
-	if name == "" {
-		return store.DefaultTenant
-	}
-	return name
-}
-
-func defaultTenantFilter(name string) string {
-	if name == "" {
-		return ""
-	}
-	return defaultTenant(name)
-}

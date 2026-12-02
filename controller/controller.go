@@ -141,7 +141,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
 	c.endpoints = &endpoint.Manager{Objects: c.objects, Viewer: viewer, TTL: cfg.EndpointTTL, CanBind: func(ctx context.Context, tenant, service, workload string) (bool, error) {
-		s, err := c.index.Snapshot(ctx, tenant)
+		s, err := c.index.TenantView(ctx, tenant)
 		if err != nil {
 			return false, err
 		}

@@ -43,7 +43,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	}
 	i := New(backing, backing)
 	i.reset(v)
-	old, err := i.Snapshot(ctx, "default")
+	old, err := i.TenantView(ctx, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	default:
 		t.Fatal("no revision notification")
 	}
-	next, err := i.Snapshot(ctx, "default")
+	next, err := i.TenantView(ctx, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	}
 	// Replayed events covered by the initial View cannot overwrite newer state.
 	i.apply(store.RevisionBatch{Revision: v.Revision, Events: []store.Event{{Type: store.EventPut, Object: grant}}})
-	same, _ := i.Snapshot(ctx, "default")
+	same, _ := i.TenantView(ctx, "default")
 	if same != next {
 		t.Fatal("replayed revision replaced catalog")
 	}
@@ -140,7 +140,7 @@ func TestWatchLossRebuildsFromCoherentView(t *testing.T) {
 	go func() { done <- i.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	first := <-s.streams
-	initial, err := i.Snapshot(ctx, "default")
+	initial, err := i.TenantView(ctx, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,13 +157,13 @@ func TestWatchLossRebuildsFromCoherentView(t *testing.T) {
 		t.Fatal("watch not re-established")
 	}
 	staleCtx, stop := context.WithTimeout(ctx, 10*time.Millisecond)
-	if _, err := i.Snapshot(staleCtx, "default"); err == nil {
+	if _, err := i.TenantView(staleCtx, "default"); err == nil {
 		t.Fatal("lost watch continued serving stale snapshots before rebuild")
 	}
 	stop()
 	close(s.rebuild)
 	for {
-		snap, err := i.Snapshot(ctx, "default")
+		snap, err := i.TenantView(ctx, "default")
 		if err != nil {
 			t.Fatal(err)
 		}

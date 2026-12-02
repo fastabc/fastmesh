@@ -23,6 +23,7 @@ type Bootstrap struct {
 	Region, TrustDomain string
 	CellLabel           string
 	ControllerAddrs     []string
+	ControllerAddresses func() []string
 	Now                 func() time.Time
 	AuthorizeWrite      func() error
 }
@@ -96,10 +97,14 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 	if node.ManagedLabels[label] != s.Region {
 		return nil, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller region")
 	}
+	addrs := s.ControllerAddrs
+	if s.ControllerAddresses != nil {
+		addrs = s.ControllerAddresses()
+	}
 	return &discoveryv1.RegisterResponse{
 		NodeId:              node.ID,
 		TrustDomain:         s.TrustDomain,
-		ControllerAddresses: s.ControllerAddrs,
+		ControllerAddresses: addrs,
 	}, nil
 }
 

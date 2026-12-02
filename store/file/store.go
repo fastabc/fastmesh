@@ -3,7 +3,6 @@ package file
 import (
 	"encoding/json"
 	"errors"
-
 	"os"
 	"path/filepath"
 	"sync"
@@ -29,6 +28,8 @@ type Store struct {
 	revisionWatchers   map[uint64]revisionWatcher
 	droppedWatchEvents int64
 	state              state
+	objectIdx          map[store.ObjectKey]int
+	leaseIdx           map[string]int
 	syncDirectory      func(string) error
 	syncFile           func(*os.File) error
 }
@@ -83,7 +84,14 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{path: path, lock: lock, done: make(chan struct{}), watchers: make(map[uint64]objectWatcher)}
+	s := &Store{
+		path:      path,
+		lock:      lock,
+		done:      make(chan struct{}),
+		watchers:  make(map[uint64]objectWatcher),
+		objectIdx: make(map[store.ObjectKey]int),
+		leaseIdx:  make(map[string]int),
+	}
 	opened := false
 	defer func() {
 		if !opened {
@@ -119,6 +127,7 @@ func (s *Store) load() error {
 	b, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		s.state = state{}
+		s.rebuildIndexesLocked()
 		return nil
 	}
 	if err != nil {
@@ -126,9 +135,33 @@ func (s *Store) load() error {
 	}
 	if len(b) == 0 {
 		s.state = state{}
+		s.rebuildIndexesLocked()
 		return nil
 	}
-	return json.Unmarshal(b, &s.state)
+	if err := json.Unmarshal(b, &s.state); err != nil {
+		return err
+	}
+	s.rebuildIndexesLocked()
+	return nil
+}
+
+func (s *Store) rebuildIndexesLocked() {
+	s.rebuildObjectIndexLocked()
+	s.rebuildLeaseIndexLocked()
+}
+
+func (s *Store) rebuildObjectIndexLocked() {
+	s.objectIdx = make(map[store.ObjectKey]int, len(s.state.Objects))
+	for i, obj := range s.state.Objects {
+		s.objectIdx[obj.Key] = i
+	}
+}
+
+func (s *Store) rebuildLeaseIndexLocked() {
+	s.leaseIdx = make(map[string]int, len(s.state.Leases))
+	for i, lease := range s.state.Leases {
+		s.leaseIdx[lease.Name] = i
+	}
 }
 
 // saveLocked rewrites the state file atomically and durably. This store is the
@@ -145,6 +178,7 @@ func (s *Store) commitStateLocked(next state) error {
 	err := s.persistLocked(next)
 	if err == nil || errors.Is(err, store.ErrCommitUncertain) {
 		s.state = next
+		s.rebuildIndexesLocked()
 	}
 	return err
 }
@@ -212,38 +246,15 @@ func syncDir(path string) error {
 }
 
 func (s *Store) objectIndex(key store.ObjectKey) int {
-	for i, obj := range s.state.Objects {
-		if obj.Key == key {
-			return i
-		}
+	if idx, ok := s.objectIdx[key]; ok {
+		return idx
 	}
 	return -1
 }
 
 func (s *Store) leaseIndex(name string) int {
-	for i, lease := range s.state.Leases {
-		if lease.Name == name {
-			return i
-		}
+	if idx, ok := s.leaseIdx[name]; ok {
+		return idx
 	}
 	return -1
-}
-
-func normalizeObjectKey(key store.ObjectKey) store.ObjectKey {
-	key.Tenant = defaultTenant(key.Tenant)
-	return key
-}
-
-func defaultTenant(name string) string {
-	if name == "" {
-		return store.DefaultTenant
-	}
-	return name
-}
-
-func defaultTenantFilter(name string) string {
-	if name == "" {
-		return ""
-	}
-	return defaultTenant(name)
 }

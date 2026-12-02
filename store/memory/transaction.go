@@ -36,7 +36,7 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 		return nil
 	}
 	for _, change := range changes {
-		key := normalizeObjectKey(change.Object.Key)
+		key := storeutil.NormalizeObjectKey(change.Object.Key)
 		current := s.objects[key]
 		if current.ResourceVersion != change.Object.ResourceVersion {
 			return store.ErrConflict
@@ -46,7 +46,7 @@ func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, 
 	batch := store.RevisionBatch{Revision: s.version + 1}
 	for _, change := range changes {
 		obj := storeutil.CloneObject(change.Object)
-		obj.Key = normalizeObjectKey(obj.Key)
+		obj.Key = storeutil.NormalizeObjectKey(obj.Key)
 		obj.ResourceVersion, obj.UpdatedAt = batch.Revision, now
 		eventType := store.EventDelete
 		if !change.Delete {
