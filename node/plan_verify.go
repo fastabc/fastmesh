@@ -26,18 +26,7 @@ func (n *Node) payloadVerifier(ctx context.Context) (verify.PayloadVerifier, spi
 	if err := ctx.Err(); err != nil {
 		return verify.PayloadVerifier{}, spiffe.SVID{}, err
 	}
-	if n.x509Source != nil {
-		roots, svid, err := n.x509Source.BundlePool()
-		if err != nil {
-			return verify.PayloadVerifier{}, spiffe.SVID{}, err
-		}
-		return verify.PayloadVerifier{Roots: roots, TrustDomain: svid.ID.TrustDomain(), AllowedControllerIDs: n.cfg.AllowedControllerIDs}, svid, nil
-	}
-	svid, err := n.cfg.Identity.GetSVID(ctx)
-	if err != nil {
-		return verify.PayloadVerifier{}, spiffe.SVID{}, err
-	}
-	roots, err := spiffe.BundlePool(svid)
+	roots, svid, err := n.x509Source.BundlePool()
 	if err != nil {
 		return verify.PayloadVerifier{}, spiffe.SVID{}, err
 	}

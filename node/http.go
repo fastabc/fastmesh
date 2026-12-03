@@ -76,13 +76,18 @@ func (n *Node) HTTPClient(service ServiceRef, opts ...HTTPClientOption) *http.Cl
 	if cfg.version != HTTPAuto && cfg.version != HTTP1 && cfg.version != HTTP2 {
 		return &http.Client{Transport: errRoundTripper{err: ErrProtocolMismatch}}
 	}
-	return &http.Client{Transport: &autoTransport{
+	tr := &autoTransport{
 		node: n,
 		ref:  service,
 		ver:  cfg.version,
-		h1:   n.httpTransport(service, model.ProtocolHTTP),
-		h2:   n.httpTransport(service, model.ProtocolGRPC),
-	}}
+	}
+	if cfg.version != HTTP2 {
+		tr.h1 = n.httpTransport(service, model.ProtocolHTTP)
+	}
+	if cfg.version != HTTP1 {
+		tr.h2 = n.httpTransport(service, model.ProtocolGRPC)
+	}
+	return &http.Client{Transport: tr}
 }
 
 type errRoundTripper struct{ err error }
@@ -123,8 +128,12 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (t *autoTransport) CloseIdleConnections() {
-	t.h1.CloseIdleConnections()
-	t.h2.CloseIdleConnections()
+	if t.h1 != nil {
+		t.h1.CloseIdleConnections()
+	}
+	if t.h2 != nil {
+		t.h2.CloseIdleConnections()
+	}
 }
 
 func (n *Node) httpTransport(ref ServiceRef, protocol string) *http.Transport {

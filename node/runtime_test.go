@@ -19,7 +19,7 @@ func TestDialFromCapturedPlanCannotBypassLiveRevocation(t *testing.T) {
 	clientID := spiffeid.RequireFromString(clientIdentity.svid.ID.String())
 	serverID := spiffeid.RequireFromString(serverIdentity.svid.ID.String())
 	clientPlan, serverPlan := runtimePlans(clientID, serverID)
-	server, client := dataplane.New(serverIdentity, time.Second), dataplane.New(clientIdentity, time.Second)
+	server, client := dataplane.New(testX509Source(serverIdentity), time.Second), dataplane.New(testX509Source(clientIdentity), time.Second)
 	ctx := context.Background()
 	defer func() {
 		stop, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -75,7 +75,7 @@ func TestDialFromCapturedPlanCannotBypassLiveRevocation(t *testing.T) {
 
 func TestHostDialAvailabilityAndCancellationAreNotDenials(t *testing.T) {
 	identity, _, _ := lifecycleIdentities(t)
-	r := dataplane.New(identity, time.Second)
+	r := dataplane.New(testX509Source(identity), time.Second)
 	o := &countingObserver{}
 	r.SetObserver(o)
 	n := &Node{cfg: Config{ConnectTimeout: time.Second}, runtime: r}

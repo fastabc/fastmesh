@@ -106,7 +106,7 @@ func run(ctx context.Context, role, dir, address, listen, advertise string) erro
 		return errors.New("unknown role")
 	}
 	n, err := node.Open(ctx, source,
-		node.WithControllers(address, id("controller").String()),
+		node.WithController(address, id("controller").String()),
 		node.WithJoinTokenFile(filepath.Join(dir, "join-token")),
 		node.WithStateDir(filepath.Join(dir, "state")),
 		node.WithListenAddr(listen),

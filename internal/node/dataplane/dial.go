@@ -76,7 +76,7 @@ func (r *Runtime) DialPlan(ctx context.Context, ref ServiceRef, p *model.Plan) (
 			last = err
 			continue
 		}
-		native := r.tlsSource()
+		native := r.x509Source
 		cfg := tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(endpoint.Owner))
 		attemptTimeout := r.timeout
 		if deadline, ok := ctx.Deadline(); ok {

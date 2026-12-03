@@ -48,7 +48,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	}
 	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{{Name: p.NodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	st := fixture.OpenState(t, t.TempDir())
-	runtime := dataplane.New(identity, time.Second)
+	runtime := dataplane.New(testX509Source(identity), time.Second)
 	verifier := func(context.Context) (verify.PayloadVerifier, error) {
 		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}
@@ -89,7 +89,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	if len(pipeline.Current().Plan.Inbound) != 2 || pipeline.Current().TopologyHash != p.TopologyHash || string(pipeline.Current().Envelope.Body) != string(body) {
 		t.Fatal("signed journal envelope was altered or unknown protocol was not filtered")
 	}
-	restoredRuntime := dataplane.New(identity, time.Second)
+	restoredRuntime := dataplane.New(testX509Source(identity), time.Second)
 	restored := apply.NewPipeline(st, restoreVerify, restoredRuntime.Publish)
 	if _, err := restored.Restore(context.Background()); err != nil {
 		t.Fatal(err)

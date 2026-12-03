@@ -22,8 +22,8 @@ func benchmarkPeers(b *testing.B, protocol string) (*Node, *Node, *dataplane.Lis
 	b.Helper()
 	issue, _ := lifecycleIssuer(b)
 	ci, si := issue("client", 2), issue("server", 3)
-	client := &Node{runtime: dataplane.New(ci, time.Second), cfg: Config{DialTimeout: time.Second}}
-	server := &Node{runtime: dataplane.New(si, time.Second)}
+	client := &Node{runtime: dataplane.New(testX509Source(ci), time.Second), cfg: Config{DialTimeout: time.Second}}
+	server := &Node{runtime: dataplane.New(testX509Source(si), time.Second)}
 	cp, sp := runtimePlans(spiffeid.RequireFromString(ci.svid.ID.String()), spiffeid.RequireFromString(si.svid.ID.String()))
 	cp.NotAfter = time.Now().Add(time.Hour)
 	sp.NotAfter = cp.NotAfter

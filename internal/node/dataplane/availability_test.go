@@ -25,7 +25,7 @@ func TestWaitServicePublicationExpiryAndCooldown(t *testing.T) {
 	r.mu.Lock()
 	r.circuits[keyOf(e)] = circuit
 	r.mu.Unlock()
-	r.plan.Store(p)
+	r.plan.Store(p, p)
 	if err := r.Reconcile(); err != nil {
 		t.Fatal(err)
 	}
@@ -34,13 +34,13 @@ func TestWaitServicePublicationExpiryAndCooldown(t *testing.T) {
 	}
 	expired := *p
 	expired.NotAfter = time.Now().Add(-time.Second)
-	r.plan.Store(&expired)
+	r.plan.Store(&expired, &expired)
 	short, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer stop()
 	if err := r.WaitService(short, ref); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expired=%v", err)
 	}
-	r.plan.Store(nil)
+	r.plan.Store(nil, nil)
 	go func() { done <- r.WaitService(ctx, ref) }()
 	if err := r.Shutdown(ctx); err != nil {
 		t.Fatal(err)

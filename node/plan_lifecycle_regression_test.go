@@ -74,7 +74,7 @@ func TestHTTPAutoAdaptsToDelayedGRPCPlanAndRejectsTCP(t *testing.T) {
 	clientIdentity, serverIdentity, _ := lifecycleIdentities(t)
 	clientID := spiffeid.RequireFromString(clientIdentity.svid.ID.String())
 	serverID := spiffeid.RequireFromString(serverIdentity.svid.ID.String())
-	rt := dataplane.New(clientIdentity, time.Second)
+	rt := dataplane.New(testX509Source(clientIdentity), time.Second)
 	n := &Node{runtime: rt, cfg: Config{ConnectTimeout: time.Second}}
 
 	grpcRef := ServiceRef{Service: "rpc", Port: "h2"}
@@ -92,7 +92,7 @@ func TestHTTPAutoAdaptsToDelayedGRPCPlanAndRejectsTCP(t *testing.T) {
 	h2cProto := new(http.Protocols)
 	h2cProto.SetUnencryptedHTTP2(true)
 	protoCh := make(chan int, 1)
-	srvRT := dataplane.New(serverIdentity, time.Second)
+	srvRT := dataplane.New(testX509Source(serverIdentity), time.Second)
 	srv := &http.Server{
 		Protocols: h2cProto,
 		Handler: srvRT.HTTPHandler(grpcRef, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +223,7 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	}
 
 	st := fixture.OpenState(t, t.TempDir())
-	rt := dataplane.New(identity, time.Second)
+	rt := dataplane.New(testX509Source(identity), time.Second)
 	pipeline := apply.NewPipeline(st, nil, rt.Publish)
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
 		Recipient: model.NodeIdentity{Tenant: p1.Tenant, NodeID: p1.NodeID, Workload: p1.Workload},

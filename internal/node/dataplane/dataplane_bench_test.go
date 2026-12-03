@@ -83,7 +83,7 @@ func BenchmarkRevocation(b *testing.B) {
 				r.SetObserver(o)
 				d := time.Now()
 				for c := range r.active {
-					if c.allowed(nil) {
+					if c.allowedState(nil) {
 						b.Fatal("allowed")
 					}
 				}
@@ -131,7 +131,7 @@ func BenchmarkRuntimeAuthorization(b *testing.B) {
 				}
 				ref := ServiceRef{Service: fmt.Sprint("s", services-1), Port: "api"}
 				r := New(nil, time.Second)
-				r.plan.Store(p)
+				r.plan.Store(p, p)
 				b.ReportAllocs()
 				b.ResetTimer()
 				for range b.N {

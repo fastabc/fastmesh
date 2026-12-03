@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -10,140 +11,107 @@ import (
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 )
 
-// OpenOption configures Node construction in Open.
-type OpenOption func(*openConfig) error
-
-type openConfig struct {
-	cfg           Config
-	joinTokenFile string
-	nodeOptions   []Option
-}
-
-// PreviewOpenConfig applies opts to a copy of default Config without starting
-// a Node. Callers such as devmesh use it to inspect configured values (e.g.
-// Tenant) before issuing enrollment tokens.
-func PreviewOpenConfig(opts ...OpenOption) (Config, error) {
-	oc := openConfig{
-		cfg: Config{
-			Tenant: model.DefaultTenant,
-		},
-	}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		if err := opt(&oc); err != nil {
-			return Config{}, err
-		}
-	}
-	return oc.cfg, nil
-}
-
-// WithControllers adds one controller address and its expected SPIFFE ID.
-func WithControllers(addr, allowedControllerID string) OpenOption {
-	return func(o *openConfig) error {
-		if addr != "" {
-			o.cfg.ControllerAddrs = append(o.cfg.ControllerAddrs, addr)
+// WithController registers one controller dial address and its expected SPIFFE ID.
+// Call multiple times for HA controller deployments.
+func WithController(addr, allowedControllerID string) Option {
+	return func(c *Config) error {
+		if strings.TrimSpace(addr) == "" {
+			return errors.New("node: controller address required")
 		}
 		if allowedControllerID != "" {
-			o.cfg.AllowedControllerIDs = append(o.cfg.AllowedControllerIDs, allowedControllerID)
+			if _, err := spiffeid.FromString(allowedControllerID); err != nil {
+				return fmt.Errorf("node: invalid allowed controller SPIFFE ID %q: %w", allowedControllerID, err)
+			}
+			c.AllowedControllerIDs = append(c.AllowedControllerIDs, allowedControllerID)
 		}
+		c.ControllerAddrs = append(c.ControllerAddrs, addr)
 		return nil
 	}
 }
 
 // WithControllerAddrs appends controller dial addresses.
-func WithControllerAddrs(addrs ...string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.ControllerAddrs = append(o.cfg.ControllerAddrs, addrs...)
+func WithControllerAddrs(addrs ...string) Option {
+	return func(c *Config) error {
+		c.ControllerAddrs = append(c.ControllerAddrs, addrs...)
 		return nil
 	}
 }
 
 // WithAllowedControllerIDs appends expected controller SPIFFE IDs.
-func WithAllowedControllerIDs(ids ...string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.AllowedControllerIDs = append(o.cfg.AllowedControllerIDs, ids...)
+func WithAllowedControllerIDs(ids ...string) Option {
+	return func(c *Config) error {
+		c.AllowedControllerIDs = append(c.AllowedControllerIDs, ids...)
 		return nil
 	}
 }
 
 // WithTenant sets the node tenant (defaults to model.DefaultTenant).
-func WithTenant(tenant string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.Tenant = tenant
+func WithTenant(tenant string) Option {
+	return func(c *Config) error {
+		c.Tenant = tenant
 		return nil
 	}
 }
 
 // WithTrustDomain overrides the trust domain (otherwise derived from identity).
-func WithTrustDomain(trustDomain string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.TrustDomain = trustDomain
+func WithTrustDomain(trustDomain string) Option {
+	return func(c *Config) error {
+		c.TrustDomain = trustDomain
 		return nil
 	}
 }
 
 // WithStateDir sets the persistent node state directory.
-func WithStateDir(dir string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.StateDir = dir
+func WithStateDir(dir string) Option {
+	return func(c *Config) error {
+		c.StateDir = dir
 		return nil
 	}
 }
 
 // WithJoinToken supplies the enrollment join token directly.
-func WithJoinToken(token string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.JoinToken = strings.TrimSpace(token)
+func WithJoinToken(token string) Option {
+	return func(c *Config) error {
+		c.JoinToken = strings.TrimSpace(token)
 		return nil
 	}
 }
 
 // WithJoinTokenFile loads the enrollment join token from path when no inline
 // token is provided.
-func WithJoinTokenFile(path string) OpenOption {
-	return func(o *openConfig) error {
-		o.joinTokenFile = path
+func WithJoinTokenFile(path string) Option {
+	return func(c *Config) error {
+		c.JoinTokenFile = path
 		return nil
 	}
 }
 
 // WithListenAddr sets the local mesh listener IP:port.
-func WithListenAddr(addr string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.ListenAddress = addr
+func WithListenAddr(addr string) Option {
+	return func(c *Config) error {
+		c.ListenAddress = addr
 		return nil
 	}
 }
 
 // WithAdvertiseAddr sets the reachable mesh IP:port advertised to peers.
-func WithAdvertiseAddr(addr string) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.AdvertiseAddress = addr
+func WithAdvertiseAddr(addr string) Option {
+	return func(c *Config) error {
+		c.AdvertiseAddress = addr
 		return nil
 	}
 }
 
 // WithTimeouts configures connect, dial, and drain timeouts.
-func WithTimeouts(connect, dial, drain time.Duration) OpenOption {
-	return func(o *openConfig) error {
-		o.cfg.ConnectTimeout = connect
-		o.cfg.DialTimeout = dial
-		o.cfg.DrainTimeout = drain
-		return nil
-	}
-}
-
-// WithNodeOption forwards a lower-level Node Option (such as WithObserver).
-func WithNodeOption(opt Option) OpenOption {
-	return func(o *openConfig) error {
-		if opt != nil {
-			o.nodeOptions = append(o.nodeOptions, opt)
-		}
+func WithTimeouts(connect, dial, drain time.Duration) Option {
+	return func(c *Config) error {
+		c.ConnectTimeout = connect
+		c.DialTimeout = dial
+		c.DrainTimeout = drain
 		return nil
 	}
 }
@@ -151,25 +119,23 @@ func WithNodeOption(opt Option) OpenOption {
 // Open constructs and starts a Node using convention-over-configuration:
 // TrustDomain is derived from identity if omitted, Tenant defaults to "default",
 // and join token files are read automatically. Call Close when finished.
-func Open(ctx context.Context, identity spiffe.Source, opts ...OpenOption) (*Node, error) {
+func Open(ctx context.Context, identity spiffe.Source, opts ...Option) (*Node, error) {
 	if identity == nil {
 		return nil, errors.New("mesh node: identity source required")
 	}
-	oc := openConfig{
-		cfg: Config{
-			Identity: identity,
-			Tenant:   model.DefaultTenant,
-		},
+	cfg := Config{
+		Identity: identity,
+		Tenant:   model.DefaultTenant,
 	}
 	for _, opt := range opts {
 		if opt == nil {
 			continue
 		}
-		if err := opt(&oc); err != nil {
+		if err := opt(&cfg); err != nil {
 			return nil, err
 		}
 	}
-	if oc.cfg.TrustDomain == "" {
+	if cfg.TrustDomain == "" {
 		svid, err := identity.GetSVID(ctx)
 		if err != nil {
 			return nil, err
@@ -177,16 +143,16 @@ func Open(ctx context.Context, identity spiffe.Source, opts ...OpenOption) (*Nod
 		if svid.ID.IsZero() {
 			return nil, spiffe.ErrInvalidSVID
 		}
-		oc.cfg.TrustDomain = svid.ID.TrustDomain().String()
+		cfg.TrustDomain = svid.ID.TrustDomain().String()
 	}
-	if oc.cfg.JoinToken == "" && oc.joinTokenFile != "" {
-		raw, err := os.ReadFile(oc.joinTokenFile)
+	if cfg.JoinToken == "" && cfg.JoinTokenFile != "" {
+		raw, err := os.ReadFile(cfg.JoinTokenFile)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		oc.cfg.JoinToken = strings.TrimSpace(string(raw))
+		cfg.JoinToken = strings.TrimSpace(string(raw))
 	}
-	n, err := New(oc.cfg, oc.nodeOptions...)
+	n, err := New(cfg)
 	if err != nil {
 		return nil, err
 	}

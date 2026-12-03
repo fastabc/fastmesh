@@ -19,6 +19,7 @@ type Config struct {
 	Identity                                 spiffe.Source
 	ControllerAddrs, AllowedControllerIDs    []string
 	TrustDomain, Tenant, JoinToken, StateDir string
+	JoinTokenFile                            string
 	// ListenAddress is the local bind IP and port; port zero requests an
 	// ephemeral port. Wildcard binds require a concrete AdvertiseAddress.
 	// AdvertiseAddress port zero reuses the actual listener port.
@@ -30,6 +31,7 @@ type Config struct {
 	DrainTimeout time.Duration
 	// DialTimeout bounds the whole Dial; ConnectTimeout bounds one attempt.
 	DialTimeout time.Duration
+	Observer    Observer
 }
 
 // Node embeds control-plane synchronization and local service communication.
@@ -37,6 +39,7 @@ type Config struct {
 type Node struct {
 	cfg               Config
 	x509Source        *spiffe.X509Source
+	baseCancel        context.CancelFunc
 	state             *state.Store
 	runtime           *dataplane.Runtime
 	pipeline          *apply.Pipeline
@@ -57,6 +60,14 @@ type Node struct {
 }
 
 func New(cfg Config, options ...Option) (*Node, error) {
+	for _, option := range options {
+		if option == nil {
+			continue
+		}
+		if err := option(&cfg); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Identity == nil || len(cfg.ControllerAddrs) == 0 || len(cfg.AllowedControllerIDs) == 0 || cfg.StateDir == "" || !model.ExactName(cfg.Tenant) {
 		return nil, errors.New("mesh node: identity, controllers, controller allowlist, state directory and tenant required")
 	}
@@ -85,16 +96,24 @@ func New(cfg Config, options ...Option) (*Node, error) {
 			return nil, errors.New("mesh node: advertise address must be a concrete IP and port")
 		}
 	}
-	r := dataplane.New(cfg.Identity, cfg.ConnectTimeout)
-	n := &Node{cfg: cfg, x509Source: spiffe.NewX509Source(context.Background(), cfg.Identity), runtime: r, initDone: make(chan struct{}), runDone: make(chan struct{}), bindings: map[ServiceRef]*Listener{}}
-	for _, option := range options {
-		if err := option(n); err != nil {
-			return nil, err
-		}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	x509Src := spiffe.NewX509Source(baseCtx, cfg.Identity)
+	r := dataplane.New(x509Src, cfg.ConnectTimeout)
+	if cfg.Observer != nil {
+		r.SetObserver(cfg.Observer)
+	}
+	n := &Node{
+		cfg:        cfg,
+		x509Source: x509Src,
+		baseCancel: baseCancel,
+		runtime:    r,
+		initDone:   make(chan struct{}),
+		runDone:    make(chan struct{}),
+		bindings:   map[ServiceRef]*Listener{},
 	}
 	return n, nil
 }
 
-type Option func(*Node) error
+type Option func(*Config) error
 
 type ServiceRef = model.ServiceRef

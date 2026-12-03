@@ -21,7 +21,7 @@ func (r *Runtime) Listen(ctx context.Context, ref ServiceRef, address string, ht
 	if !state.fresh(time.Now()) || ci == nil || ci.service == nil || (ci.service.RequiresL7 && !httpMode) || (httpMode && ci.service.Port.Protocol != "http" && ci.service.Port.Protocol != "grpc") {
 		return nil, model.ErrDenied
 	}
-	native := r.tlsSource()
+	native := r.x509Source
 	cfg := tlsconfig.MTLSServerConfig(native, native, func(peer spiffeid.ID, _ [][]*x509.Certificate) error {
 		state := r.state()
 		if !state.fresh(time.Now()) || !allowedCompiledInbound(state.inboundEntry(ref), peer, httpMode, false, "", "") {

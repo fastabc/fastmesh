@@ -27,7 +27,7 @@ func TestRuntimeHTTPPrefixRejectsTraversal(t *testing.T) {
 	p.Inbound[0].RequiresL7 = true
 	p.Inbound[0].Port.Protocol = "http"
 	p.Inbound[0].Allow[0].L7 = &model.HTTPMatch{Method: "GET", PathPrefix: "/public/"}
-	r := New(server, time.Second)
+	r := New(testX509Source(server), time.Second)
 	installPlan(t, r, p)
 	root := t.TempDir()
 	for name, body := range map[string]string{"public/ok.txt": "public", "admin/secret.txt": "SECRET"} {

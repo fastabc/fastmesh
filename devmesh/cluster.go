@@ -195,14 +195,19 @@ func (c *Cluster) Apply(ctx context.Context, spec controller.MeshSpec) error {
 
 // OpenNode issues an identity and join token for workloadName, starts a ready
 // Node with an isolated temporary state directory, and tracks it for Close.
-func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...node.OpenOption) (*node.Node, error) {
+func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...node.Option) (*node.Node, error) {
 	src, err := c.Identity(workloadName)
 	if err != nil {
 		return nil, err
 	}
-	probe, err := node.PreviewOpenConfig(opts...)
-	if err != nil {
-		return nil, err
+	probe := node.Config{Tenant: model.DefaultTenant}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(&probe); err != nil {
+			return nil, err
+		}
 	}
 	tenant := probe.Tenant
 	if tenant == "" {
@@ -219,8 +224,8 @@ func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...nod
 	if err != nil {
 		return nil, err
 	}
-	baseOpts := []node.OpenOption{
-		node.WithControllers(c.Addr, c.ControllerID.String()),
+	baseOpts := []node.Option{
+		node.WithController(c.Addr, c.ControllerID.String()),
 		node.WithStateDir(stateDir),
 		node.WithJoinToken(token.Raw),
 		node.WithTimeouts(2*time.Second, 2*time.Second, 2*time.Second),

@@ -15,16 +15,16 @@ import (
 func (r *Runtime) admit(c *Conn) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	p := r.CurrentPlan()
+	state := r.state()
 	if r.closed {
 		return net.ErrClosed
 	}
-	if c.ready && (!Fresh(p) || !c.allowed(p)) {
+	if c.ready && (!state.fresh(time.Now()) || !c.allowedState(state)) {
 		return model.ErrDenied
 	}
 	if c.outbound {
 		live := false
-		if out := r.outbound(p, c.ref); out != nil {
+		if out := state.outboundEntry(c.ref); out != nil {
 			for _, endpoint := range out.Endpoints {
 				if endpoint.Owner == c.peer && endpoint.InstanceID == c.endpoint.InstanceID && endpoint.Address == c.endpoint.Address && time.Now().Before(endpoint.LeaseExpiresAt) && (endpoint.Serving && (!endpoint.Terminating || allTerminating(out.Endpoints))) {
 					live = true

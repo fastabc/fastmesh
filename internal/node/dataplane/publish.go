@@ -22,8 +22,7 @@ func (r *Runtime) Publish(_ context.Context, _ *snapshot.SignedEnvelope, input *
 	}
 	p := r.ExecutionPlan(input, restoreNotAfter)
 	r.mu.Lock()
-	r.plan.Store(p)
-	r.inputPlan = input
+	r.plan.Store(input, p)
 	r.mu.Unlock()
 	if err := r.Reconcile(); err != nil {
 		return err

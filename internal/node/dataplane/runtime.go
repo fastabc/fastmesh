@@ -15,38 +15,29 @@ import (
 type ServiceRef = model.ServiceRef
 
 type Runtime struct {
-	recipient        model.NodeIdentity
-	observer         atomic.Pointer[Observer]
-	observedHash     string
-	identity         spiffe.Source
-	x509Source       *spiffe.X509Source
-	timeout     time.Duration
-	plan        planHolder
-	mu          sync.Mutex
-	inputPlan        *model.Plan // Last committed signed input; protected by mu.
-	closed           bool
-	listeners        map[*Listener]struct{}
-	active           map[*Conn]struct{}
-	circuits         map[endpointKey]*breaker.Breaker
-	connections      map[endpointKey]int
-	zero             chan struct{}
-	changed          chan struct{}
+	recipient    model.NodeIdentity
+	observer     atomic.Pointer[Observer]
+	observedHash string
+	x509Source   *spiffe.X509Source
+	timeout      time.Duration
+	plan         planHolder
+	mu           sync.Mutex
+	closed       bool
+	listeners    map[*Listener]struct{}
+	active       map[*Conn]struct{}
+	circuits     map[endpointKey]*breaker.Breaker
+	connections  map[endpointKey]int
+	zero         chan struct{}
+	changed      chan struct{}
 }
 
-func New(identity spiffe.Source, timeout time.Duration) *Runtime {
+func New(x509Source *spiffe.X509Source, timeout time.Duration) *Runtime {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
 	zero := make(chan struct{})
 	close(zero)
-	return &Runtime{identity: identity, x509Source: spiffe.NewX509Source(context.Background(), identity), timeout: timeout, listeners: map[*Listener]struct{}{}, active: map[*Conn]struct{}{}, circuits: map[endpointKey]*breaker.Breaker{}, connections: map[endpointKey]int{}, zero: zero, changed: make(chan struct{})}
-}
-
-func (r *Runtime) tlsSource() *spiffe.X509Source {
-	if r.x509Source != nil {
-		return r.x509Source
-	}
-	return spiffe.NewX509Source(context.Background(), r.identity)
+	return &Runtime{x509Source: x509Source, timeout: timeout, listeners: map[*Listener]struct{}{}, active: map[*Conn]struct{}{}, circuits: map[endpointKey]*breaker.Breaker{}, connections: map[endpointKey]int{}, zero: zero, changed: make(chan struct{})}
 }
 
 func (r *Runtime) Shutdown(ctx context.Context) error {
@@ -79,8 +70,6 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	}
 }
 
-
-
 func (r *Runtime) SetRecipient(recipient model.NodeIdentity) {
 	r.mu.Lock()
 	r.recipient = recipient
@@ -107,7 +96,5 @@ func (r *Runtime) Observer() Observer {
 	}
 	return nil
 }
-
-func (r *Runtime) CommitInputPlan(p *model.Plan) { r.mu.Lock(); r.inputPlan = p; r.mu.Unlock() }
 
 func (r *Runtime) ActiveConnections() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.active) }

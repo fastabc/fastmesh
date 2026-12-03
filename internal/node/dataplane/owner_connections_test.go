@@ -16,7 +16,7 @@ func TestPlanConnectionsFollowOwnersRatherThanEndpointTopology(t *testing.T) {
 	clientIdentity, serverIdentity, _ := lifecycleIdentities(t)
 	clientID, serverID := spiffeid.RequireFromString(clientIdentity.svid.ID.String()), spiffeid.RequireFromString(serverIdentity.svid.ID.String())
 	cp, sp := runtimePlans(clientID, serverID)
-	server, client := New(serverIdentity, time.Second), New(clientIdentity, time.Second)
+	server, client := New(testX509Source(serverIdentity), time.Second), New(testX509Source(clientIdentity), time.Second)
 	ctx := context.Background()
 	t.Cleanup(func() {
 		ctx, stop := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -97,7 +97,7 @@ func TestPlanConnectionsFollowOwnersRatherThanEndpointTopology(t *testing.T) {
 	revoked := *client.CurrentPlan()
 	revoked.Outbound = append([]model.OutboundService(nil), revoked.Outbound...)
 	revoked.Outbound[0].Owners = nil
-	client.plan.Store(&revoked)
+	client.plan.Store(&revoked, &revoked)
 	done := make(chan error, 1)
 	go func() { done <- client.Reconcile() }()
 	<-observer.entered

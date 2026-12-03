@@ -16,9 +16,13 @@ func (r *Runtime) ExecutionPlan(p *model.Plan, restoreNotAfter time.Time) *model
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	old := r.CurrentPlan()
-	if p == r.inputPlan && restoreNotAfter.IsZero() {
-		return old // Credential reapplication must preserve pointer identity.
+	state := r.state()
+	if state != nil && state.source == p && restoreNotAfter.IsZero() {
+		return state.plan // Credential reapplication must preserve pointer identity.
+	}
+	var old *model.Plan
+	if state != nil {
+		old = state.plan
 	}
 	now := time.Now()
 	copy := executablePlan(p)

@@ -62,7 +62,7 @@ func TestRuntimeIdentityExpiryRenewalAndRevocation(t *testing.T) {
 	clientID := spiffeid.RequireFromString(clientIdentity.svid.ID.String())
 	serverID := spiffeid.RequireFromString(serverIdentity.svid.ID.String())
 	clientPlan, serverPlan := runtimePlans(clientID, serverID)
-	server, client := New(serverIdentity, time.Second), New(clientIdentity, time.Second)
+	server, client := New(testX509Source(serverIdentity), time.Second), New(testX509Source(clientIdentity), time.Second)
 	ctx := context.Background()
 	defer func() {
 		stop, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -116,7 +116,7 @@ func TestRuntimeIdentityExpiryRenewalAndRevocation(t *testing.T) {
 		}
 	}
 	echo()
-	wrongPeer := New(clientIdentity, time.Second)
+	wrongPeer := New(testX509Source(clientIdentity), time.Second)
 	wrongPlan := clientPlan
 	wrongPlan.Outbound = append([]model.OutboundService(nil), clientPlan.Outbound...)
 	wrongPlan.Outbound[0].Endpoints = append([]model.Endpoint(nil), clientPlan.Outbound[0].Endpoints...)
@@ -200,7 +200,7 @@ func TestRuntimeHTTPRulesFailClosedAtRawListener(t *testing.T) {
 	p.Inbound[0].RequiresL7 = true
 	p.Inbound[0].Port.Protocol = "http"
 	p.Inbound[0].Allow[0].L7 = &model.HTTPMatch{Method: "GET", Path: "/allowed"}
-	r := New(serverIdentity, time.Second)
+	r := New(testX509Source(serverIdentity), time.Second)
 	installPlan(t, r, p)
 	ref := ServiceRef{Service: "payments", Port: "api"}
 	if _, err := r.Listen(context.Background(), ref, "127.0.0.1:0", false); !errors.Is(err, model.ErrDenied) {
@@ -240,7 +240,7 @@ func TestRuntimeShutdownBoundsExistingAndPendingConnections(t *testing.T) {
 	clientID := spiffeid.RequireFromString(clientIdentity.svid.ID.String())
 	serverID := spiffeid.RequireFromString(serverIdentity.svid.ID.String())
 	_, p := runtimePlans(clientID, serverID)
-	r := New(serverIdentity, time.Second)
+	r := New(testX509Source(serverIdentity), time.Second)
 	installPlan(t, r, p)
 	for _, ready := range []bool{false, true} {
 		local, peer := net.Pipe()
@@ -269,6 +269,9 @@ func TestRuntimeShutdownBoundsExistingAndPendingConnections(t *testing.T) {
 type lifecycleIdentity struct{ svid spiffe.SVID }
 
 func (s lifecycleIdentity) GetSVID(context.Context) (spiffe.SVID, error) { return s.svid, nil }
+func testX509Source(s spiffe.Source) *spiffe.X509Source {
+	return spiffe.NewX509Source(context.Background(), s)
+}
 func lifecycleIdentities(t *testing.T) (lifecycleIdentity, lifecycleIdentity, *x509.CertPool) {
 	issue, roots := fixture.Issuer(t)
 	return lifecycleIdentity{issue("controller", 2)}, lifecycleIdentity{issue("payments", 3)}, roots

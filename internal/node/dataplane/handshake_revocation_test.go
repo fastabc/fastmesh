@@ -30,7 +30,7 @@ func TestRevocationBetweenTLSAuthorizationAndHandshakeCompletion(t *testing.T) {
 	_, plan := runtimePlans(clientID, serverID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	runtime := New(serverIdentity, time.Second)
+	runtime := New(testX509Source(serverIdentity), time.Second)
 	observer := &handshakeObserver{rejected: make(chan struct{})}
 	runtime.SetObserver(observer)
 	installPlan(t, runtime, plan)

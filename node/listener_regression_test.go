@@ -32,7 +32,7 @@ func runtimeNodePair(t *testing.T, timeout time.Duration, httpMode bool) (*Node,
 	if httpMode {
 		serverPlan.Inbound[0].Port.Protocol = "http"
 	}
-	clientRuntime, serverRuntime := dataplane.New(clientIdentity, timeout), dataplane.New(serverIdentity, timeout)
+	clientRuntime, serverRuntime := dataplane.New(testX509Source(clientIdentity), timeout), dataplane.New(testX509Source(serverIdentity), timeout)
 	installPlan(t, serverRuntime, serverPlan)
 	ref := ServiceRef{Service: "payments", Port: "api"}
 	lis, err := serverRuntime.Listen(context.Background(), ref, "127.0.0.1:0", httpMode)
@@ -352,7 +352,7 @@ func TestDialBudgetExcludesUnavailableTail(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			client, _, lis, p := runtimeNodePair(t, 500*time.Millisecond, false)
 			go serveEcho(lis)
-			client.runtime = dataplane.New(delayedDialIdentity{client.cfg.Identity}, 500*time.Millisecond)
+			client.runtime = dataplane.New(testX509Source(delayedDialIdentity{client.cfg.Identity}), 500*time.Millisecond)
 			for i := range 80 {
 				tail := p.Outbound[0].Endpoints[0]
 				tail.InstanceID = fmt.Sprintf("tail-%d", i)
@@ -378,4 +378,8 @@ func TestDialBudgetExcludesUnavailableTail(t *testing.T) {
 			assertEcho(t, c)
 		})
 	}
+}
+
+func testX509Source(s spiffe.Source) *spiffe.X509Source {
+	return spiffe.NewX509Source(context.Background(), s)
 }

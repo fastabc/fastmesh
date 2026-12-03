@@ -80,8 +80,11 @@ func (n *Node) Close() error {
 	n.closeOnce.Do(func() {
 		n.mu.Lock()
 		n.closed = true
-		started, cancel := n.started, n.cancel
+		started, cancel, baseCancel := n.started, n.cancel, n.baseCancel
 		n.mu.Unlock()
+		if baseCancel != nil {
+			baseCancel()
+		}
 		if cancel != nil {
 			cancel()
 		}

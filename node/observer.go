@@ -26,5 +26,5 @@ type Observer interface {
 }
 
 func WithObserver(o Observer) Option {
-	return func(n *Node) error { n.runtime.SetObserver(o); return nil }
+	return func(c *Config) error { c.Observer = o; return nil }
 }

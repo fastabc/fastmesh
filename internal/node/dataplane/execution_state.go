@@ -23,6 +23,7 @@ type compiledInbound struct {
 }
 
 type executionState struct {
+	source   *model.Plan
 	plan     *model.Plan
 	inbound  map[ServiceRef]*compiledInbound
 	outbound map[ServiceRef]*model.OutboundService
@@ -63,12 +64,12 @@ func compileInboundEntry(in *model.InboundService) *compiledInbound {
 	return ci
 }
 
-func (h *planHolder) Store(p *model.Plan) {
+func (h *planHolder) Store(source, p *model.Plan) {
 	if p == nil {
 		h.current.Store(nil)
 		return
 	}
-	next := &executionState{plan: p}
+	next := &executionState{source: source, plan: p}
 	if len(p.Inbound) > 0 {
 		next.inbound = make(map[ServiceRef]*compiledInbound, len(p.Inbound))
 		for i := range p.Inbound {

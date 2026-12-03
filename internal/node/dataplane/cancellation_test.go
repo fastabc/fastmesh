@@ -54,7 +54,8 @@ func TestRevocationClosesAllBeforeObserver(t *testing.T) {
 		peers = append(peers, b)
 	}
 	r.zero = make(chan struct{})
-	r.plan.Store(&model.Plan{NotAfter: time.Now().Add(time.Minute)})
+	p := &model.Plan{NotAfter: time.Now().Add(time.Minute)}
+	r.plan.Store(p, p)
 	o := &blockingRevocationObserver{entered: make(chan struct{}, 1), release: make(chan struct{})}
 	r.SetObserver(o)
 	done := make(chan error, 1)
