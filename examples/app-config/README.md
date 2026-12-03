@@ -75,9 +75,9 @@ curl -fsS http://127.0.0.1:8081/checkout
 ```
 
 `/config` 显示 revision、greeting、checkout_enabled 和 last_success；`/` 展示当前实例及配置。
-`/checkout` 初始返回 200。应用在 Node.Start 成功后监听本机 HTTP，首份有效业务配置到达前返回 503。
+`/checkout` 初始返回 200。应用通过 `node.Open` 连接控制面并监听本机 HTTP，首份有效业务配置到达前返回 503。
 配置服务端口 19191 使用 mesh 协议，应用通过 `Node.HTTPClient` 访问，不能直接用普通 curl 请求。
-策略只授权两个应用执行 `GET /config`，只有 config-server 身份可以发布该服务。
+Controller 通过声明式 `controller.Apply` 下发拓扑：只授权 `app-1` 与 `app-2` 执行 `GET /config`，只有 `config-server` 身份可以发布该服务。
 
 ## 4. 更新配置并验证
 
@@ -144,7 +144,7 @@ Ctrl-C 停止各进程。代码分为生命周期与授权（`main.go`）、业�
 ```sh
 GOWORK=off go test -race ./examples/app-config
 GOWORK=off go vet ./examples/app-config
-python3 test/smoke/examples.py
+GOWORK=off go test -tags=smoke -v ./test/smoke
 ```
 
 冒烟测试会搬离 setup 目录后运行四个进程，验证独立目录、热更新、无效输入保留旧值、配置源和控制面停止及恢复。

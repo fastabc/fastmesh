@@ -122,10 +122,11 @@ ServiceAccess 和 WorkloadGroup，并提供 `ExplainAccess` 权限诊断；提�
 
 | 内容 | 入口 |
 | --- | --- |
-| 示例总览 | [独立部署目录](examples/README.md) |
-| HTTP 服务调用 | [Orders / Payments](examples/orders-payments/README.md) |
-| gRPC 方法授权 | [gRPC 示例](examples/grpc/README.md) |
+| 示例总览 | [五场景示例矩阵](examples/README.md) |
+| 30 秒快速上手 | [Quickstart](examples/quickstart/README.md) |
 | 应用配置分发 | [配置示例](examples/app-config/README.md) |
+| HTTP + gRPC 微服务 | [多协议微服务示例](examples/microservices/README.md) |
+| 托管入网与吊销 | [托管入网示例](examples/managed-enrollment/README.md) |
 | 观测回调 | [观测示例](examples/observability/README.md) |
 | 配置与生命周期 | [接入](docs/integration.md) |
 | 模块边界与运行流程 | [架构](docs/architecture.md) |
@@ -148,7 +149,7 @@ SDK 升级随应用发布；透明跨语言拦截、通用流量路由不属于�
 GOWORK=off go test ./...
 GOWORK=off go test -race ./...
 GOWORK=off go vet ./...
-python3 test/smoke/examples.py
+GOWORK=off go test -tags=smoke -v ./test/smoke
 ```
 
 真实 etcd 与 fuzz 检查见[测试文档](docs/testing.md)。[MIT](LICENSE)。

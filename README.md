@@ -135,10 +135,11 @@ Source after the Nodes using it have stopped. Observer callbacks must return pro
 
 | Goal | Guide |
 | --- | --- |
-| Example overview | [Independent deployment directories](examples/README.md) |
-| HTTP service calls | [Orders and payments](examples/orders-payments/README.md) |
-| gRPC methods | [gRPC](examples/grpc/README.md) |
+| Example overview | [Five-scenario matrix](examples/README.md) |
+| 30-second quickstart | [Quickstart](examples/quickstart/README.md) |
 | Application configuration | [App configuration](examples/app-config/README.md) |
+| HTTP + gRPC microservices | [Microservices](examples/microservices/README.md) |
+| Managed enrollment & revocation | [Managed enrollment](examples/managed-enrollment/README.md) |
 | Observer hooks | [Observability example](examples/observability/README.md) |
 | SDK configuration and ownership | [Integration](docs/integration.md) |
 | Runtime and package boundaries | [Architecture](docs/architecture.md) |
@@ -164,7 +165,7 @@ Deployment checks are in the [testing guide](docs/testing.md). Release criteria 
 GOWORK=off go test ./...
 GOWORK=off go test -race ./...
 GOWORK=off go vet ./...
-python3 test/smoke/examples.py
+GOWORK=off go test -tags=smoke -v ./test/smoke
 ```
 
 See [testing](docs/testing.md) for the required real-etcd and fuzz checks.

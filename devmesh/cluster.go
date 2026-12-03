@@ -66,13 +66,28 @@ type Cluster struct {
 	closed bool
 }
 
+// Option customizes an in-memory devmesh Cluster.
+type Option func(*startConfig)
+
+type startConfig struct {
+	controllerObserver controller.Observer
+}
+
+// WithControllerObserver attaches a controller.Observer to the in-memory
+// cluster's Controller.
+func WithControllerObserver(obs controller.Observer) Option {
+	return func(cfg *startConfig) {
+		cfg.controllerObserver = obs
+	}
+}
+
 // NewCluster starts an in-memory Cluster bound to tb and registers automatic
 // cleanup on test completion.
-func NewCluster(tb TB) *Cluster {
+func NewCluster(tb TB, opts ...Option) *Cluster {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	c, err := start(ctx, tb.TempDir(), false)
+	c, err := start(ctx, tb.TempDir(), false, opts...)
 	if err != nil {
 		tb.Fatalf("devmesh.NewCluster: %v", err)
 	}
@@ -82,12 +97,12 @@ func NewCluster(tb TB) *Cluster {
 
 // Start launches a standalone in-memory Cluster for local development tools.
 // Call Close to stop the controller and clean up temporary state directories.
-func Start(ctx context.Context) (*Cluster, error) {
+func Start(ctx context.Context, opts ...Option) (*Cluster, error) {
 	dir, err := os.MkdirTemp("", "fastmesh-devmesh-*")
 	if err != nil {
 		return nil, err
 	}
-	c, err := start(ctx, dir, true)
+	c, err := start(ctx, dir, true, opts...)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
@@ -95,7 +110,13 @@ func Start(ctx context.Context) (*Cluster, error) {
 	return c, nil
 }
 
-func start(ctx context.Context, rootDir string, ownRootDir bool) (*Cluster, error) {
+func start(ctx context.Context, rootDir string, ownRootDir bool, opts ...Option) (*Cluster, error) {
+	var cfg startConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	pub, caKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -143,6 +164,7 @@ func start(ctx context.Context, rootDir string, ownRootDir bool) (*Cluster, erro
 		EndpointTTL:       5 * time.Second,
 		PlanValidity:      30 * time.Second,
 		ReconcileInterval: 50 * time.Millisecond,
+		Observer:          cfg.controllerObserver,
 	})
 	if err != nil {
 		return nil, err

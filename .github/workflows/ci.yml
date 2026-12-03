@@ -14,7 +14,7 @@ jobs:
       - run: GOWORK=off go test -race ./...
       - run: GOWORK=off go vet ./...
       - name: Build isolated consumers and exercise local examples
-        run: python3 test/smoke/examples.py
+        run: GOWORK=off go test -tags=smoke -v ./test/smoke
       - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b
         with:
           version: "36.2"

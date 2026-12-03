@@ -1,8 +1,9 @@
 # Integration
 
 Use the Go version in [go.mod](../go.mod). Full executable programs are in
-[HTTP](../examples/orders-payments/README.md), [gRPC](../examples/grpc/README.md)
-and [application configuration](../examples/app-config/README.md).
+[quickstart](../examples/quickstart/README.md), [microservices (HTTP + gRPC)](../examples/microservices/README.md),
+[application configuration](../examples/app-config/README.md),
+and [managed enrollment](../examples/managed-enrollment/README.md).
 
 ## Node
 

@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -66,14 +65,19 @@ func run(ctx context.Context, o options) error {
 	}
 }
 
-func newNode(o options, name, token string) (*node.Node, error) {
-	return node.New(node.Config{
-		Identity: fileIdentity{dir: o.dir, role: name}, ControllerAddrs: []string{o.controller},
-		AllowedControllerIDs: []string{id("controller").String()}, TrustDomain: domain,
-		Tenant: "default", JoinToken: token, StateDir: filepath.Join(o.dir, "state"),
-		ListenAddress: o.listen, AdvertiseAddress: o.advertise,
-		ConnectTimeout: 2 * time.Second, DrainTimeout: time.Second,
-	})
+func openNode(ctx context.Context, o options, name string, publish bool) (*node.Node, error) {
+	opts := []node.Option{
+		node.WithController(o.controller, id("controller").String()),
+		node.WithTrustDomain(domain),
+		node.WithTenant(model.DefaultTenant),
+		node.WithJoinTokenFile(filepath.Join(o.dir, "join-token")),
+		node.WithStateDir(filepath.Join(o.dir, "state")),
+		node.WithTimeouts(2*time.Second, 2*time.Second, time.Second),
+	}
+	if publish {
+		opts = append(opts, node.WithListenAddr(o.listen), node.WithAdvertiseAddr(o.advertise))
+	}
+	return node.Open(ctx, fileIdentity{dir: o.dir, role: name}, opts...)
 }
 
 func runController(ctx context.Context, o options) error {
@@ -82,7 +86,13 @@ func runController(ctx context.Context, o options) error {
 		return err
 	}
 	defer backing.Close()
-	c, err := controller.New(controller.Config{ID: "app-config-demo", Objects: backing, Leases: backing, Identity: fileIdentity{o.dir, "controller"}, TrustDomain: domain})
+	c, err := controller.New(controller.Config{
+		ID:          "app-config-demo",
+		Objects:     backing,
+		Leases:      backing,
+		Identity:    fileIdentity{o.dir, "controller"},
+		TrustDomain: domain,
+	})
 	if err != nil {
 		return err
 	}
@@ -104,19 +114,22 @@ func runController(ctx context.Context, o options) error {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "app-config", RequiresL7: true, Ports: []model.ServicePort{{Name: "http", Protocol: "http"}}}); err != nil {
+	if err := c.Apply(ctx, controller.MeshSpec{
+		Services: []controller.ServiceSpec{{
+			Name:       "app-config",
+			RequiresL7: true,
+			Ports:      []model.ServicePort{{Name: "http", Number: 8443, Protocol: model.ProtocolHTTP}},
+			Providers:  []string{id("config-server").String()},
+			Allow: []controller.AllowRule{
+				{Name: "app-1", From: id("app-1").String(), Port: "http", Method: http.MethodGet, Path: "/config"},
+				{Name: "app-2", From: id("app-2").String(), Port: "http", Method: http.MethodGet, Path: "/config"},
+			},
+		}},
+	}); err != nil {
 		return err
-	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "config-provider", Service: "app-config", Workload: model.Principal{ID: id("config-server")}}); err != nil {
-		return err
-	}
-	for _, name := range []string{"app-1", "app-2"} {
-		if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: name, Service: "app-config", Port: "http", Source: model.Principal{ID: id(name)}, L7: &model.HTTPMatch{Method: "GET", Path: "/config"}}); err != nil {
-			return err
-		}
 	}
 	// Deliver this short-lived demo token to each node over a trusted channel.
-	token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default", TTL: time.Hour})
+	token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: model.DefaultTenant, TTL: time.Hour})
 	if err != nil {
 		return err
 	}
@@ -136,18 +149,11 @@ func runConfigServer(ctx context.Context, o options) error {
 	if o.config == "" {
 		o.config = filepath.Join(o.dir, "app.json")
 	}
-	token, err := os.ReadFile(filepath.Join(o.dir, "join-token"))
-	if err != nil {
-		return err
-	}
-	provider, err := newNode(o, "config-server", strings.TrimSpace(string(token)))
+	provider, err := openNode(ctx, o, "config-server", true)
 	if err != nil {
 		return err
 	}
 	defer provider.Close()
-	if err := provider.Start(ctx); err != nil {
-		return err
-	}
 	bound, err := provider.ServeHTTP(ctx, node.ServiceRef{Service: "app-config", Port: "http"}, configHandler(o.config))
 	if err != nil {
 		return err
@@ -159,19 +165,12 @@ func runConfigServer(ctx context.Context, o options) error {
 }
 
 func runApp(ctx context.Context, o options) error {
-	token, err := os.ReadFile(filepath.Join(o.dir, "join-token"))
-	if err != nil {
-		return err
-	}
 	// Apps only dial the mesh config service; they publish no mesh listener.
-	n, err := newNode(o, o.name, strings.TrimSpace(string(token)))
+	n, err := openNode(ctx, o, o.name, false)
 	if err != nil {
 		return err
 	}
 	defer n.Close()
-	if err := n.Start(ctx); err != nil {
-		return err
-	}
 	client := n.HTTPClient(node.ServiceRef{Service: "app-config", Port: "http"})
 	client.Timeout = 3 * time.Second
 	defer client.CloseIdleConnections()
