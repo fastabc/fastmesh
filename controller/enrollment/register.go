@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/backoff"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
@@ -67,7 +68,8 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 	tokenKey := store.ObjectKey{Tenant: model.SystemTenant, Kind: KindJoinToken, Name: id}
 	var chain [][]byte
 	var issuedFor string
-	for range 32 {
+	retry := backoff.Jittered{Base: 5 * time.Millisecond, Max: 200 * time.Millisecond}
+	for range 64 {
 		if err := ctx.Err(); err != nil {
 			return model.Node{}, nil, err
 		}
@@ -167,6 +169,9 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		err = store.ApplyObjects(ctx, m.objects, changes)
 		var fenced *store.NotLeaderError
 		if errors.Is(err, store.ErrConflict) && !errors.As(err, &fenced) {
+			if waitErr := retry.Wait(ctx); waitErr != nil {
+				return model.Node{}, nil, waitErr
+			}
 			continue
 		}
 		if err != nil {

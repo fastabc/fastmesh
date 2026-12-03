@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
@@ -148,6 +149,14 @@ func (n *Node) enroll(ctx context.Context, workload spiffeid.ID, opts []grpc.Dia
 		registration, err = discoveryv1.NewBootstrapClient(conn).Register(callCtx, &discoveryv1.RegisterRequest{RequestId: requestID, JoinToken: n.cfg.JoinToken, NodeName: workload.String(), Capabilities: []string{model.PlanCapability}})
 		cancel()
 		if err == nil {
+			expectedTenant := n.cfg.Tenant
+			if expectedTenant == "" {
+				expectedTenant = model.DefaultTenant
+			}
+			if registration.GetTenant() != "" && registration.GetTenant() != expectedTenant {
+				return fmt.Errorf("node: join token belongs to tenant %q, configured tenant is %q: %w",
+					registration.GetTenant(), expectedTenant, ErrDenied)
+			}
 			n.mu.Lock()
 			n.nodeID = registration.NodeId
 			n.mu.Unlock()

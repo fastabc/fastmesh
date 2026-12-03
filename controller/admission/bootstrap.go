@@ -102,6 +102,7 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 		NodeId:              node.ID,
 		TrustDomain:         s.TrustDomain,
 		ControllerAddresses: addrs,
+		Tenant:              node.Tenant,
 	}, nil
 }
 

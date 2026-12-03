@@ -855,6 +855,7 @@ type RegisterResponse struct {
 	NodeId              string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	TrustDomain         string                 `protobuf:"bytes,2,opt,name=trust_domain,json=trustDomain,proto3" json:"trust_domain,omitempty"`
 	ControllerAddresses []string               `protobuf:"bytes,3,rep,name=controller_addresses,json=controllerAddresses,proto3" json:"controller_addresses,omitempty"`
+	Tenant              string                 `protobuf:"bytes,4,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -908,6 +909,13 @@ func (x *RegisterResponse) GetControllerAddresses() []string {
 		return x.ControllerAddresses
 	}
 	return nil
+}
+
+func (x *RegisterResponse) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
 }
 
 var File_fastmesh_discovery_v1_discovery_proto protoreflect.FileDescriptor
@@ -999,11 +1007,12 @@ const file_fastmesh_discovery_v1_discovery_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x10\n" +
 	"\x0e_agent_versionB\n" +
 	"\n" +
-	"\b_runtime\"\x81\x01\n" +
+	"\b_runtime\"\x99\x01\n" +
 	"\x10RegisterResponse\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12!\n" +
 	"\ftrust_domain\x18\x02 \x01(\tR\vtrustDomain\x121\n" +
-	"\x14controller_addresses\x18\x03 \x03(\tR\x13controllerAddresses2\xe8\x02\n" +
+	"\x14controller_addresses\x18\x03 \x03(\tR\x13controllerAddresses\x12\x16\n" +
+	"\x06tenant\x18\x04 \x01(\tR\x06tenant2\xe8\x02\n" +
 	"\tDiscovery\x12r\n" +
 	"\x19StreamAggregatedResources\x12'.fastmesh.discovery.v1.DiscoveryRequest\x1a(.fastmesh.discovery.v1.DiscoveryResponse(\x010\x01\x12{\n" +
 	"\x18DeltaAggregatedResources\x12,.fastmesh.discovery.v1.DeltaDiscoveryRequest\x1a-.fastmesh.discovery.v1.DeltaDiscoveryResponse(\x010\x01\x12j\n" +

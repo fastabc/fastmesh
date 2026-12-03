@@ -32,6 +32,9 @@ import (
 type EnrollmentOptions struct {
 	URL, Token, StateDir string
 	ServerRoots          *x509.CertPool
+	// AllowBundleReplacement permits RenewEnrollment to accept a response whose
+	// trust bundle has no overlap with the prior bundle.
+	AllowBundleReplacement bool
 	// Optional self-reported metadata for the initial registration.
 	Labels                map[string]string
 	Capabilities          []string
@@ -39,8 +42,9 @@ type EnrollmentOptions struct {
 }
 
 type enrollmentRecord struct {
-	Key      []byte              `json:"key"`
-	Response *bootstrap.Response `json:"response,omitempty"`
+	Key        []byte              `json:"key"`
+	PendingKey []byte              `json:"pending_key,omitempty"`
+	Response   *bootstrap.Response `json:"response,omitempty"`
 }
 
 type cachedEnrollment struct {
@@ -155,9 +159,10 @@ func Join(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 		TrustDomain: resp.TrustDomain, ControllerAddrs: resp.Controllers, AllowedControllerIDs: resp.AllowedControllerIDs}, nil
 }
 
-// RenewEnrollment uses the current SVID and key to renew a managed identity
-// without a token. The returned Join identity source observes replacements on
-// its next read, including while a Node is running.
+// RenewEnrollment rotates the node's private key and renews its managed
+// identity using the current SVID for mTLS authentication. The returned Join
+// identity source observes replacements on its next read, including while a
+// Node is running.
 func RenewEnrollment(ctx context.Context, opts EnrollmentOptions) error {
 	if opts.StateDir == "" {
 		return errors.New("node: state directory required")
@@ -176,11 +181,47 @@ func RenewEnrollment(ctx context.Context, opts EnrollmentOptions) error {
 	if err != nil {
 		return err
 	}
+	if len(record.PendingKey) == 0 {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return err
+		}
+		record.PendingKey, err = x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			return err
+		}
+		// Persist the pending key before network I/O so response loss or a
+		// crash can safely replay with the same replacement key.
+		if err := saveEnrollment(st, record); err != nil {
+			return err
+		}
+	}
+	prior := record.Response
 	cert := &tls.Certificate{Certificate: svid.CertChain, PrivateKey: svid.Key}
 	if err := record.exchange(ctx, opts, cert); err != nil {
 		return err
 	}
+	if err := requireBundleContinuity(prior.Bundle, record.Response.Bundle, opts.AllowBundleReplacement); err != nil {
+		return err
+	}
+	record.Key, record.PendingKey = record.PendingKey, nil
 	return saveEnrollment(st, record)
+}
+
+func requireBundleContinuity(prior, next [][]byte, allowReplace bool) error {
+	if allowReplace {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(prior))
+	for _, der := range prior {
+		seen[string(der)] = struct{}{}
+	}
+	for _, der := range next {
+		if _, ok := seen[string(der)]; ok {
+			return nil
+		}
+	}
+	return errors.New("node: renewal replaced the trust bundle without overlap")
 }
 
 func enrollmentDir(stateDir string) string {
@@ -205,8 +246,8 @@ func saveEnrollment(st *state.Store, record enrollmentRecord) error {
 	return st.SaveEnrollmentIdentity(data)
 }
 
-func (r enrollmentRecord) key() (crypto.Signer, error) {
-	parsed, err := x509.ParsePKCS8PrivateKey(r.Key)
+func parseEnrollmentKey(raw []byte) (crypto.Signer, error) {
+	parsed, err := x509.ParsePKCS8PrivateKey(raw)
 	if err != nil {
 		return nil, spiffe.ErrInvalidSVID
 	}
@@ -215,6 +256,10 @@ func (r enrollmentRecord) key() (crypto.Signer, error) {
 		return nil, spiffe.ErrInvalidSVID
 	}
 	return key, nil
+}
+
+func (r enrollmentRecord) key() (crypto.Signer, error) {
+	return parseEnrollmentKey(r.Key)
 }
 
 func (r enrollmentRecord) svid() (spiffe.SVID, error) {
@@ -238,7 +283,11 @@ func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions,
 	if err != nil {
 		return err
 	}
-	key, err := r.key()
+	csrKeyBytes := r.Key
+	if cert != nil && len(r.PendingKey) > 0 {
+		csrKeyBytes = r.PendingKey
+	}
+	key, err := parseEnrollmentKey(csrKeyBytes)
 	if err != nil {
 		return err
 	}
@@ -292,7 +341,7 @@ func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions,
 	if err := validateEnrollmentResponse(resp); err != nil {
 		return err
 	}
-	next := enrollmentRecord{Key: r.Key, Response: &resp}
+	next := enrollmentRecord{Key: csrKeyBytes, Response: &resp}
 	issued, err := next.svid()
 	if err != nil {
 		return err

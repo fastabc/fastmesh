@@ -46,8 +46,10 @@ adapter and tests together with the SDK. Applications can inspect their compiled
 package dependencies with `GOWORK=off go list -deps .`.
 
 Declare tenant services, providers (SPIFFE IDs or `ProviderGroups` / `"group:<name>"`),
-and access rules atomically with `Apply(ctx, spec)` on the leader, or manage
-individual objects with `PutService`, `PutBindGrant` and `PutServiceAccess`.
+and access rules with `Apply(ctx, spec)` on the leader (which validates declared
+group and port references before writing and splits large changesets in safety
+order on bounded backends such as etcd), or manage individual objects with
+`PutService`, `PutBindGrant` and `PutServiceAccess`.
 BindGrant permits a workload or WorkloadGroup to publish a service; ServiceAccess
 permits a caller or group to consume it, with optional port and HTTP method/path
 rules. No matching permission means deny. Use `ExplainAccess(ctx, req)` to evaluate
@@ -117,8 +119,10 @@ a private HTTPS CA. Use the same state directory on a retry so the Node can
 prove possession of the original key. After a successful join, `node.Join`
 needs only `StateDir` and reloads the configuration offline. Use
 `node.RenewEnrollment` with the endpoint and state directory before the current
-SVID expires. Applications schedule renewal. The live identity source reads
-the renewed material on subsequent calls.
+SVID expires; each renewal rotates to a fresh local P-256 key and verifies
+trust bundle overlap unless `AllowBundleReplacement` is set. Applications
+schedule renewal. The live identity source reads the renewed material on
+subsequent calls.
 
 ## Host extensions and observability
 

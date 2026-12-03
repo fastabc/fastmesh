@@ -94,9 +94,17 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 			return node, status.Error(codes.Internal, "invalid node registration")
 		}
 		// Workload is the bootstrap-owned binding, not reported status.
-		if node.ID != nodeID || node.Workload.IsZero() || node.Workload != id ||
-			(node.EnrollmentKey != "" && node.EnrollmentKey != bootstrap.KeyID(cert.RawSubjectPublicKeyInfo)) {
+		if node.ID != nodeID || node.Workload.IsZero() || node.Workload != id {
 			return node, status.Error(codes.PermissionDenied, "node does not belong to peer")
+		}
+		if node.EnrollmentKey != "" {
+			peerKey := bootstrap.KeyID(cert.RawSubjectPublicKeyInfo)
+			prevValid := node.PreviousEnrollmentKey != "" &&
+				node.PreviousEnrollmentKey == peerKey &&
+				(node.PreviousEnrollmentKeyUntil.IsZero() || time.Now().UTC().Before(node.PreviousEnrollmentKeyUntil))
+			if node.EnrollmentKey != peerKey && !prevValid {
+				return node, status.Error(codes.PermissionDenied, "node does not belong to peer")
+			}
 		}
 	}
 	if node.Intent == model.IntentDisabled {

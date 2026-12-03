@@ -17,9 +17,17 @@ hostname and server certificate verification. The Controller assigns the SPIFFE
 URI and records the public key binding with the Node. The token use, registered
 Node and certificate chain are committed together. Only the same proved key can
 retrieve that result while the token remains valid. Managed discovery and
-renewal also check the registered key. The host must authorize token creation
-for the requested workload and tenant. Node private keys are generated locally
-and persisted in the protected state directory.
+renewal also check the registered key. Each `RenewEnrollment` rotates to a new
+local ECDSA P-256 private key (persisted before network I/O for crash-safe
+replay on response loss); the Controller atomically updates `EnrollmentKey` via
+CAS and retains `PreviousEnrollmentKey` only until the prior leaf certificate's
+`NotAfter` so active streams transition smoothly. Renewal also requires trust
+bundle overlap with the prior bundle unless `AllowBundleReplacement` is
+explicitly enabled. Pre-provisioned `Bootstrap.Register` returns the token's
+bound tenant so Nodes fail fast on tenant configuration mismatches. The host
+must authorize token creation for the requested workload and tenant. Node
+private keys are generated locally and persisted in the protected state
+directory.
 
 ## Signed plan boundary
 

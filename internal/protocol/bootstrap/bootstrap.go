@@ -40,6 +40,14 @@ func KeyID(spki []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func KeyIDFromPublicKey(pub crypto.PublicKey) (string, error) {
+	spki, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return "", err
+	}
+	return KeyID(spki), nil
+}
+
 // VerifyChain binds a mesh leaf to a key and trust domain. A mesh workload
 // uses its SVID as both client and server.
 func VerifyChain(chain, bundle [][]byte, key crypto.PublicKey, domain string) (*x509.Certificate, spiffeid.ID, error) {
@@ -63,9 +71,11 @@ func VerifyChain(chain, bundle [][]byte, key crypto.PublicKey, domain string) (*
 	if err != nil {
 		return nil, spiffeid.ID{}, err
 	}
-	expected, err := x509.MarshalPKIXPublicKey(key)
-	if err != nil || !bytes.Equal(certs[0].RawSubjectPublicKeyInfo, expected) {
-		return nil, spiffeid.ID{}, spiffe.ErrInvalidSVID
+	if key != nil {
+		expected, err := x509.MarshalPKIXPublicKey(key)
+		if err != nil || !bytes.Equal(certs[0].RawSubjectPublicKeyInfo, expected) {
+			return nil, spiffeid.ID{}, spiffe.ErrInvalidSVID
+		}
 	}
 	roots, err := spiffe.BundlePool(spiffe.SVID{Bundle: bundle})
 	if err != nil {

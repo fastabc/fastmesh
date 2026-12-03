@@ -45,8 +45,12 @@ type Node struct {
 	Name      string `json:"name"`
 	Tenant    string `json:"tenant"`
 	// EnrollmentKey is the SHA-256 digest of the managed identity public key.
-	EnrollmentKey string            `json:"enrollment_key,omitempty"`
-	Workload      spiffeid.ID       `json:"workload,omitzero"`
+	EnrollmentKey string `json:"enrollment_key,omitempty"`
+	// PreviousEnrollmentKey retains the immediately prior key during managed
+	// renewal until PreviousEnrollmentKeyUntil (the prior certificate's NotAfter).
+	PreviousEnrollmentKey      string            `json:"previous_enrollment_key,omitempty"`
+	PreviousEnrollmentKeyUntil time.Time         `json:"previous_enrollment_key_until,omitempty"`
+	Workload                   spiffeid.ID       `json:"workload,omitzero"`
 	ManagedLabels map[string]string `json:"managed_labels,omitempty"`
 	Intent        string            `json:"intent,omitempty"`
 	Generation    uint64            `json:"generation,omitempty"`

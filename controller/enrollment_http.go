@@ -22,6 +22,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
@@ -257,46 +258,64 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 	if !model.ExactName(nodeID) || len(peers) == 0 || csr.CheckSignature() != nil {
 		return model.Node{}, nil, model.ErrDenied
 	}
-	chain := make([][]byte, len(peers))
+	peerChain := make([][]byte, len(peers))
 	for i, peer := range peers {
-		chain[i] = peer.Raw
+		peerChain[i] = peer.Raw
 	}
-	leaf, id, err := bootstrap.VerifyChain(chain, bundle, csr.PublicKey, c.cfg.TrustDomain)
+	leaf, id, err := bootstrap.VerifyChain(peerChain, bundle, nil, c.cfg.TrustDomain)
 	if err != nil {
+		return model.Node{}, nil, model.ErrDenied
+	}
+	peerKey := bootstrap.KeyID(leaf.RawSubjectPublicKeyInfo)
+	nextKey, err := bootstrap.KeyIDFromPublicKey(csr.PublicKey)
+	if err != nil || nextKey == peerKey {
 		return model.Node{}, nil, model.ErrDenied
 	}
 	ctx := r.Context()
-	obj, err := c.objects.GetObject(ctx, storekeys.Node(nodeID))
+	now := time.Now().UTC()
+	var issuedChain [][]byte
+	var updatedNode model.Node
+	errReplay := errors.New("enrollment: renewal replay")
+	_, err = store.UpdateJSON(ctx, c.objects, storekeys.Node(nodeID), 8, func(n *model.Node, exists bool) error {
+		if !exists || n.ID != nodeID || n.Intent != model.IntentActive || n.Workload != id ||
+			n.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
+			return model.ErrDenied
+		}
+		switch {
+		case n.EnrollmentKey == peerKey:
+			if issuedChain == nil {
+				var issueErr error
+				issuedChain, issueErr = issue(ctx, n.Workload.String(), csr.PublicKey)
+				if issueErr != nil {
+					return issueErr
+				}
+			}
+			n.PreviousEnrollmentKey = peerKey
+			n.PreviousEnrollmentKeyUntil = leaf.NotAfter.UTC()
+			n.EnrollmentKey = nextKey
+			updatedNode = *n
+			return nil
+		case n.PreviousEnrollmentKey == peerKey && n.EnrollmentKey == nextKey && (n.PreviousEnrollmentKeyUntil.IsZero() || now.Before(n.PreviousEnrollmentKeyUntil)):
+			if issuedChain == nil {
+				var issueErr error
+				issuedChain, issueErr = issue(ctx, n.Workload.String(), csr.PublicKey)
+				if issueErr != nil {
+					return issueErr
+				}
+			}
+			updatedNode = *n
+			return errReplay
+		default:
+			return model.ErrDenied
+		}
+	})
+	if errors.Is(err, errReplay) {
+		return updatedNode, issuedChain, nil
+	}
 	if err != nil {
 		return model.Node{}, nil, err
 	}
-	var node model.Node
-	if err := json.Unmarshal(obj.Data, &node); err != nil {
-		return model.Node{}, nil, err
-	}
-	if node.ID != nodeID || node.Intent != model.IntentActive || node.Workload != id ||
-		node.EnrollmentKey != bootstrap.KeyID(leaf.RawSubjectPublicKeyInfo) ||
-		node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
-		return model.Node{}, nil, model.ErrDenied
-	}
-	chain, err = issue(ctx, node.Workload.String(), csr.PublicKey)
-	if err != nil {
-		return model.Node{}, nil, err
-	}
-	latest, err := c.objects.GetObject(ctx, obj.Key)
-	if err != nil {
-		return model.Node{}, nil, err
-	}
-	var current model.Node
-	if err := json.Unmarshal(latest.Data, &current); err != nil {
-		return model.Node{}, nil, err
-	}
-	if current.ID != node.ID || current.Intent != model.IntentActive || current.Workload != node.Workload ||
-		current.Tenant != node.Tenant || current.EnrollmentKey != node.EnrollmentKey ||
-		current.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
-		return model.Node{}, nil, model.ErrDenied
-	}
-	return current, chain, nil
+	return updatedNode, issuedChain, nil
 }
 
 func (c *Controller) enrollmentCellLabel() string {

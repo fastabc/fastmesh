@@ -180,6 +180,10 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		}
 	}
 
+	if err := validateReferences(desiredGroups, desiredServices, desiredGrants, desiredAccess); err != nil {
+		return err
+	}
+
 	desiredBytes, err := marshalDesiredCatalog(tenant, desiredGroups, desiredServices, desiredGrants, desiredAccess)
 	if err != nil {
 		return err
@@ -190,6 +194,37 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		return store.ErrViewUnsupported
 	}
 	return c.applyAtomic(ctx, viewer, tenant, desiredBytes)
+}
+
+func validateReferences(
+	groups map[string]model.WorkloadGroup,
+	services map[string]model.Service,
+	grants map[string]model.BindGrant,
+	access map[string]model.ServiceAccess,
+) error {
+	groupOK := func(p model.Principal) bool {
+		if p.Group == "" {
+			return true
+		}
+		_, ok := groups[p.Group]
+		return ok
+	}
+	for name, g := range grants {
+		if !groupOK(g.Workload) {
+			return fmt.Errorf("controller: apply: grant %q references undeclared group %q: %w", name, g.Workload.Group, model.ErrInvalid)
+		}
+	}
+	for name, a := range access {
+		if !groupOK(a.Source) {
+			return fmt.Errorf("controller: apply: allow %q references undeclared group %q: %w", name, a.Source.Group, model.ErrInvalid)
+		}
+		if a.Port != "" {
+			if _, ok := services[a.Service].Port(a.Port); !ok {
+				return fmt.Errorf("controller: apply: allow %q references unknown port %q of service %q: %w", name, a.Port, a.Service, model.ErrInvalid)
+			}
+		}
+	}
+	return nil
 }
 
 func marshalDesiredCatalog(

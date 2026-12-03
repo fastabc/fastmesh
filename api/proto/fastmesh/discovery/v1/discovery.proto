@@ -119,4 +119,5 @@ message RegisterResponse {
   string node_id = 1;
   string trust_domain = 2;
   repeated string controller_addresses = 3;
+  string tenant = 4;
 }
