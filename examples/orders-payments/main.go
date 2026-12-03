@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -80,13 +79,15 @@ func run(ctx context.Context, role, dir, address, requestPath, listen, advertise
 			case <-time.After(time.Millisecond):
 			}
 		}
-		if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "payments", RequiresL7: true, Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "http"}}}); err != nil {
-			return err
-		}
-		if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "payments", Service: "payments", Workload: model.Principal{ID: id("payments")}}); err != nil {
-			return err
-		}
-		if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders-payments", Service: "payments", Source: model.Principal{ID: id("orders")}, L7: &model.HTTPMatch{Method: "GET", PathPrefix: "/pay"}}); err != nil {
+		if err := c.Apply(ctx, controller.MeshSpec{
+			Services: []controller.ServiceSpec{{
+				Name:       "payments",
+				RequiresL7: true,
+				Ports:      []model.ServicePort{{Name: "api", Number: 8443, Protocol: model.ProtocolHTTP}},
+				Providers:  []string{id("payments").String()},
+				Allow:      []controller.AllowRule{{Name: "orders-payments", From: id("orders").String(), Method: "GET", PathPrefix: "/pay"}},
+			}},
+		}); err != nil {
 			return err
 		}
 		token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default", TTL: time.Hour})
@@ -102,18 +103,18 @@ func run(ctx context.Context, role, dir, address, requestPath, listen, advertise
 	if role != "orders" && role != "payments" {
 		return errors.New("unknown role")
 	}
-	token, err := os.ReadFile(filepath.Join(dir, "join-token"))
-	if err != nil {
-		return err
-	}
-	n, err := node.New(node.Config{Identity: source, ControllerAddrs: []string{address}, AllowedControllerIDs: []string{id("controller").String()}, TrustDomain: domain, Tenant: "default", JoinToken: strings.TrimSpace(string(token)), StateDir: filepath.Join(dir, "state"), ListenAddress: listen, AdvertiseAddress: advertise, ConnectTimeout: time.Second, DrainTimeout: time.Second})
+	n, err := node.Open(ctx, source,
+		node.WithControllers(address, id("controller").String()),
+		node.WithJoinTokenFile(filepath.Join(dir, "join-token")),
+		node.WithStateDir(filepath.Join(dir, "state")),
+		node.WithListenAddr(listen),
+		node.WithAdvertiseAddr(advertise),
+		node.WithTimeouts(time.Second, time.Second, time.Second),
+	)
 	if err != nil {
 		return err
 	}
 	defer n.Close()
-	if err := n.Start(ctx); err != nil {
-		return err
-	}
 	service := node.ServiceRef{Service: "payments", Port: "api"}
 	if role == "payments" {
 		listener, err := n.ServeHTTP(ctx, service, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { _, _ = io.WriteString(w, "paid\n") }))
