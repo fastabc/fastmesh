@@ -7,7 +7,6 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/apply"
@@ -37,16 +36,7 @@ func NewPlanApplier(cfg PlanApplierConfig) (*PlanApplier, error) {
 	return &PlanApplier{cfg: cfg}, nil
 }
 
-func (a *PlanApplier) DiscoveryApplier() Applier {
-	return Applier{Loaded: a.Loaded, Current: a.Current, Full: a.Full, Delta: a.Delta}
-}
-
-func (a *PlanApplier) Loaded() bool {
-	s := a.cfg.Pipeline.Snapshot()
-	return s != nil && s.MeshPlan != nil && s.MeshPlan.EnvelopeValid() && dataplane.Fresh(s.MeshPlan)
-}
-
-func (a *PlanApplier) Current() string {
+func (a *PlanApplier) CurrentTopologyHash() string {
 	s := a.cfg.Pipeline.Snapshot()
 	if s == nil || s.MeshPlan == nil {
 		return ""
@@ -54,15 +44,8 @@ func (a *PlanApplier) Current() string {
 	return s.MeshPlan.TopologyHash
 }
 
-func (a *PlanApplier) Full(ctx context.Context, r *discoveryv1.DiscoveryResponse) error {
+func (a *PlanApplier) AcceptFull(ctx context.Context, r *discoveryv1.DiscoveryResponse) error {
 	return a.accept(ctx, r.GetTypeUrl(), r.GetVersionInfo(), r.GetResources(), r.GetSnapshotSignature())
-}
-
-func (a *PlanApplier) Delta(ctx context.Context, r *discoveryv1.DeltaDiscoveryResponse) error {
-	if len(r.GetRemovedResources()) != 0 {
-		return errors.New("mesh: plan must be replaced by a complete signed envelope")
-	}
-	return a.accept(ctx, r.GetTypeUrl(), r.GetSystemVersionInfo(), r.GetResources(), r.GetSnapshotSignature())
 }
 
 func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, resources []*discoveryv1.Resource, signature *discoveryv1.SnapshotSignature) error {

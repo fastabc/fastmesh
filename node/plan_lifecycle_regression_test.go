@@ -242,13 +242,13 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := applier.Full(context.Background(), signResponse(p1)); err != nil {
+	if err := applier.AcceptFull(context.Background(), signResponse(p1)); err != nil {
 		t.Fatalf("apply p1: %v", err)
 	}
 	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p1.TopologyHash) {
 		t.Fatalf("after p1 Revision=%q, want %q", got, p1.TopologyHash)
 	}
-	if err := applier.Full(context.Background(), signResponse(p2)); err != nil {
+	if err := applier.AcceptFull(context.Background(), signResponse(p2)); err != nil {
 		t.Fatalf("apply p2: %v", err)
 	}
 	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p2.TopologyHash) {

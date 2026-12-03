@@ -59,10 +59,10 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := applier.Full(context.Background(), response); err != nil {
+	if err := applier.AcceptFull(context.Background(), response); err != nil {
 		t.Fatal(err)
 	}
-	if !applier.Loaded() {
+	if applier.CurrentTopologyHash() == "" {
 		t.Fatal("accepted plan not loaded")
 	}
 	serving := runtime.CurrentPlan()
@@ -86,7 +86,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	}
 	response.SnapshotSignature.Value[0] ^= 1
 	before := pipeline.Snapshot()
-	if err := applier.Full(context.Background(), response); err == nil {
+	if err := applier.AcceptFull(context.Background(), response); err == nil {
 		t.Fatal("forged signature accepted")
 	}
 	if pipeline.Snapshot() != before {

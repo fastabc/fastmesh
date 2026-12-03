@@ -84,7 +84,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := response(raw)
-	if err := a.Full(ctx, r); err != nil {
+	if err := a.AcceptFull(ctx, r); err != nil {
 		t.Fatal(err)
 	}
 	serving := n.runtime.CurrentPlan()
@@ -123,7 +123,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	r.Resources[0].Resource.Value[0] ^= 1
 	bad := response([]byte("{"))
 	bad.SnapshotSignature.Value[0] ^= 1
-	if err := a.Full(ctx, bad); !errors.Is(err, verify.ErrVerificationFailed) {
+	if err := a.AcceptFull(ctx, bad); !errors.Is(err, verify.ErrVerificationFailed) {
 		t.Fatalf("untrusted malformed JSON parsed before verification: %v", err)
 	}
 	if n.pipeline.Snapshot() != stored {
@@ -135,7 +135,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Full(ctx, response(invalidHeader)); err == nil {
+	if err := a.AcceptFull(ctx, response(invalidHeader)); err == nil {
 		t.Fatal("authenticated invalid header accepted")
 	}
 	if n.pipeline.Snapshot() != stored {

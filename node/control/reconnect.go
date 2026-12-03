@@ -27,9 +27,6 @@ func (c *Client) Run(ctx context.Context, addrs []string) error {
 		if c.cfg.ControlContact != nil {
 			c.cfg.ControlContact(c.address, err)
 		}
-		if c.cfg.StopOnError != nil && c.cfg.StopOnError(err) {
-			return err
-		}
 		var cfgErr *dialConfigError
 		if errors.As(err, &cfgErr) {
 			return cfgErr.Unwrap()

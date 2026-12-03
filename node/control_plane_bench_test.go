@@ -278,7 +278,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 					return
 				}
 				metrics.bytes.Add(int64(proto.Size(r)))
-				if err := a.Full(ctx, r); err != nil {
+				if err := a.AcceptFull(ctx, r); err != nil {
 					streamErrors <- err
 					return
 				}

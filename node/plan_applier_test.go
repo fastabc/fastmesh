@@ -42,8 +42,8 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		return a
 	}
 	a := newApplier(pipeline)
-	if a.Loaded() {
-		t.Fatal("unloaded plan reported ready")
+	if a.CurrentTopologyHash() != "" {
+		t.Fatal("unloaded plan reported topology hash")
 	}
 	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: 100, NotAfter: time.Now().Add(time.Minute)}
 	if typeURL == model.PlanTypeURL {
@@ -67,17 +67,17 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		return &discoveryv1.DiscoveryResponse{TypeUrl: typeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{resource}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	}
 	first := response(p)
-	if err := a.Full(ctx, first); err != nil {
+	if err := a.AcceptFull(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Loaded() || a.Current() != catalog.ComputeTopologyHash(p) {
+	if a.CurrentTopologyHash() != catalog.ComputeTopologyHash(p) {
 		t.Fatal("loaded-empty plan lost")
 	}
 	if got, err := st.InputRevision(); err != nil || got != 100 {
 		t.Fatalf("watermark=%d err=%v", got, err)
 	}
 	before := pipeline.Snapshot()
-	if err := a.Full(ctx, first); err != nil {
+	if err := a.AcceptFull(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if pipeline.Snapshot() != before {
@@ -93,7 +93,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		t.Run(name, func(t *testing.T) {
 			bad := p
 			mutate(&bad)
-			if err := a.Full(ctx, response(bad)); err == nil {
+			if err := a.AcceptFull(ctx, response(bad)); err == nil {
 				t.Fatal("invalid plan accepted")
 			}
 			if pipeline.Snapshot() != before {
@@ -101,23 +101,23 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 			}
 		})
 	}
-	if err := a.Delta(ctx, &discoveryv1.DeltaDiscoveryResponse{TypeUrl: typeURL, SystemVersionInfo: first.VersionInfo}); err == nil {
+	if err := a.AcceptFull(ctx, &discoveryv1.DiscoveryResponse{TypeUrl: typeURL, VersionInfo: first.VersionInfo}); err == nil {
 		t.Fatal("empty heartbeat accepted")
 	}
 	bad := response(p)
 	bad.TypeUrl = "example.snapshot.v1"
-	if err := a.Full(ctx, bad); err == nil {
+	if err := a.AcceptFull(ctx, bad); err == nil {
 		t.Fatal("wrong type accepted")
 	}
 	bad = response(p)
 	bad.SnapshotSignature.Value[0] ^= 1
-	if err := a.Full(ctx, bad); err == nil {
+	if err := a.AcceptFull(ctx, bad); err == nil {
 		t.Fatal("forged signature accepted")
 	}
 	p.InputRevision++
 	p.NotAfter = p.NotAfter.Add(time.Minute)
 	renewal := response(p)
-	if err := a.Delta(ctx, &discoveryv1.DeltaDiscoveryResponse{TypeUrl: renewal.TypeUrl, SystemVersionInfo: renewal.VersionInfo, Resources: renewal.Resources, SnapshotSignature: renewal.SnapshotSignature}); err != nil {
+	if err := a.AcceptFull(ctx, renewal); err != nil {
 		t.Fatal(err)
 	}
 	if !pipeline.Snapshot().MeshPlan.NotAfter.Equal(p.NotAfter) {
@@ -128,10 +128,10 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		t.Fatal(err)
 	}
 	a = newApplier(restarted)
-	if err := a.Full(ctx, first); err == nil {
+	if err := a.AcceptFull(ctx, first); err == nil {
 		t.Fatal("restart forgot durable watermark")
 	}
-	if !a.Loaded() || restarted.Snapshot().MeshPlan.InputRevision != 101 {
+	if a.CurrentTopologyHash() == "" || restarted.Snapshot().MeshPlan.InputRevision != 101 {
 		t.Fatal("restart lost plan")
 	}
 	if !restarted.Snapshot().MeshPlan.NotAfter.Equal(p.NotAfter) {

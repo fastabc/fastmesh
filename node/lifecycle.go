@@ -188,7 +188,7 @@ func (n *Node) newControlConfig(recipient model.NodeIdentity, ready chan<- struc
 		if n.runtime.Observer() != nil {
 			n.runtime.Observer().ControlContact(addr, err)
 		}
-	}, TypeURL: model.PlanTypeURL, Appliers: map[string]control.Applier{model.PlanTypeURL: applier.DiscoveryApplier()}, Node: func() *discoveryv1.Node {
+	}, TypeURL: model.PlanTypeURL, Receiver: applier, Node: func() *discoveryv1.Node {
 		return &discoveryv1.Node{Id: n.nodeID, Capabilities: []string{model.PlanCapability}}
 	}, DialOptions: n.dialOptions, AfterApply: func(_ context.Context, _ string, _ *discoveryv1.Node, err error) error {
 		n.mu.Lock()

@@ -138,7 +138,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 					return
 				}
 				metrics.bytes.Add(int64(proto.Size(resp)))
-				if err := a.Full(ctx, resp); err != nil {
+				if err := a.AcceptFull(ctx, resp); err != nil {
 					streamErrors <- err
 					return
 				}

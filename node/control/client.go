@@ -2,7 +2,6 @@ package control
 
 import (
 	"context"
-	"errors"
 	"sync/atomic"
 	"time"
 
@@ -10,27 +9,20 @@ import (
 	"google.golang.org/grpc"
 )
 
-var ErrUnsignedDelta = errors.New("ads: unsigned delta cannot refresh policy")
-
-// Applier owns verification and materialization for one registered TypeURL.
-// Callbacks are serialized within its subscription.
-type Applier struct {
-	Loaded  func() bool
-	Current func() string
-	Full    func(context.Context, *discoveryv1.DiscoveryResponse) error
-	Delta   func(context.Context, *discoveryv1.DeltaDiscoveryResponse) error
+// PlanReceiver verifies and applies full signed discovery responses for one TypeURL.
+type PlanReceiver interface {
+	CurrentTopologyHash() string
+	AcceptFull(ctx context.Context, resp *discoveryv1.DiscoveryResponse) error
 }
 
 type Config struct {
 	TypeURL        string
-	Appliers       map[string]Applier
+	Receiver       PlanReceiver
 	Node           func() *discoveryv1.Node
 	DialOptions    func(context.Context) ([]grpc.DialOption, error)
 	Backoff        time.Duration
 	ControlContact func(string, error)
 	AfterApply     func(context.Context, string, *discoveryv1.Node, error) error
-	// StopOnError lets a caller handle a terminal subscription negotiation error.
-	StopOnError func(error) bool
 }
 
 type Client struct {
@@ -46,13 +38,11 @@ func New(cfg Config) *Client {
 	return &Client{cfg: cfg}
 }
 
-func (c *Client) loaded() bool { return c.cfg.Appliers[c.cfg.TypeURL].Loaded() }
-
-func (c *Client) current(typeURL string) string {
-	if handler, ok := c.cfg.Appliers[typeURL]; ok {
-		return handler.Current()
+func (c *Client) currentTopologyHash() string {
+	if c.cfg.Receiver == nil {
+		return ""
 	}
-	return ""
+	return c.cfg.Receiver.CurrentTopologyHash()
 }
 
 func (c *Client) responseType(typeURL string) string {

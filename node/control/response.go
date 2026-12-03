@@ -8,8 +8,6 @@ import (
 	"github.com/fastabc/fastmesh/policy/apply"
 	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
 )
 
 func (c *Client) applyFull(ctx context.Context, r *discoveryv1.DiscoveryResponse) error {
@@ -17,23 +15,10 @@ func (c *Client) applyFull(ctx context.Context, r *discoveryv1.DiscoveryResponse
 	if typeURL == "" {
 		typeURL = c.cfg.TypeURL
 	}
-	handler, ok := c.cfg.Appliers[typeURL]
-	if !ok {
+	if typeURL != c.cfg.TypeURL || c.cfg.Receiver == nil {
 		return errors.New("ads: unexpected response type")
 	}
-	return handler.Full(ctx, r)
-}
-
-func (c *Client) applyDelta(ctx context.Context, r *discoveryv1.DeltaDiscoveryResponse) error {
-	typeURL := r.GetTypeUrl()
-	if typeURL == "" {
-		typeURL = c.cfg.TypeURL
-	}
-	handler, ok := c.cfg.Appliers[typeURL]
-	if !ok {
-		return errors.New("ads: unexpected response type")
-	}
-	return handler.Delta(ctx, r)
+	return c.cfg.Receiver.AcceptFull(ctx, r)
 }
 
 func (c *Client) afterApply(ctx context.Context, version string, node *discoveryv1.Node, applyErr error) error {
@@ -66,34 +51,10 @@ func (c *Client) HandleFull(ctx context.Context, stream grpc.BidiStreamingClient
 		ResponseNonce: resp.GetNonce(),
 	}
 	if applyErr != nil {
-		req.VersionInfo = c.current(c.responseType(resp.GetTypeUrl()))
+		req.VersionInfo = c.currentTopologyHash()
 		req.ErrorDetail = &spb.Status{Message: applyErr.Error()}
 	} else {
 		req.VersionInfo = resp.GetVersionInfo()
 	}
 	return stream.Send(req)
-}
-
-func (c *Client) HandleDelta(ctx context.Context, stream grpc.BidiStreamingClient[discoveryv1.DeltaDiscoveryRequest, discoveryv1.DeltaDiscoveryResponse], resp *discoveryv1.DeltaDiscoveryResponse) error {
-	applyErr := c.applyDelta(ctx, resp)
-	if errors.Is(applyErr, apply.ErrRecoveryRequired) {
-		return applyErr
-	}
-	applyErr = c.afterApply(ctx, resp.GetSystemVersionInfo(), resp.GetNode(), applyErr)
-
-	req := &discoveryv1.DeltaDiscoveryRequest{
-		Node:          c.cfg.Node(),
-		TypeUrl:       c.responseType(resp.GetTypeUrl()),
-		ResponseNonce: resp.GetNonce(),
-	}
-	if applyErr != nil {
-		req.ErrorDetail = &spb.Status{Message: applyErr.Error()}
-	}
-	if err := stream.Send(req); err != nil {
-		return err
-	}
-	if errors.Is(applyErr, ErrUnsignedDelta) {
-		return grpcstatus.Error(codes.Unimplemented, "ads: unsigned delta; use signed full stream")
-	}
-	return nil
 }

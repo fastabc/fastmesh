@@ -97,7 +97,7 @@ func TestLivePlanApplierSkipsDuplicateVerifyWhileColdRestoreVerifies(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := applier.Full(context.Background(), response); err != nil {
+	if err := applier.AcceptFull(context.Background(), response); err != nil {
 		t.Fatalf("live Full apply: %v", err)
 	}
 	if got := storedVerifyCalls.Load(); got != 0 {

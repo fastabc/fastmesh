@@ -159,7 +159,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := a.Full(ctx, response); !errors.Is(err, verify.ErrVerificationFailed) {
+			if err := a.AcceptFull(ctx, response); !errors.Is(err, verify.ErrVerificationFailed) {
 				t.Fatalf("network accepted historical signer: %v", err)
 			}
 			if committed {
@@ -191,7 +191,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 			if _, err := n.dialPlan(ctx, ServiceRef{Service: "payments", Port: "api"}, n.pipeline.Snapshot().MeshPlan); !errors.Is(err, ErrDenied) {
 				t.Fatalf("captured historical input admitted connection: %v", err)
 			}
-			if a.Loaded() {
+			if dataplane.Fresh(n.pipeline.Snapshot().MeshPlan) {
 				t.Fatal("historical signer reported a usable loaded plan")
 			}
 			if err := n.state.Close(); err != nil {
@@ -206,7 +206,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 			}
 			// Start owns a newly opened state/pipeline; inspect that pipeline.
 			a, err = control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: n.verifier})
-			if err != nil || !a.Loaded() {
+			if err != nil || a.CurrentTopologyHash() == "" || !dataplane.Fresh(n.pipeline.Snapshot().MeshPlan) {
 				t.Fatalf("fresh ADS did not report a usable loaded plan: %v", err)
 			}
 		})
