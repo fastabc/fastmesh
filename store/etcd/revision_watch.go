@@ -10,9 +10,11 @@ import (
 
 var _ store.RevisionWatcher = (*Store)(nil)
 
+const revisionWatchBuffer = 256
+
 // WatchRevisions implements store.RevisionWatcher.
 func (s *Store) WatchRevisions(ctx context.Context, tenant string, kinds ...string) (<-chan store.RevisionBatch, error) {
-	out := make(chan store.RevisionBatch, 16)
+	out := make(chan store.RevisionBatch, revisionWatchBuffer)
 	prefix := s.objectListPrefix(tenant, "")
 	if len(kinds) == 1 {
 		prefix = s.objectListPrefix(tenant, kinds[0])
@@ -51,9 +53,6 @@ func streamRevisionBatches(ctx context.Context, watch clientv3.WatchChan, out ch
 			select {
 			case out <- batch:
 			case <-ctx.Done():
-				return
-			default:
-				// Losing one transaction invalidates the materialized view.
 				return
 			}
 		}

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
@@ -33,9 +34,12 @@ var (
 
 // Manager persists token metadata and validates presented tokens.
 type Manager struct {
-	objects store.ObjectStore
-	rand    io.Reader
-	clock   func() time.Time
+	objects       store.ObjectStore
+	rand          io.Reader
+	clock         func() time.Time
+	PruneInterval time.Duration
+	pruneMu       sync.Mutex
+	nextPrune     time.Time
 }
 
 // Option customizes Manager.
@@ -48,6 +52,33 @@ func WithClock(clock func() time.Time) Option {
 			m.clock = clock
 		}
 	}
+}
+
+// WithPruneInterval sets the minimum interval between full PruneExpired scans.
+func WithPruneInterval(interval time.Duration) Option {
+	return func(m *Manager) {
+		if interval > 0 {
+			m.PruneInterval = interval
+		}
+	}
+}
+
+func (m *Manager) pruneInterval() time.Duration {
+	if m.PruneInterval > 0 {
+		return m.PruneInterval
+	}
+	return time.Minute
+}
+
+func (m *Manager) notePossibleExpiry(at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	m.pruneMu.Lock()
+	if !m.nextPrune.IsZero() && at.Before(m.nextPrune) {
+		m.nextPrune = at
+	}
+	m.pruneMu.Unlock()
 }
 
 // New returns a token manager.
@@ -148,6 +179,7 @@ func (m *Manager) create(ctx context.Context, req CreateRequest, managed *Manage
 	}); err != nil {
 		return CreateResponse{}, err
 	}
+	m.notePossibleExpiry(t.ExpiresAt)
 	return CreateResponse{Token: t, Raw: prefix + "." + id + "." + secret}, nil
 }
 

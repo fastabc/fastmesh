@@ -500,19 +500,62 @@ func TestFencedBulkDeleteReturnsConfirmedCount(t *testing.T) {
 		t.Fatalf("acquire: %v %v", ok, err)
 	}
 	writer := store.Fenced(s, s, lease.Name, lease.Holder, lease.Token)
-	keys := []store.ObjectKey{{Tenant: "default", Kind: "test", Name: "first"}, {Tenant: "default", Kind: "test", Name: "second"}}
-	for _, key := range keys {
-		if _, err := writer.PutObject(ctx, store.Object{Key: key}); err != nil {
+	batchSize := s.MaxTransactionChanges()
+	keys := make([]store.ObjectKey, batchSize+1)
+	for i := range keys {
+		keys[i] = store.ObjectKey{Tenant: "default", Kind: "test", Name: fmt.Sprintf("k-%03d", i)}
+		if _, err := writer.PutObject(ctx, store.Object{Key: keys[i]}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	deleteCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.client.KV = &cancelSecondTxn{KV: s.client.KV, cancel: cancel}
-	if n, err := store.DeleteObjects(deleteCtx, writer, keys); n != 1 || !errors.Is(err, context.Canceled) {
-		t.Fatalf("interrupted batch: removed=%d err=%v", n, err)
+	if n, err := store.DeleteObjects(deleteCtx, writer, keys); n != batchSize || !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted batch: removed=%d want=%d err=%v", n, batchSize, err)
 	}
 	if n, err := store.DeleteObjects(ctx, writer, keys); n != 1 || err != nil {
 		t.Fatalf("retry: removed=%d err=%v", n, err)
+	}
+}
+
+func TestEtcdRevisionWatchBackpressure(t *testing.T) {
+	s := openEtcd(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	batches, err := s.WatchRevisions(ctx, "default", "Burst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = revisionWatchBuffer + 40
+	writeDone := make(chan error, 1)
+	go func() {
+		for i := range total {
+			if _, err := s.PutObject(ctx, store.Object{
+				Key:  store.ObjectKey{Tenant: "default", Kind: "Burst", Name: fmt.Sprintf("b-%03d", i)},
+				Data: []byte("v"),
+			}); err != nil {
+				writeDone <- err
+				return
+			}
+		}
+		writeDone <- nil
+	}()
+	// Pause consumer so the channel fills and applies backpressure without dropping.
+	time.Sleep(300 * time.Millisecond)
+	received := 0
+	for received < total {
+		select {
+		case _, ok := <-batches:
+			if !ok {
+				t.Fatalf("watch closed early after %d/%d batches", received, total)
+			}
+			received++
+		case <-ctx.Done():
+			t.Fatalf("timed out after %d/%d batches", received, total)
+		}
+	}
+	if err := <-writeDone; err != nil {
+		t.Fatalf("writer error: %v", err)
 	}
 }

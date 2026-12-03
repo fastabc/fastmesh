@@ -46,7 +46,7 @@ func refreshEndpointDeadlines(outbound []model.OutboundService, view *index.Tena
 		var endpoints []model.Endpoint
 		for j, e := range out.Endpoints {
 			key := storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)
-			d, ok := view.EndpointDeadline(key)
+			d, ok := view.EndpointDeadline(e.Service, key)
 			if !ok || d.Equal(e.LeaseExpiresAt) {
 				continue
 			}

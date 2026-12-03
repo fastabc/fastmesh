@@ -18,7 +18,7 @@ func Compile(c Catalog, revision int64, recipient model.NodeIdentity, now time.T
 
 // CompileWithDeadlines projects an immutable tenant catalog while overriding
 // endpoint lease deadlines from an optional lightweight deadline view.
-func CompileWithDeadlines(c Catalog, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration, deadline func(store.ObjectKey) (time.Time, bool)) (model.Plan, error) {
+func CompileWithDeadlines(c Catalog, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration, deadline func(service string, key store.ObjectKey) (time.Time, bool)) (model.Plan, error) {
 	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
 	if recipient.Workload.IsZero() || recipient.NodeID == "" || validity <= 0 {
 		return p, model.ErrInvalid
@@ -58,7 +58,7 @@ func CompileWithDeadlines(c Catalog, revision int64, recipient model.NodeIdentit
 			out := model.OutboundService{Service: name, Port: port, RequiresL7: record.Spec.RequiresL7, Owners: owners, Endpoints: []model.Endpoint{}}
 			for _, e := range record.Endpoints {
 				if deadline != nil {
-					if updated, ok := deadline(storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {
+					if updated, ok := deadline(e.Service, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {
 						e.LeaseExpiresAt = updated
 					}
 				}

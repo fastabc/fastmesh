@@ -138,17 +138,36 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	c.objects = store.FencedFunc(cfg.Objects, cfg.Leases, func() store.FenceToken {
 		return store.FenceToken{Name: c.elector.LeaseName(), Holder: c.elector.Holder(), Token: c.elector.Lease().Token}
 	})
-	c.admission = &admission.Admission{Objects: c.objects, DevInsecure: cfg.DevInsecure, Cell: cfg.Cell, CellLabelKey: cfg.CellLabelKey, ContactInterval: min(time.Second, cfg.EphemeralTTL/3)}
-	c.enrollment = enrollment.New(c.objects)
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
-	c.endpoints = &endpoint.Manager{Objects: c.objects, TTL: cfg.EndpointTTL, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
-		s, err := c.index.TenantView(ctx, tenant)
-		if err != nil {
-			return false, err
-		}
-		return s.CanBind(service, workload), nil
-	}}
+	c.admission = &admission.Admission{
+		Objects:         c.objects,
+		NodeObject:      c.index.NodeObject,
+		DevInsecure:     cfg.DevInsecure,
+		Cell:            cfg.Cell,
+		CellLabelKey:    cfg.CellLabelKey,
+		ContactInterval: min(time.Second, cfg.EphemeralTTL/3),
+	}
+	c.enrollment = enrollment.New(c.objects)
+	c.endpoints = &endpoint.Manager{
+		Objects: c.objects,
+		TTL:     cfg.EndpointTTL,
+		CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+			s, err := c.index.TenantView(ctx, tenant)
+			if err != nil {
+				return false, err
+			}
+			return s.CanBind(service, workload), nil
+		},
+		ServiceSpec: func(ctx context.Context, tenant, service string) (model.Service, bool, error) {
+			s, err := c.index.TenantView(ctx, tenant)
+			if err != nil {
+				return model.Service{}, false, err
+			}
+			spec, ok := s.ServiceSpec(service)
+			return spec, ok, nil
+		},
+	}
 	return c, nil
 }
 

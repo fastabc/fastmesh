@@ -27,6 +27,9 @@ type Manager struct {
 	// CanBind checks bind authorization against the controller's materialized
 	// TenantView BindOwners index. If nil, Manager fails closed.
 	CanBind func(context.Context, string, string, spiffeid.ID) (bool, error)
+	// ServiceSpec resolves a service from the controller's materialized index.
+	// Store reads remain the authority for creation races.
+	ServiceSpec func(ctx context.Context, tenant, name string) (model.Service, bool, error)
 }
 
 func (m *Manager) now() time.Time {
@@ -48,6 +51,21 @@ func (m *Manager) rpcDeadline() time.Duration {
 		return m.RPCDeadline
 	}
 	return 5 * time.Second
+}
+
+func (m *Manager) resolveService(ctx context.Context, tenant, name string) (model.Service, error) {
+	if m.ServiceSpec != nil {
+		spec, ok, err := m.ServiceSpec(ctx, tenant, name)
+		if err != nil {
+			return model.Service{}, err
+		}
+		if !ok {
+			return model.Service{}, store.ErrNotFound
+		}
+		return spec, nil
+	}
+	_, spec, err := m.service(ctx, tenant, name)
+	return spec, err
 }
 
 func (m *Manager) service(ctx context.Context, tenant, name string) (store.Object, model.Service, error) {

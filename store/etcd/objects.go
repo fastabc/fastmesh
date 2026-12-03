@@ -267,16 +267,23 @@ func (s fencedObjectStore) DeleteObjects(ctx context.Context, keys []store.Objec
 	if err != nil {
 		return 0, err
 	}
-	removed := 0
-	for _, key := range keys {
-		err := s.deleteObjectWithToken(ctx, key, token)
-		switch {
-		case err == nil:
-			removed++
-		case errors.Is(err, store.ErrNotFound):
-			continue
-		default:
+	fence := clientv3.Compare(clientv3.LeaseValue(s.leaseKey(token.Name)), "=", token.Token)
+	removed, batch := 0, s.MaxTransactionChanges()
+	for start := 0; start < len(keys); start += batch {
+		end := min(start+batch, len(keys))
+		ops := make([]clientv3.Op, 0, end-start)
+		for _, key := range keys[start:end] {
+			ops = append(ops, clientv3.OpDelete(s.objectKey(storeutil.NormalizeObjectKey(key))))
+		}
+		txn, err := s.client.Txn(ctx).If(fence).Then(ops...).Commit()
+		if err != nil {
 			return removed, err
+		}
+		if !txn.Succeeded {
+			return removed, s.conflictError(ctx, token)
+		}
+		for _, resp := range txn.Responses {
+			removed += int(resp.GetResponseDeleteRange().GetDeleted())
 		}
 	}
 	return removed, nil

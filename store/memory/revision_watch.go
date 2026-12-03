@@ -15,9 +15,18 @@ type revisionWatcher struct {
 	done   chan struct{}
 }
 
+const revisionWatchBuffer = 2048
+
+// DroppedWatchEvents returns how many watch batches or events were dropped due to slow consumers.
+func (s *Store) DroppedWatchEvents() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.droppedWatchEvents
+}
+
 // WatchRevisions implements store.RevisionWatcher.
 func (s *Store) WatchRevisions(ctx context.Context, tenant string, kinds ...string) (<-chan store.RevisionBatch, error) {
-	ch := make(chan store.RevisionBatch, 16)
+	ch := make(chan store.RevisionBatch, revisionWatchBuffer)
 	if ctx.Err() != nil {
 		close(ch)
 		return ch, nil

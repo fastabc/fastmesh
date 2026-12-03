@@ -38,6 +38,9 @@ func peerSVID(ctx context.Context) (spiffeid.ID, *x509.Certificate, error) {
 
 type Admission struct {
 	Objects         store.ObjectStore
+	// NodeObject returns a materialized Node object from the controller's
+	// in-memory index when available, avoiding a quorum read on hot RPCs.
+	NodeObject      func(nodeID string) (store.Object, bool)
 	ContactInterval time.Duration
 	DevInsecure     bool
 	Cell            string
@@ -72,7 +75,15 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 		if err != nil {
 			return node, err
 		}
-		obj, err := s.Objects.GetObject(ctx, storekeys.Node(nodeID))
+		var obj store.Object
+		if s.NodeObject != nil {
+			var ok bool
+			if obj, ok = s.NodeObject(nodeID); !ok {
+				obj, err = s.Objects.GetObject(ctx, storekeys.Node(nodeID))
+			}
+		} else {
+			obj, err = s.Objects.GetObject(ctx, storekeys.Node(nodeID))
+		}
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return node, status.Error(codes.PermissionDenied, "node is not enrolled")

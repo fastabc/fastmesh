@@ -172,14 +172,25 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		if err != nil {
 			return model.Node{}, nil, err
 		}
+		m.notePossibleExpiry(expiresAt)
 		return node, chain, nil
 	}
 	return model.Node{}, nil, store.ErrConflict
 }
 
-// PruneExpired removes expired JoinToken and NodeRegistration records.
+// PruneExpired removes expired JoinToken and NodeRegistration records at most
+// once per PruneInterval (or sooner when a newly created record expires).
 func (m *Manager) PruneExpired(ctx context.Context) error {
 	now := m.clock().UTC()
+	m.pruneMu.Lock()
+	if !m.nextPrune.IsZero() && now.Before(m.nextPrune) {
+		m.pruneMu.Unlock()
+		return nil
+	}
+	m.pruneMu.Unlock()
+
+	interval := m.pruneInterval()
+	earliest := now.Add(interval)
 	tokens, err := m.objects.ListObjects(ctx, model.SystemTenant, KindJoinToken)
 	if err != nil {
 		return err
@@ -189,7 +200,13 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 			return err
 		}
 		stored, err := decodeStored(obj.Data)
-		if err != nil || stored.ExpiresAt.IsZero() || now.Before(stored.ExpiresAt) {
+		if err != nil || stored.ExpiresAt.IsZero() {
+			continue
+		}
+		if now.Before(stored.ExpiresAt) {
+			if stored.ExpiresAt.Before(earliest) {
+				earliest = stored.ExpiresAt
+			}
 			continue
 		}
 		if err := store.DeleteObjectIfVersion(ctx, m.objects, obj.Key, obj.ResourceVersion); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -210,7 +227,13 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 			return err
 		}
 		rec, err := decodeRegistrationRecord(obj.Data)
-		if err != nil || rec.ExpiresAt.IsZero() || now.Before(rec.ExpiresAt) {
+		if err != nil || rec.ExpiresAt.IsZero() {
+			continue
+		}
+		if now.Before(rec.ExpiresAt) {
+			if rec.ExpiresAt.Before(earliest) {
+				earliest = rec.ExpiresAt
+			}
 			continue
 		}
 		if err := store.DeleteObjectIfVersion(ctx, m.objects, obj.Key, obj.ResourceVersion); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -222,5 +245,12 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 			}
 		}
 	}
+	floor := now.Add(min(time.Second, interval))
+	if earliest.Before(floor) {
+		earliest = floor
+	}
+	m.pruneMu.Lock()
+	m.nextPrune = earliest
+	m.pruneMu.Unlock()
 	return nil
 }

@@ -23,7 +23,7 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity
 		if err := ctx.Err(); err != nil {
 			return model.Endpoint{}, err
 		}
-		_, serviceSpec, err := m.service(ctx, session.Tenant, service)
+		serviceSpec, err := m.resolveService(ctx, session.Tenant, service)
 		if err != nil {
 			return model.Endpoint{}, err
 		}
@@ -79,13 +79,15 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity
 		if err != nil {
 			return model.Endpoint{}, err
 		}
-		// A delete can race the separate endpoint write. Never leave a newly
-		// created instance behind after its service has been removed.
-		if _, _, err = m.service(ctx, session.Tenant, service); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				_ = store.DeleteObjectIfVersion(ctx, m.Objects, saved.Key, saved.ResourceVersion)
+		// Only creations can race a concurrent DeleteService view; updates to
+		// existing records use ResourceVersion CAS and fail if deleted.
+		if missing {
+			if _, _, err = m.service(ctx, session.Tenant, service); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					_ = store.DeleteObjectIfVersion(ctx, m.Objects, saved.Key, saved.ResourceVersion)
+				}
+				return model.Endpoint{}, err
 			}
-			return model.Endpoint{}, err
 		}
 		return record.Endpoint, nil
 	}

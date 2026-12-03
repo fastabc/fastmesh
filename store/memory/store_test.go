@@ -102,10 +102,13 @@ func TestRevisionWatchOverflowCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 64; i++ {
+	for i := 0; i < revisionWatchBuffer+64; i++ {
 		if _, err := st.PutObject(ctx, store.Object{Key: store.ObjectKey{Kind: "Service", Name: fmt.Sprint(i)}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if st.DroppedWatchEvents() == 0 {
+		t.Fatal("overflow did not record dropped watch events")
 	}
 	deadline := time.After(5 * time.Second)
 	for {

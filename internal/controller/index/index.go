@@ -3,10 +3,11 @@ package index
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"maps"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/storekeys"
@@ -139,12 +140,15 @@ type TenantView struct {
 	Revision      int64
 	TopologyEpoch uint64
 	Tenant        string
-	objects       map[store.ObjectKey]store.Object
-	grants        map[store.ObjectKey]model.BindGrant
-	groups        map[string]model.WorkloadGroup
-	bindOwners    *BindOwners
-	deadlines     map[store.ObjectKey]time.Time
-	cat           *sharedCatalog
+	// objects holds the topology snapshot as of the start of TopologyEpoch.
+	// Pure lease renewals do not rewrite endpoint objects here; use
+	// EndpointDeadline for current lease expirations and never use View() for CAS.
+	objects    map[store.ObjectKey]store.Object
+	grants     map[store.ObjectKey]model.BindGrant
+	groups     map[string]model.WorkloadGroup
+	bindOwners *BindOwners
+	deadlines  deadlineShards
+	cat        *sharedCatalog
 }
 
 // BindOwners returns the immutable binding ownership index for this revision.
@@ -164,14 +168,35 @@ func (s *TenantView) CanBind(service string, workload spiffeid.ID) bool {
 	return s.bindOwners.CanBind(service, workload)
 }
 
+// ServiceSpec returns the materialized service specification at this view's
+// TopologyEpoch without issuing a quorum store read.
+func (s *TenantView) ServiceSpec(service string) (model.Service, bool) {
+	if s == nil {
+		return model.Service{}, false
+	}
+	obj, ok := s.objects[store.ObjectKey{Tenant: s.Tenant, Kind: model.ServiceKind, Name: service}]
+	if !ok {
+		return model.Service{}, false
+	}
+	var record struct {
+		Spec model.Service `json:"spec"`
+	}
+	if err := json.Unmarshal(obj.Data, &record); err != nil {
+		return model.Service{}, false
+	}
+	if record.Spec.Validate() != nil || record.Spec.Tenant != s.Tenant || record.Spec.Name != service {
+		return model.Service{}, false
+	}
+	return record.Spec, true
+}
+
 // EndpointDeadline returns the active endpoint lease expiration recorded at
 // this view's Revision, if any.
-func (s *TenantView) EndpointDeadline(key store.ObjectKey) (time.Time, bool) {
-	if s == nil || len(s.deadlines) == 0 {
+func (s *TenantView) EndpointDeadline(service string, key store.ObjectKey) (time.Time, bool) {
+	if s == nil {
 		return time.Time{}, false
 	}
-	t, ok := s.deadlines[key]
-	return t, ok
+	return s.deadlines.get(service, key)
 }
 
 // Catalog decodes the tenant catalog once per TopologyEpoch and shares the
@@ -186,7 +211,7 @@ func (s *TenantView) Catalog() (catalog.Catalog, error) {
 			for name, svc := range decoded.Services {
 				for idx, e := range svc.Endpoints {
 					key := storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)
-					if d, ok := s.deadlines[key]; ok {
+					if d, ok := s.deadlines.get(e.Service, key); ok {
 						svc.Endpoints[idx].LeaseExpiresAt = d
 					}
 				}
@@ -198,6 +223,8 @@ func (s *TenantView) Catalog() (catalog.Catalog, error) {
 	return s.cat.decoded, s.cat.err
 }
 
+// View returns a copy of the topology snapshot at the start of TopologyEpoch.
+// It is intended for catalog decoding only, never for store CAS.
 func (s *TenantView) View() store.View {
 	v := store.View{Revision: s.Revision, Objects: map[store.Range][]store.Object{}}
 	for _, r := range catalog.Ranges(s.Tenant) {
@@ -226,6 +253,7 @@ type Index struct {
 	available      bool
 	changed        chan struct{}
 	subscribers    map[string]map[chan struct{}]struct{}
+	resetCount     atomic.Int64
 	Expiry         expiry.Schedule
 }
 
@@ -238,6 +266,24 @@ func New(objects store.RevisionWatcher, viewer store.Viewer) *Index {
 		changed:        make(chan struct{}),
 		subscribers:    map[string]map[chan struct{}]struct{}{},
 	}
+}
+
+// ResetCount returns the number of full index resets completed so far.
+func (i *Index) ResetCount() int64 { return i.resetCount.Load() }
+
+// NodeObject returns a copy of the indexed Node object when the index is
+// available and has materialized nodeID.
+func (i *Index) NodeObject(nodeID string) (store.Object, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.available {
+		return store.Object{}, false
+	}
+	obj, ok := i.nodes[storekeys.Node(nodeID)]
+	if !ok {
+		return store.Object{}, false
+	}
+	return storeutil.CloneObject(obj), true
 }
 
 func (i *Index) nextEpochLocked(tenant string) uint64 {
@@ -256,7 +302,7 @@ func (i *Index) TenantView(ctx context.Context, tenant string) (*TenantView, err
 					Revision:      i.revision,
 					TopologyEpoch: i.nextEpochLocked(tenant),
 					objects:       map[store.ObjectKey]store.Object{},
-					deadlines:     map[store.ObjectKey]time.Time{},
+					deadlines:     deadlineShards{},
 					cat:           &sharedCatalog{},
 				}
 				s.loadGroups()
@@ -344,7 +390,7 @@ func (i *Index) reset(v store.View) {
 					TopologyEpoch: i.nextEpochLocked(obj.Key.Tenant),
 					objects:       map[store.ObjectKey]store.Object{},
 					grants:        map[store.ObjectKey]model.BindGrant{},
-					deadlines:     map[store.ObjectKey]time.Time{},
+					deadlines:     deadlineShards{},
 					cat:           &sharedCatalog{},
 				}
 				next[obj.Key.Tenant] = s
@@ -358,7 +404,12 @@ func (i *Index) reset(v store.View) {
 				}
 			case model.EndpointKind:
 				if rec, err := catalog.DecodeEndpoint(obj); err == nil && rec.RemovedAt.IsZero() {
-					s.deadlines[obj.Key] = rec.Endpoint.LeaseExpiresAt
+					shard := s.deadlines[rec.Endpoint.Service]
+					if shard == nil {
+						shard = map[store.ObjectKey]time.Time{}
+						s.deadlines[rec.Endpoint.Service] = shard
+					}
+					shard[obj.Key] = rec.Endpoint.LeaseExpiresAt
 				}
 			}
 			all = append(all, obj)
@@ -371,6 +422,7 @@ func (i *Index) reset(v store.View) {
 	i.views = next
 	i.revision = v.Revision
 	i.available = true
+	i.resetCount.Add(1)
 	i.Expiry.Reset(all)
 	i.signal()
 	for tenant := range i.subscribers {
@@ -379,12 +431,34 @@ func (i *Index) reset(v store.View) {
 }
 
 func (i *Index) apply(batch store.RevisionBatch) {
+	i.applyAll([]store.RevisionBatch{batch})
+}
+
+func (i *Index) applyAll(batches []store.RevisionBatch) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if batch.Revision <= i.revision {
+	var merged store.RevisionBatch
+	for _, batch := range batches {
+		if batch.Revision <= i.revision || batch.Revision <= merged.Revision {
+			continue
+		}
+		merged.Revision = batch.Revision
+		merged.Events = append(merged.Events, batch.Events...)
+	}
+	if merged.Revision <= i.revision {
 		return
 	}
 	notify := map[string]bool{}
+	i.applyLocked(merged, notify)
+	for tenant := range notify {
+		i.notify(tenant)
+	}
+}
+
+func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
+	if batch.Revision <= i.revision {
+		return
+	}
 	tenantEvents := map[string][]store.Event{}
 	for _, e := range batch.Events {
 		if e.Object.Key.Kind == model.NodeKind {
@@ -435,9 +509,8 @@ func (i *Index) apply(batch store.RevisionBatch) {
 
 		if !topologyChanged {
 			// Pure lease renewal: preserve TopologyEpoch, share decoded Catalog,
-			// objects, grants, and groups, and only update active endpoint deadlines.
-			deadlines := old.deadlines
-			copiedDeadlines := false
+			// objects, grants, groups, and untouched service deadline shards.
+			var updates map[string]map[store.ObjectKey]time.Time
 			for _, e := range events {
 				if e.Object.Key.Kind != model.EndpointKind || e.Type == store.EventDelete {
 					continue
@@ -446,14 +519,15 @@ func (i *Index) apply(batch store.RevisionBatch) {
 				if err != nil || !rec.RemovedAt.IsZero() {
 					continue
 				}
-				if !copiedDeadlines {
-					deadlines = maps.Clone(old.deadlines)
-					if deadlines == nil {
-						deadlines = make(map[store.ObjectKey]time.Time)
-					}
-					copiedDeadlines = true
+				if updates == nil {
+					updates = map[string]map[store.ObjectKey]time.Time{}
 				}
-				deadlines[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
+				shard := updates[rec.Endpoint.Service]
+				if shard == nil {
+					shard = map[store.ObjectKey]time.Time{}
+					updates[rec.Endpoint.Service] = shard
+				}
+				shard[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
 			}
 			i.views[tenant] = &TenantView{
 				Tenant:        tenant,
@@ -463,7 +537,7 @@ func (i *Index) apply(batch store.RevisionBatch) {
 				grants:        old.grants,
 				groups:        old.groups,
 				bindOwners:    old.bindOwners,
-				deadlines:     deadlines,
+				deadlines:     old.deadlines.withUpdates(updates),
 				cat:           old.cat,
 			}
 			continue
@@ -474,22 +548,33 @@ func (i *Index) apply(batch store.RevisionBatch) {
 			Revision:      batch.Revision,
 			TopologyEpoch: i.nextEpochLocked(tenant),
 			objects:       make(map[store.ObjectKey]store.Object),
-			deadlines:     make(map[store.ObjectKey]time.Time),
+			deadlines:     deadlineShards{},
 			cat:           &sharedCatalog{},
 		}
 		if old != nil {
 			s.grants = old.grants
 			s.groups = old.groups
 			s.bindOwners = old.bindOwners
+			s.deadlines = old.deadlines
 			s.objects = make(map[store.ObjectKey]store.Object, len(old.objects)+len(events))
 			for key, obj := range old.objects {
 				s.objects[key] = obj
 			}
-			if len(old.deadlines) > 0 {
-				s.deadlines = maps.Clone(old.deadlines)
-			}
 		}
 		grantsCopied := false
+		var deadlineUpdates map[string]map[store.ObjectKey]time.Time
+		var deadlineDeletes map[string][]store.ObjectKey
+		recordDelete := func(prev store.Object) {
+			if prev.Key.Kind != model.EndpointKind || len(prev.Data) == 0 {
+				return
+			}
+			if rec, err := catalog.DecodeEndpoint(prev); err == nil && rec.Endpoint.Service != "" {
+				if deadlineDeletes == nil {
+					deadlineDeletes = map[string][]store.ObjectKey{}
+				}
+				deadlineDeletes[rec.Endpoint.Service] = append(deadlineDeletes[rec.Endpoint.Service], prev.Key)
+			}
+		}
 		for _, e := range events {
 			if e.Object.Key.Kind == model.BindGrantKind {
 				if !grantsCopied {
@@ -508,22 +593,31 @@ func (i *Index) apply(batch store.RevisionBatch) {
 				}
 			}
 			if e.Type == store.EventDelete {
+				prev := s.objects[e.Object.Key]
 				delete(s.objects, e.Object.Key)
-				if e.Object.Key.Kind == model.EndpointKind {
-					delete(s.deadlines, e.Object.Key)
-				}
+				recordDelete(prev)
 			} else {
+				prev := s.objects[e.Object.Key]
 				cloned := storeutil.CloneObject(e.Object)
 				s.objects[e.Object.Key] = cloned
 				if e.Object.Key.Kind == model.EndpointKind {
 					if rec, err := catalog.DecodeEndpoint(cloned); err == nil && rec.RemovedAt.IsZero() {
-						s.deadlines[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
+						if deadlineUpdates == nil {
+							deadlineUpdates = map[string]map[store.ObjectKey]time.Time{}
+						}
+						shard := deadlineUpdates[rec.Endpoint.Service]
+						if shard == nil {
+							shard = map[store.ObjectKey]time.Time{}
+							deadlineUpdates[rec.Endpoint.Service] = shard
+						}
+						shard[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
 					} else {
-						delete(s.deadlines, e.Object.Key)
+						recordDelete(prev)
 					}
 				}
 			}
 		}
+		s.deadlines = s.deadlines.withChanges(deadlineUpdates, deadlineDeletes)
 		groupsUpdated := s.groups == nil || groupChanged(events, tenant)
 		if groupsUpdated {
 			s.loadGroups()
@@ -537,9 +631,6 @@ func (i *Index) apply(batch store.RevisionBatch) {
 
 	i.revision = batch.Revision
 	i.Expiry.Apply(batch.Events)
-	for tenant := range notify {
-		i.notify(tenant)
-	}
 }
 
 func (i *Index) invalidate() { i.mu.Lock(); i.available = false; i.signal(); i.mu.Unlock() }
@@ -580,7 +671,10 @@ func (i *Index) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
+const maxBatchesPerApply = 64
+
 func (i *Index) consume(ctx context.Context, batches <-chan store.RevisionBatch) error {
+	pending := make([]store.RevisionBatch, 0, maxBatchesPerApply)
 	for {
 		select {
 		case <-ctx.Done():
@@ -589,7 +683,21 @@ func (i *Index) consume(ctx context.Context, batches <-chan store.RevisionBatch)
 			if !ok {
 				return errors.New("index: revision watch closed")
 			}
-			i.apply(batch)
+			pending = append(pending[:0], batch)
+		drain:
+			for len(pending) < maxBatchesPerApply {
+				select {
+				case next, ok := <-batches:
+					if !ok {
+						i.applyAll(pending)
+						return errors.New("index: revision watch closed")
+					}
+					pending = append(pending, next)
+				default:
+					break drain
+				}
+			}
+			i.applyAll(pending)
 		}
 	}
 }

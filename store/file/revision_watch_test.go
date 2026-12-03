@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,16 +27,21 @@ func TestRevisionWatchConformance(t *testing.T) {
 }
 func TestRevisionWatchOverflowCloses(t *testing.T) {
 	st := revisionBackend(t)
+	st.syncFile = func(*os.File) error { return nil }
+	st.syncDirectory = func(string) error { return nil }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	batches, err := st.WatchRevisions(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 64; i++ {
+	for i := 0; i < revisionWatchBuffer+64; i++ {
 		if _, err := st.PutObject(ctx, store.Object{Key: store.ObjectKey{Kind: "Service", Name: fmt.Sprint(i)}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if st.DroppedWatchEvents() == 0 {
+		t.Fatal("overflow did not record dropped watch events")
 	}
 	deadline := time.After(5 * time.Second)
 	for {
