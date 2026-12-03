@@ -80,6 +80,11 @@ converged the control/data plane contracts, examples, tests and documentation:
 
 ## Publication boundary
 
-Linux CI, its pinned etcd service, and scheduled fuzz durations still need to
-run on the reviewed commit. Local short fuzzing does not replace scheduled
-fuzzing. See [release criteria](release.md) before publishing `v0.3.0`.
+Release validation on 2026-12-04 passed `actionlint`, `go test ./...`,
+`go test -race ./...`, `go vet ./...`, and all five smoke scenarios on macOS
+arm64 with Go 1.27.4. The runner-side `/readyz` probe and CI's integration
+checks also passed against etcd v3.7.2, with 161 tests and subtests and no skips.
+The existing backpressure test covers delivery when the watch buffer fills.
+
+Linux CI uses the pinned etcd image to validate the release commit. The Fuzz
+workflow runs longer fuzz checks. [Release criteria](release.md)

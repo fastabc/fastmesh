@@ -3,7 +3,6 @@ package etcd
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"testing"
 	"time"
 
@@ -18,32 +17,6 @@ func revisionBackend(t *testing.T) *Store { t.Helper(); return openEtcd(t) }
 func TestRevisionWatchConformance(t *testing.T) {
 	storetest.RunRevisionWatchConformance(t, func(t *testing.T) store.RevisionWatcher { return revisionBackend(t) })
 }
-func TestRevisionWatchOverflowCloses(t *testing.T) {
-	st := revisionBackend(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	batches, err := st.WatchRevisions(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 64; i++ {
-		if _, err := st.PutObject(ctx, store.Object{Key: store.ObjectKey{Kind: "Service", Name: fmt.Sprint(i)}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	deadline := time.After(5 * time.Second)
-	for {
-		select {
-		case _, ok := <-batches:
-			if !ok {
-				return
-			}
-		case <-deadline:
-			t.Fatal("overflow did not close watch")
-		}
-	}
-}
-
 func watchPut(t *testing.T, revision int64, kind, name string) *clientv3.Event {
 	t.Helper()
 	data, err := json.Marshal(storedObject{Data: []byte(name)})

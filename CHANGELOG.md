@@ -1,13 +1,15 @@
 # Changelog
 
-## v0.3.0 — pending release
+## v0.3.0 — 2026-12-03
 
-Store transaction boundaries, control-plane scalability, managed enrollment security, and dataplane availability improvements:
+Production hardening, declarative control-plane APIs, bilingual documentation, and scalability improvements over `v0.2.0`:
 
+- **Declarative APIs & developer experience**: Added declarative `Controller.Apply` (atomic diffing with `WorkloadGroup` / provider-group expansion and reference validation), unified `Controller.ExplainAccess` diagnostics, `node.Open` / `node.ServeGRPC` with unified `node.Option` helpers, `devmesh.Start` for single-process local clusters, and `fastmesh.Version()` backed by `runtime/debug.ReadBuildInfo`.
 - **Store & transaction boundaries**: Added `store.TransactionLimiter` and `store.ErrTransactionTooLarge`, etcd `MaxTxnOps-1` precheck, safety-ordered batched commits (`Controller.commitChanges`), batched fenced `DeleteObjects`, and blocking backpressure on etcd `WatchRevisions` (with larger buffers and `DroppedWatchEvents()` on memory/file stores).
-- **Control-plane scalability**: Sharded per-service copy-on-write endpoint deadlines in `index`, coalesced watch batch application, throttled `PruneExpired` scans, in-memory `ServiceSpec` / `NodeObject` hot-path reads, O(1) per-tenant `plancache` epoch eviction, 1-second quantized plan clock with cached signatures, and heartbeat skipping of NACKed versions while preserving reauthorization.
+- **Control-plane scalability**: Sharded per-service copy-on-write endpoint deadlines in `index`, coalesced watch batch application, throttled `PruneExpired` scans, in-memory `ServiceSpec` / `NodeObject` hot-path reads, single full signed discovery stream convergence, O(1) per-tenant `plancache` epoch eviction, 1-second quantized plan clock with cached signatures, and heartbeat skipping of NACKed versions while preserving reauthorization.
 - **Security & API contracts**: Managed enrollment renewal (`node.RenewEnrollment`) rotates local P-256 keys with crash-safe `PendingKey` replay, CAS `PreviousEnrollmentKey` bounded by prior leaf `NotAfter`, and trust bundle overlap verification (`AllowBundleReplacement`); `DeleteService` cascades `BindGrant` and `ServiceAccess`; `Bootstrap.Register` returns `tenant` for fast-fail mismatch detection; `Controller.Apply` validates declared group and port references; shared-token concurrent joins use jittered CAS backoff.
-- **Dataplane & lifecycle**: Transient `Accept` error backoff on inbound listeners, circuit-aware `usable` / `needsDrainFallback` draining fallback with O(1) outbound endpoint admission, `Listener.Close` preserving `SetServing(false)`, asynchronous controller lease renewal decoupled from reconciliation, and `fastmesh.Version()` backed by `runtime/debug.ReadBuildInfo`.
+- **Dataplane & lifecycle**: Single atomic `ExecutionState` capture, zero-copy resource cache, transient `Accept` error backoff on inbound listeners, circuit-aware `usable` / `needsDrainFallback` draining fallback with O(1) outbound endpoint admission, `Listener.Close` preserving `SetServing(false)`, and asynchronous controller lease renewal decoupled from reconciliation.
+- **Examples, testing & documentation**: Rewrote the five-scenario example matrix (`quickstart`, `app-config`, `microservices`, `managed-enrollment`, `observability`), migrated the isolated smoke suite to pure Go (`test/smoke`), added documentation link/stale-term guard tests (`test/release`), and shipped bilingual English/Chinese documentation across the cookbook and all examples.
 
 ## v0.2.0
 

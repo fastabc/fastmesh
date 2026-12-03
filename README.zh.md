@@ -5,7 +5,7 @@
 FastMesh 是可嵌入 Go 应用的通信 SDK，提供经过 SPIFFE 身份认证的 TCP、HTTP 和 gRPC。
 Controller 下发签名的发现与授权计划；业务流量在 Node 之间直连。
 
-当前准备发布 **v0.3.0**，只提供一个计划协议：`fastmesh.plan.v1`。
+当前发布版本为 **v0.3.0**，只提供一个计划协议：`fastmesh.plan.v1`。
 以当前源码为准，Go 工具链版本见 [go.mod](go.mod)，运行时可通过 `fastmesh.Version()` 查询 SDK 版本。
 
 ## 架构与适用范围

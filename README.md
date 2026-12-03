@@ -6,7 +6,7 @@ FastMesh is an embeddable Go SDK for authenticated TCP, HTTP and gRPC between
 services. Controllers distribute signed authorization and discovery plans;
 application traffic travels directly between Nodes.
 
-The next release is **v0.3.0**, with one plan contract: `fastmesh.plan.v1`.
+The current release is **v0.3.0**, with one plan contract: `fastmesh.plan.v1`.
 This checkout is the source of truth. Use the Go toolchain declared in [go.mod](go.mod),
 and inspect the linked SDK version at runtime with `fastmesh.Version()`.
 

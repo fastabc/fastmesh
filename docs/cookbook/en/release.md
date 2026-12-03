@@ -1,4 +1,4 @@
-# v0.3.0 release preparation
+# v0.3.0 release notes
 
 [English](release.md) · [中文](../zh/release.md)
 

@@ -18,6 +18,7 @@ jobs:
       - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b
         with:
           version: "36.2"
+          repo-token: ${{ github.token }}
       - run: go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
       - run: go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
       - run: go generate ./api/...
@@ -37,22 +38,22 @@ jobs:
           ETCD_ADVERTISE_CLIENT_URLS: http://127.0.0.1:2379
         ports:
           - 2379:2379
-        options: >-
-          --health-cmd "/usr/local/bin/etcdctl endpoint health"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
+      - name: Wait for etcd readiness
+        run: |
+          curl --fail --silent --show-error --retry 20 --retry-connrefused \
+            --retry-delay 2 --retry-max-time 45 --max-time 5 \
+            "http://${FASTMESH_ETCD_ENDPOINTS}/readyz"
       - name: Run real etcd integration tests
         run: |
           test -n "$FASTMESH_ETCD_ENDPOINTS"
           go test -json -race -count=1 -timeout=180s ./store/etcd ./controller ./controller/enrollment > etcd-tests.json
       - name: Require executed integration tests
-        if: always()
+        if: always() && hashFiles('etcd-tests.json') != ''
         run: |
           python3 - <<'PY'
           import json
@@ -73,7 +74,7 @@ jobs:
           print(f"{len(passed)} tests/subtests passed against real etcd; no skips")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && hashFiles('etcd-tests.json') != ''
         with:
           name: etcd-test-results
           path: etcd-tests.json
@@ -83,23 +84,28 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GOWORK: "off"
-      GOBIN: ${{ runner.temp }}/tools
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
       - name: Build scanners with the project toolchain
+        env:
+          GOBIN: ${{ runner.temp }}/tools
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.6.0
           go install golang.org/x/tools/cmd/deadcode@v0.52.0
       - name: Scan reachable vulnerabilities
+        env:
+          GOBIN: ${{ runner.temp }}/tools
         run: |
           set -o pipefail
           "$GOBIN/govulncheck" ./... | tee govulncheck.txt
       - name: Report unreachable functions
         if: always()
         continue-on-error: true
+        env:
+          GOBIN: ${{ runner.temp }}/tools
         run: |
           "$GOBIN/deadcode" -test ./... > deadcode.txt
           cat deadcode.txt

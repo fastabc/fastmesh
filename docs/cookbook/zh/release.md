@@ -1,4 +1,4 @@
-# v0.3.0 发布准备
+# v0.3.0 发布说明
 
 [English](../en/release.md) · [中文](release.md)
 

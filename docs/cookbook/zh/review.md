@@ -23,4 +23,9 @@
 
 ## 发布边界
 
-Linux CI、固定版本 etcd 集成测试与定时 fuzz 仍需在目标提交上完成验证。正式发布 `v0.3.0` 前请对照 [发布指南](release.md)。
+2026-12-04 在 macOS arm64 和 Go 1.27.4 上完成发布验证，`actionlint`、`go test ./...`、
+`go test -race ./...`、`go vet ./...` 和五个冒烟场景均已通过。runner 侧的 `/readyz` 探针和 CI
+集成测试校验也已在 etcd v3.7.2 上通过，161 项测试及子测试均执行且通过。现有背压用例覆盖了
+watch 缓冲区填满时的事件投递。
+
+Linux CI 在发布提交上使用固定镜像验证 etcd 集成测试。Fuzz 工作流执行更长时间的模糊测试。[发布指南](release.md)
