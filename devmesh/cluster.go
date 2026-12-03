@@ -163,7 +163,7 @@ func start(ctx context.Context, rootDir string, ownRootDir bool) (*Cluster, erro
 	for !ctrl.Active() {
 		select {
 		case err := <-c.serveDone:
-			return nil, fmt.Errorf("devmesh controller exited early: %w", err)
+			return nil, fmt.Errorf("devmesh: controller exited early: %w", err)
 		case <-ctx.Done():
 			_ = c.Close()
 			return nil, ctx.Err()

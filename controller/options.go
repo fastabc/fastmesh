@@ -5,7 +5,9 @@ import (
 	"google.golang.org/grpc"
 )
 
-// WithDiscovery configures the embedded Discovery service.
+// WithDiscovery configures the embedded Discovery service. Authorize, Watch,
+// and Builder hooks are invoked by Controller's discovery wrappers for custom
+// authorization or extension TypeURLs.
 func WithDiscovery(cfg discovery.Config) Option {
 	return func(c *Config) {
 		if cfg.Authorize != nil {

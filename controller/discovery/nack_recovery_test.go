@@ -8,8 +8,8 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	rpcstatus "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
@@ -45,7 +45,7 @@ func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
 				NotAfter:      time.Now().Add(time.Minute),
 			}
 			p.TopologyHash = catalog.ComputeTopologyHash(p)
-			res, err := planwire.PackPlan(p)
+			res, err := fixture.PackPlan(p)
 			return Artifact{Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{res}}, err
 		}),
 	})

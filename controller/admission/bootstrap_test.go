@@ -18,14 +18,14 @@ func TestRegistrationRetryPreservesControllerRegion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Bootstrap{Tokens: tokens, DevInsecure: true, Cell: "east", CellLabelKey: "deployment-cell", ControllerAddrs: []string{"east"}}
+	s := &Bootstrap{Tokens: tokens, DevInsecure: true, Cell: "east", CellLabelKey: "deployment-cell", ControllerAddresses: func() []string { return []string{"east"} }}
 	req := &dv.RegisterRequest{JoinToken: token.Raw, RequestId: "0123456789abcdef0123456789abcdef"}
 	first, err := s.Register(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := *s
-	other.Cell, other.ControllerAddrs = "west", []string{"west"}
+	other.Cell, other.ControllerAddresses = "west", func() []string { return []string{"west"} }
 	if _, err := other.Register(ctx, req); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("cross-cell retry redirected existing registration: %v", err)
 	}

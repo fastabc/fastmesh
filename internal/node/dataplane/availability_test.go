@@ -13,7 +13,7 @@ import (
 
 func TestWaitServicePublicationExpiryAndCooldown(t *testing.T) {
 	r := New(nil, time.Second)
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan error, 1)

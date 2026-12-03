@@ -25,7 +25,7 @@ func BenchmarkAuthorization(b *testing.B) {
 					in.Allow[rules-1].Source = peer
 					p.Inbound = append(p.Inbound, in)
 				}
-				ref := ServiceRef{Service: fmt.Sprint("s", services-1), Port: "api"}
+				ref := model.ServiceRef{Service: fmt.Sprint("s", services-1), Port: "api"}
 				b.ReportAllocs()
 				b.ResetTimer()
 				for range b.N {
@@ -59,7 +59,7 @@ type revocationRecorder struct {
 	first, last time.Time
 }
 
-func (o *revocationRecorder) ConnRevoked(model.Direction, ServiceRef, spiffeid.ID) {
+func (o *revocationRecorder) ConnRevoked(model.Direction, model.ServiceRef, spiffeid.ID) {
 	if o.first.IsZero() {
 		o.first = time.Now()
 	}
@@ -129,7 +129,7 @@ func BenchmarkRuntimeAuthorization(b *testing.B) {
 					in.Allow[rules-1].Source = peer
 					p.Inbound = append(p.Inbound, in)
 				}
-				ref := ServiceRef{Service: fmt.Sprint("s", services-1), Port: "api"}
+				ref := model.ServiceRef{Service: fmt.Sprint("s", services-1), Port: "api"}
 				r := New(nil, time.Second)
 				r.plan.Store(p, p)
 				b.ReportAllocs()

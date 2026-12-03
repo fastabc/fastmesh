@@ -3,7 +3,10 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,8 +71,15 @@ func New(cfg Config, options ...Option) (*Node, error) {
 			return nil, err
 		}
 	}
+	if cfg.JoinToken == "" && cfg.JoinTokenFile != "" {
+		raw, err := os.ReadFile(cfg.JoinTokenFile)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("node: read join token file: %w", err)
+		}
+		cfg.JoinToken = strings.TrimSpace(string(raw))
+	}
 	if cfg.Identity == nil || len(cfg.ControllerAddrs) == 0 || len(cfg.AllowedControllerIDs) == 0 || cfg.StateDir == "" || !model.ExactName(cfg.Tenant) {
-		return nil, errors.New("mesh node: identity, controllers, controller allowlist, state directory and tenant required")
+		return nil, errors.New("node: identity, controllers, controller allowlist, state directory and tenant required")
 	}
 	if cfg.ConnectTimeout <= 0 {
 		cfg.ConnectTimeout = 5 * time.Second
@@ -85,15 +95,15 @@ func New(cfg Config, options ...Option) (*Node, error) {
 	}
 	listen, err := netip.ParseAddrPort(cfg.ListenAddress)
 	if err != nil {
-		return nil, errors.New("mesh node: listen address must be an IP and port")
+		return nil, errors.New("node: listen address must be an IP and port")
 	}
 	if cfg.AdvertiseAddress == "" && (listen.Addr().IsUnspecified() || listen.Addr().IsMulticast()) {
-		return nil, errors.New("mesh node: wildcard listener requires a concrete advertise address")
+		return nil, errors.New("node: wildcard listener requires a concrete advertise address")
 	}
 	if cfg.AdvertiseAddress != "" {
 		a, err := netip.ParseAddrPort(cfg.AdvertiseAddress)
 		if err != nil || a.Addr().IsUnspecified() || a.Addr().IsMulticast() {
-			return nil, errors.New("mesh node: advertise address must be a concrete IP and port")
+			return nil, errors.New("node: advertise address must be a concrete IP and port")
 		}
 	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())

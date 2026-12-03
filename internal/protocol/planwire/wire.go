@@ -9,7 +9,6 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
-	"google.golang.org/protobuf/types/known/anypb"
 )
 
 // Header is the authenticated plan header on the wire.
@@ -97,20 +96,6 @@ func PackCachedBody(p model.Plan, topologyJSON []byte) ([]byte, error) {
 	body = append(body, topologyJSON...)
 	body = append(body, '}')
 	return body, nil
-}
-
-func PackPlan(p model.Plan) (*discoveryv1.Resource, error) {
-	if !p.Valid() || p.TopologyHash == "" {
-		return nil, model.ErrInvalid
-	}
-	body, err := json.Marshal(FromPlan(p))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > model.MaxPlanBodyBytes {
-		return nil, model.ErrPlanTooLarge
-	}
-	return &discoveryv1.Resource{Name: p.NodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}, nil
 }
 
 // DecodePlanBody must only receive bytes already authenticated by the caller.

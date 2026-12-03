@@ -71,7 +71,7 @@ func TestRuntimeIdentityExpiryRenewalAndRevocation(t *testing.T) {
 		_ = server.Shutdown(stop)
 	}()
 	installPlan(t, server, serverPlan)
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	lis, err := server.Listen(ctx, ref, "127.0.0.1:0", false)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestRuntimeHTTPRulesFailClosedAtRawListener(t *testing.T) {
 	p.Inbound[0].Allow[0].L7 = &model.HTTPMatch{Method: "GET", Path: "/allowed"}
 	r := New(testX509Source(serverIdentity), time.Second)
 	installPlan(t, r, p)
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	if _, err := r.Listen(context.Background(), ref, "127.0.0.1:0", false); !errors.Is(err, model.ErrDenied) {
 		t.Fatalf("L7 service bound as raw: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestRuntimeShutdownBoundsExistingAndPendingConnections(t *testing.T) {
 	for _, ready := range []bool{false, true} {
 		local, peer := net.Pipe()
 		defer peer.Close()
-		c := &Conn{conn: local, runtime: r, ref: ServiceRef{Service: "payments", Port: "api"}, peer: clientID, ready: ready}
+		c := &Conn{conn: local, runtime: r, ref: model.ServiceRef{Service: "payments", Port: "api"}, peer: clientID, ready: ready}
 		if err := r.admit(c); err != nil {
 			t.Fatal(err)
 		}

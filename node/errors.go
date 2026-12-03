@@ -17,7 +17,7 @@ var (
 	ErrServiceUnavailable = model.ErrServiceUnavailable
 	ErrNoEndpoints        = model.ErrNoEndpoints
 	ErrCircuitOpen        = breaker.ErrOpen
-	ErrProtocolMismatch   = errors.New("mesh: service protocol mismatch")
+	ErrProtocolMismatch   = errors.New("node: service protocol mismatch")
 )
 
 // Reason returns a bounded diagnostic vocabulary, suitable for metric labels.

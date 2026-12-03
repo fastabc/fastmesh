@@ -48,48 +48,45 @@ func (c *Controller) PutServiceAccess(ctx context.Context, access model.ServiceA
 	return putCatalogSpec(ctx, c.objects, access.Tenant, model.ServiceAccessKind, access.Name, access)
 }
 
+// DeleteService atomically removes the Service and all Endpoint records
+// belonging to it within a single fenced store transaction.
 func (c *Controller) DeleteService(ctx context.Context, tenant, name string) error {
 	if !model.ExactName(tenant) || !model.ExactName(name) {
 		return model.ErrInvalid
 	}
-	if err := c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name}); err != nil {
-		return err
+	viewer, ok := c.storeViewer()
+	if !ok {
+		return store.ErrViewUnsupported
 	}
-	objects, listErr := c.objects.ListObjects(ctx, tenant, model.EndpointKind)
-	if listErr != nil {
-		return listErr
+	ranges := []store.Range{
+		{Tenant: tenant, Kind: model.ServiceKind},
+		{Tenant: tenant, Kind: model.EndpointKind},
 	}
-	for _, obj := range objects {
-		if !belongsToService(obj, tenant, name) {
-			continue
-		}
-		if deleteErr := deleteObjectIfMatches(ctx, c.objects, obj.Key, obj.ResourceVersion, func(latest store.Object) bool {
-			return belongsToService(latest, tenant, name)
-		}); deleteErr != nil {
-			return deleteErr
-		}
-	}
-	return nil
-}
-
-func belongsToService(obj store.Object, tenant, service string) bool {
-	if obj.Key.Tenant != tenant {
-		return false
-	}
-	var record catalog.EndpointRecord
-	return json.Unmarshal(obj.Data, &record) == nil && record.Endpoint.Service == service
-}
-
-func deleteObjectIfMatches(
-	ctx context.Context,
-	objects store.ObjectStore,
-	key store.ObjectKey,
-	version int64,
-	match func(store.Object) bool,
-) error {
+	targetKey := store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name}
 	for range 8 {
-		err := store.DeleteObjectIfVersion(ctx, objects, key, version)
-		if err == nil || errors.Is(err, store.ErrNotFound) {
+		view, err := viewer.View(ctx, ranges)
+		if err != nil {
+			return err
+		}
+		var changes []store.ObjectChange
+		var found bool
+		for _, obj := range view.Objects[ranges[0]] {
+			if obj.Key == targetKey {
+				changes = append(changes, store.ObjectChange{Object: obj, Delete: true})
+				found = true
+				break
+			}
+		}
+		if !found {
+			return store.ErrNotFound
+		}
+		for _, obj := range view.Objects[ranges[1]] {
+			if belongsToService(obj, tenant, name) {
+				changes = append(changes, store.ObjectChange{Object: obj, Delete: true})
+			}
+		}
+		err = store.ApplyObjects(ctx, c.objects, changes)
+		if err == nil {
 			return nil
 		}
 		if !errors.Is(err, store.ErrConflict) {
@@ -98,19 +95,16 @@ func deleteObjectIfMatches(
 		if _, fenced := store.LeaderHint(err); fenced {
 			return err
 		}
-		latest, getErr := objects.GetObject(ctx, key)
-		if errors.Is(getErr, store.ErrNotFound) {
-			return nil
-		}
-		if getErr != nil {
-			return getErr
-		}
-		if !match(latest) {
-			return nil
-		}
-		version = latest.ResourceVersion
 	}
 	return store.ErrConflict
+}
+
+func belongsToService(obj store.Object, tenant, service string) bool {
+	if obj.Key.Tenant != tenant {
+		return false
+	}
+	var record catalog.EndpointRecord
+	return json.Unmarshal(obj.Data, &record) == nil && record.Endpoint.Service == service
 }
 
 func (c *Controller) DeleteBindGrant(ctx context.Context, tenant, name string) error {

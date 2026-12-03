@@ -15,7 +15,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
 )
 
-func (r *Runtime) Listen(ctx context.Context, ref ServiceRef, address string, httpMode bool) (*Listener, error) {
+func (r *Runtime) Listen(ctx context.Context, ref model.ServiceRef, address string, httpMode bool) (*Listener, error) {
 	state := r.state()
 	ci := state.inboundEntry(ref)
 	if !state.fresh(time.Now()) || ci == nil || ci.service == nil || (ci.service.RequiresL7 && !httpMode) || (httpMode && ci.service.Port.Protocol != "http" && ci.service.Port.Protocol != "grpc") {
@@ -51,7 +51,7 @@ const MaxPendingHandshakes = 128
 type Listener struct {
 	listener         net.Listener
 	runtime          *Runtime
-	ref              ServiceRef
+	ref              model.ServiceRef
 	httpMode         bool
 	config           *tls.Config
 	ctx              context.Context
@@ -201,6 +201,6 @@ drained:
 	return nil
 }
 
-func (l *Listener) Service() ServiceRef { return l.ref }
-func (l *Listener) Addr() net.Addr      { return l.listener.Addr() }
-func (l *Listener) PendingCount() int   { l.mu.Lock(); defer l.mu.Unlock(); return len(l.pending) }
+func (l *Listener) Service() model.ServiceRef { return l.ref }
+func (l *Listener) Addr() net.Addr            { return l.listener.Addr() }
+func (l *Listener) PendingCount() int         { l.mu.Lock(); defer l.mu.Unlock(); return len(l.pending) }

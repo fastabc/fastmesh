@@ -22,7 +22,7 @@ func PeerContext(ctx context.Context, c net.Conn) context.Context {
 	return context.WithValue(ctx, peerContextKey{}, id)
 }
 
-func (r *Runtime) HTTPHandler(ref ServiceRef, next http.Handler) http.Handler {
+func (r *Runtime) HTTPHandler(ref model.ServiceRef, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		id, ok := PeerFromContext(req.Context())
 		state := r.state()
@@ -64,7 +64,7 @@ func PeerFromContext(ctx context.Context) (spiffeid.ID, bool) {
 type AuthInfo struct {
 	credentials.CommonAuthInfo
 	ID      spiffeid.ID
-	Service ServiceRef
+	Service model.ServiceRef
 }
 
 func (AuthInfo) AuthType() string { return "fastmesh" }

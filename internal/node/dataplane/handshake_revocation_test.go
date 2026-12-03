@@ -19,7 +19,7 @@ type handshakeObserver struct {
 	rejected chan struct{}
 }
 
-func (o *handshakeObserver) ConnDenied(model.Direction, ServiceRef, spiffeid.ID, string) {
+func (o *handshakeObserver) ConnDenied(model.Direction, model.ServiceRef, spiffeid.ID, string) {
 	close(o.rejected)
 }
 
@@ -34,7 +34,7 @@ func TestRevocationBetweenTLSAuthorizationAndHandshakeCompletion(t *testing.T) {
 	observer := &handshakeObserver{rejected: make(chan struct{})}
 	runtime.SetObserver(observer)
 	installPlan(t, runtime, plan)
-	lis, err := runtime.Listen(ctx, ServiceRef{Service: "payments", Port: "api"}, "127.0.0.1:0", false)
+	lis, err := runtime.Listen(ctx, model.ServiceRef{Service: "payments", Port: "api"}, "127.0.0.1:0", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestRevocationBetweenTLSAuthorizationAndHandshakeCompletion(t *testing.T) {
 	}
 }
 
-func (*handshakeObserver) PlanApplied(int64, time.Time, bool)                   {}
-func (*handshakeObserver) ConnRevoked(model.Direction, ServiceRef, spiffeid.ID) {}
-func (*handshakeObserver) DialFailed(ServiceRef, netip.AddrPort, error)         {}
-func (*handshakeObserver) ControlContact(string, error)                         {}
+func (*handshakeObserver) PlanApplied(int64, time.Time, bool)                         {}
+func (*handshakeObserver) ConnRevoked(model.Direction, model.ServiceRef, spiffeid.ID) {}
+func (*handshakeObserver) DialFailed(model.ServiceRef, netip.AddrPort, error)         {}
+func (*handshakeObserver) ControlContact(string, error)                               {}

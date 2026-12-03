@@ -42,7 +42,7 @@ func TestAllowedInboundRequiresHTTPForL7(t *testing.T) {
 	in := &p.Inbound[0]
 	in.RequiresL7 = true
 	in.Allow[0].L7 = &model.HTTPMatch{Method: "GET", Path: "/allowed"}
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	if AllowedInbound(&p, ref, id, false, nil) {
 		t.Fatal("L7 rule admitted raw connection")
 	}

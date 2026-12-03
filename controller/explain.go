@@ -81,6 +81,9 @@ func (c *Controller) ExplainAccess(ctx context.Context, req ExplainRequest) (Acc
 }
 
 func (c *Controller) storeViewer() (store.Viewer, bool) {
+	if c.viewer != nil {
+		return c.viewer, true
+	}
 	if c.cfg.Objects != nil {
 		if v, ok := c.cfg.Objects.(store.Viewer); ok {
 			return v, true

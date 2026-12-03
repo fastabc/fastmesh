@@ -12,11 +12,11 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
 )
 
-func (r *Runtime) Dial(ctx context.Context, ref ServiceRef) (net.Conn, error) {
+func (r *Runtime) Dial(ctx context.Context, ref model.ServiceRef) (net.Conn, error) {
 	return r.DialPlan(ctx, ref, r.CurrentPlan())
 }
 
-func (r *Runtime) DialPlan(ctx context.Context, ref ServiceRef, p *model.Plan) (net.Conn, error) {
+func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.Plan) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

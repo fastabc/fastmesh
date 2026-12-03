@@ -32,13 +32,13 @@ type VerifyOptions struct {
 // ParseCertChain decodes a non-empty DER certificate chain.
 func ParseCertChain(raw [][]byte) ([]*x509.Certificate, error) {
 	if len(raw) == 0 {
-		return nil, errors.New("missing certificate chain")
+		return nil, errors.New("spiffe: missing certificate chain")
 	}
 	certs := make([]*x509.Certificate, 0, len(raw))
 	for _, der := range raw {
 		cert, err := x509.ParseCertificate(der)
 		if err != nil {
-			return nil, fmt.Errorf("parse certificate: %w", err)
+			return nil, fmt.Errorf("spiffe: parse certificate: %w", err)
 		}
 		certs = append(certs, cert)
 	}

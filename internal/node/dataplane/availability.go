@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"time"
+
+	"github.com/fastabc/fastmesh/model"
 )
 
 // signalAvailability requires mu. It wakes waiters without retaining events.
@@ -11,7 +13,7 @@ func (r *Runtime) signalAvailability() { close(r.changed); r.changed = make(chan
 func (r *Runtime) notifyAvailability() { r.mu.Lock(); r.signalAvailability(); r.mu.Unlock() }
 
 // WaitService observes a local selectable endpoint; it does not test peer health.
-func (r *Runtime) WaitService(ctx context.Context, ref ServiceRef) error {
+func (r *Runtime) WaitService(ctx context.Context, ref model.ServiceRef) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -63,7 +63,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	response := func(p model.Plan) *discoveryv1.DiscoveryResponse {
 		t.Helper()
 		p.TopologyHash = catalog.ComputeTopologyHash(p)
-		resource, err := planwire.PackPlan(p)
+		resource, err := fixture.PackPlan(p)
 		if err != nil {
 			t.Fatal(err)
 		}

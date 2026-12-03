@@ -2,6 +2,9 @@ package workloadapi
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	gospiffex509bundle "github.com/spiffe/go-spiffe/v2/bundle/x509bundle"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	gospiffex509svid "github.com/spiffe/go-spiffe/v2/svid/x509svid"
 )
@@ -152,6 +156,74 @@ func TestSVIDFromGoSpiffe(t *testing.T) {
 	}
 	if svid.Key == nil {
 		t.Fatal("SVID Key is nil")
+	}
+}
+
+func TestSVIDFromGoSpiffeWithBundle(t *testing.T) {
+	t.Parallel()
+
+	material := mustMaterial(t, "spiffe://example.org/example/controller/a")
+	gosvid, err := gospiffex509svid.Parse(material.CertChainPEM, material.KeyPEM)
+	if err != nil {
+		t.Fatalf("go-spiffe Parse: %v", err)
+	}
+	td := spiffeid.RequireTrustDomainFromString("example.org")
+	bundle, err := gospiffex509bundle.Parse(td, material.BundlePEM)
+	if err != nil {
+		t.Fatalf("x509bundle.Parse: %v", err)
+	}
+	svid, err := SVIDFromGoSpiffeWithBundle(gosvid, gospiffex509bundle.NewSet(bundle), td)
+	if err != nil {
+		t.Fatalf("SVIDFromGoSpiffeWithBundle: %v", err)
+	}
+	if len(svid.Bundle) != 1 {
+		t.Fatalf("Bundle len=%d, want 1", len(svid.Bundle))
+	}
+}
+
+func TestParsePrivateKeyPEM(t *testing.T) {
+	t.Parallel()
+
+	// PKCS#1 RSA
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs1 := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)})
+	if _, err := ParsePrivateKeyPEM(pkcs1); err != nil {
+		t.Fatalf("PKCS#1 RSA: %v", err)
+	}
+
+	// SEC1 EC
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecDER, err := x509.MarshalECPrivateKey(ecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec1 := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: ecDER})
+	if _, err := ParsePrivateKeyPEM(sec1); err != nil {
+		t.Fatalf("SEC1 EC: %v", err)
+	}
+
+	// PKCS#8 Ed25519
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edDER, err := x509.MarshalPKCS8PrivateKey(edKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8 := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: edDER})
+	if _, err := ParsePrivateKeyPEM(pkcs8); err != nil {
+		t.Fatalf("PKCS#8 Ed25519: %v", err)
+	}
+
+	if _, err := ParsePrivateKeyPEM([]byte("not pem")); !errors.Is(err, ErrInvalidKeyPEM) {
+		t.Fatalf("invalid pem err=%v, want ErrInvalidKeyPEM", err)
 	}
 }
 

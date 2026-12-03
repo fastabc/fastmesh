@@ -15,7 +15,7 @@ import (
 
 func TestCanceledDialDoesNotOpenCircuits(t *testing.T) {
 	r := New(nil, time.Second)
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	e := model.Endpoint{Service: ref.Service, Port: ref.Port, Address: netip.MustParseAddrPort("127.0.0.1:1"), Serving: true, LeaseExpiresAt: time.Now().Add(time.Minute)}
 	p := &model.Plan{NotAfter: time.Now().Add(time.Minute), Outbound: []model.OutboundService{{Service: ref.Service, Port: model.ServicePort{Name: ref.Port}, Endpoints: []model.Endpoint{e}}}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -35,7 +35,7 @@ type blockingRevocationObserver struct {
 	entered, release chan struct{}
 }
 
-func (o *blockingRevocationObserver) ConnRevoked(model.Direction, ServiceRef, spiffeid.ID) {
+func (o *blockingRevocationObserver) ConnRevoked(model.Direction, model.ServiceRef, spiffeid.ID) {
 	select {
 	case o.entered <- struct{}{}:
 	default:
@@ -109,7 +109,7 @@ func TestDialCancellationDuringHandshakeAndEndpointTimeout(t *testing.T) {
 				r.timeout = time.Second
 			}
 			done := make(chan error, 1)
-			go func() { _, err := r.DialPlan(ctx, ServiceRef{Service: e.Service, Port: e.Port}, p); done <- err }()
+			go func() { _, err := r.DialPlan(ctx, model.ServiceRef{Service: e.Service, Port: e.Port}, p); done <- err }()
 			var conn net.Conn
 			select {
 			case conn = <-accepted:

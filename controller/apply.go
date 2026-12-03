@@ -50,7 +50,7 @@ type AllowRule struct {
 
 // Apply idempotently reconciles the tenant's catalog to match spec, validating
 // every object before writing, computing a minimal diff, and committing all
-// changes in a single atomic transaction when supported by the backing store.
+// changes in a single atomic transaction.
 func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 	if err := c.requireLeader(); err != nil {
 		return err
@@ -69,13 +69,13 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			g.Tenant = tenant
 		}
 		if g.Tenant != tenant {
-			return fmt.Errorf("apply: group %q tenant mismatch: %w", g.Name, model.ErrInvalid)
+			return fmt.Errorf("controller: apply: group %q tenant mismatch: %w", g.Name, model.ErrInvalid)
 		}
 		if err := g.Validate(); err != nil {
-			return fmt.Errorf("apply: invalid group %q: %w", g.Name, err)
+			return fmt.Errorf("controller: apply: invalid group %q: %w", g.Name, err)
 		}
 		if _, dup := desiredGroups[g.Name]; dup {
-			return fmt.Errorf("apply: duplicate group %q: %w", g.Name, model.ErrInvalid)
+			return fmt.Errorf("controller: apply: duplicate group %q: %w", g.Name, model.ErrInvalid)
 		}
 		desiredGroups[g.Name] = g
 	}
@@ -92,10 +92,10 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			RequiresL7: svcSpec.RequiresL7,
 		}
 		if err := svc.Validate(); err != nil {
-			return fmt.Errorf("apply: invalid service %q: %w", svcSpec.Name, err)
+			return fmt.Errorf("controller: apply: invalid service %q: %w", svcSpec.Name, err)
 		}
 		if _, dup := desiredServices[svc.Name]; dup {
-			return fmt.Errorf("apply: duplicate service %q: %w", svc.Name, model.ErrInvalid)
+			return fmt.Errorf("controller: apply: duplicate service %q: %w", svc.Name, model.ErrInvalid)
 		}
 		desiredServices[svc.Name] = svc
 
@@ -108,7 +108,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 				Workload: principal,
 			}
 			if err := grant.Validate(); err != nil {
-				return fmt.Errorf("apply: service %q grant %q: %w", svc.Name, grantName, err)
+				return fmt.Errorf("controller: apply: service %q grant %q: %w", svc.Name, grantName, err)
 			}
 			desiredGrants[grantName] = grant
 			return nil
@@ -117,7 +117,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		for i, provider := range svcSpec.Providers {
 			principal, err := parseProvider(provider)
 			if err != nil {
-				return fmt.Errorf("apply: service %q provider[%d]: %w", svc.Name, i, err)
+				return fmt.Errorf("controller: apply: service %q provider[%d]: %w", svc.Name, i, err)
 			}
 			if err := addGrant(principal); err != nil {
 				return err
@@ -126,7 +126,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		for i, group := range svcSpec.ProviderGroups {
 			principal, err := parsePrincipal("", group)
 			if err != nil {
-				return fmt.Errorf("apply: service %q provider_groups[%d]: %w", svc.Name, i, err)
+				return fmt.Errorf("controller: apply: service %q provider_groups[%d]: %w", svc.Name, i, err)
 			}
 			if err := addGrant(principal); err != nil {
 				return err
@@ -136,7 +136,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		for i, rule := range svcSpec.Allow {
 			principal, err := parsePrincipal(rule.From, rule.Group)
 			if err != nil {
-				return fmt.Errorf("apply: service %q allow[%d]: %w", svc.Name, i, err)
+				return fmt.Errorf("controller: apply: service %q allow[%d]: %w", svc.Name, i, err)
 			}
 			var l7 *model.HTTPMatch
 			if rule.Method != "" || rule.Path != "" || len(rule.Methods) > 0 || rule.PathPrefix != "" {
@@ -171,10 +171,10 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 				L7:      l7,
 			}
 			if err := acc.Validate(); err != nil {
-				return fmt.Errorf("apply: service %q allow %q: %w", svc.Name, accessName, err)
+				return fmt.Errorf("controller: apply: service %q allow %q: %w", svc.Name, accessName, err)
 			}
 			if _, dup := desiredAccess[accessName]; dup {
-				return fmt.Errorf("apply: duplicate allow rule %q: %w", accessName, model.ErrInvalid)
+				return fmt.Errorf("controller: apply: duplicate allow rule %q: %w", accessName, model.ErrInvalid)
 			}
 			desiredAccess[accessName] = acc
 		}
@@ -185,14 +185,11 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		return err
 	}
 
-	if viewer, ok := c.storeViewer(); ok {
-		err = c.applyAtomic(ctx, viewer, tenant, desiredBytes)
-		if err == nil || !errors.Is(err, store.ErrTransactionUnsupported) {
-			return err
-		}
+	viewer, ok := c.storeViewer()
+	if !ok {
+		return store.ErrViewUnsupported
 	}
-
-	return c.applySequential(ctx, tenant, desiredGroups, desiredServices, desiredGrants, desiredAccess)
+	return c.applyAtomic(ctx, viewer, tenant, desiredBytes)
 }
 
 func marshalDesiredCatalog(
@@ -322,69 +319,6 @@ func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenan
 		}
 	}
 	return store.ErrConflict
-}
-
-func (c *Controller) applySequential(
-	ctx context.Context,
-	tenant string,
-	desiredGroups map[string]model.WorkloadGroup,
-	desiredServices map[string]model.Service,
-	desiredGrants map[string]model.BindGrant,
-	desiredAccess map[string]model.ServiceAccess,
-) error {
-	// Write all validated objects first so active traffic is never disrupted
-	// before new replacements are in place.
-	for _, g := range desiredGroups {
-		if err := c.PutWorkloadGroup(ctx, g); err != nil {
-			return err
-		}
-	}
-	for _, svc := range desiredServices {
-		if err := c.PutService(ctx, svc); err != nil {
-			return err
-		}
-	}
-	for _, grant := range desiredGrants {
-		if err := c.PutBindGrant(ctx, grant); err != nil {
-			return err
-		}
-	}
-	for _, acc := range desiredAccess {
-		if err := c.PutServiceAccess(ctx, acc); err != nil {
-			return err
-		}
-	}
-
-	// Prune stale objects of managed kinds in this tenant.
-	if err := c.pruneKind(ctx, tenant, model.ServiceAccessKind, func(name string) bool { _, ok := desiredAccess[name]; return ok }, c.DeleteServiceAccess); err != nil {
-		return err
-	}
-	if err := c.pruneKind(ctx, tenant, model.BindGrantKind, func(name string) bool { _, ok := desiredGrants[name]; return ok }, c.DeleteBindGrant); err != nil {
-		return err
-	}
-	if err := c.pruneKind(ctx, tenant, model.ServiceKind, func(name string) bool { _, ok := desiredServices[name]; return ok }, c.DeleteService); err != nil {
-		return err
-	}
-	if err := c.pruneKind(ctx, tenant, model.WorkloadGroupKind, func(name string) bool { _, ok := desiredGroups[name]; return ok }, c.DeleteWorkloadGroup); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (c *Controller) pruneKind(ctx context.Context, tenant, kind string, keep func(string) bool, del func(context.Context, string, string) error) error {
-	objs, err := c.objects.ListObjects(ctx, tenant, kind)
-	if err != nil {
-		return err
-	}
-	for _, obj := range objs {
-		if obj.Key.Tenant != tenant || obj.Key.Kind != kind || keep(obj.Key.Name) {
-			continue
-		}
-		if err := del(ctx, tenant, obj.Key.Name); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-	}
-	return nil
 }
 
 func deterministicName(service, kind string, parts ...string) string {

@@ -15,7 +15,7 @@ func Fresh(p *model.Plan) bool {
 	return time.Now().Before(p.NotAfter)
 }
 
-func Inbound(p *model.Plan, ref ServiceRef) *model.InboundService {
+func Inbound(p *model.Plan, ref model.ServiceRef) *model.InboundService {
 	if p != nil {
 		for i := range p.Inbound {
 			in := &p.Inbound[i]
@@ -27,14 +27,14 @@ func Inbound(p *model.Plan, ref ServiceRef) *model.InboundService {
 	return nil
 }
 
-func AllowedInbound(p *model.Plan, ref ServiceRef, peer spiffeid.ID, httpMode bool, request *http.Request) bool {
+func AllowedInbound(p *model.Plan, ref model.ServiceRef, peer spiffeid.ID, httpMode bool, request *http.Request) bool {
 	if request == nil {
 		return allowedInbound(Inbound(p, ref), peer, httpMode, false, "", "")
 	}
 	return allowedInbound(Inbound(p, ref), peer, httpMode, true, request.Method, request.URL.Path)
 }
 
-func (r *Runtime) AllowedInbound(p *model.Plan, ref ServiceRef, peer spiffeid.ID, httpMode bool, request *http.Request) bool {
+func (r *Runtime) AllowedInbound(p *model.Plan, ref model.ServiceRef, peer spiffeid.ID, httpMode bool, request *http.Request) bool {
 	if request == nil {
 		return r.AllowedInboundMethodPath(p, ref, peer, httpMode, false, "", "")
 	}
@@ -42,7 +42,7 @@ func (r *Runtime) AllowedInbound(p *model.Plan, ref ServiceRef, peer spiffeid.ID
 }
 
 // AllowedInboundMethodPath checks inbound authorization without allocating an http.Request.
-func (r *Runtime) AllowedInboundMethodPath(p *model.Plan, ref ServiceRef, peer spiffeid.ID, httpMode, hasRequest bool, method, path string) bool {
+func (r *Runtime) AllowedInboundMethodPath(p *model.Plan, ref model.ServiceRef, peer spiffeid.ID, httpMode, hasRequest bool, method, path string) bool {
 	if ci, handled := r.lookupCompiledInbound(p, ref); handled {
 		return allowedCompiledInbound(ci, peer, httpMode, hasRequest, method, path)
 	}

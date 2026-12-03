@@ -90,6 +90,39 @@ func (c *Controller) removeNodeEndpoints(ctx context.Context, n model.Node) erro
 	}
 	return nil
 }
+
+func deleteObjectIfMatches(
+	ctx context.Context,
+	objects store.ObjectStore,
+	key store.ObjectKey,
+	version int64,
+	match func(store.Object) bool,
+) error {
+	for range 8 {
+		err := store.DeleteObjectIfVersion(ctx, objects, key, version)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		if _, fenced := store.LeaderHint(err); fenced {
+			return err
+		}
+		latest, getErr := objects.GetObject(ctx, key)
+		if errors.Is(getErr, store.ErrNotFound) {
+			return nil
+		}
+		if getErr != nil {
+			return getErr
+		}
+		if !match(latest) {
+			return nil
+		}
+		version = latest.ResourceVersion
+	}
+	return store.ErrConflict
+}
 func (c *Controller) expireNode(ctx context.Context, obj store.Object) error {
 	var n model.Node
 	if err := json.Unmarshal(obj.Data, &n); err != nil {

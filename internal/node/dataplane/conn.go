@@ -49,7 +49,7 @@ func (r *Runtime) admit(c *Conn) error {
 type Conn struct {
 	conn                      net.Conn
 	runtime                   *Runtime
-	ref                       ServiceRef
+	ref                       model.ServiceRef
 	peer                      spiffeid.ID
 	outbound, httpMode, ready bool
 	endpoint                  model.Endpoint
@@ -85,7 +85,7 @@ func PeerID(conn net.Conn) (spiffeid.ID, bool) {
 	return c.peer, true
 }
 
-func (c *Conn) Service() ServiceRef                { return c.ref }
+func (c *Conn) Service() model.ServiceRef          { return c.ref }
 func (c *Conn) Outbound() bool                     { return c.outbound }
 func (c *Conn) Read(b []byte) (int, error)         { return c.conn.Read(b) }
 func (c *Conn) Write(b []byte) (int, error)        { return c.conn.Write(b) }

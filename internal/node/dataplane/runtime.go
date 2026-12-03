@@ -11,9 +11,6 @@ import (
 	"github.com/fastabc/fastmesh/node/breaker"
 )
 
-// ServiceRef names one port in the node's tenant-scoped service catalog.
-type ServiceRef = model.ServiceRef
-
 type Runtime struct {
 	recipient    model.NodeIdentity
 	observer     atomic.Pointer[Observer]

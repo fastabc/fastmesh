@@ -24,7 +24,6 @@ type Bootstrap struct {
 	DevInsecure         bool
 	Cell, TrustDomain   string
 	CellLabelKey        string
-	ControllerAddrs     []string
 	ControllerAddresses func() []string
 	Now                 func() time.Time
 	AuthorizeWrite      func() error
@@ -95,7 +94,7 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 	if node.ManagedLabels[label] != s.Cell {
 		return nil, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller cell")
 	}
-	addrs := s.ControllerAddrs
+	var addrs []string
 	if s.ControllerAddresses != nil {
 		addrs = s.ControllerAddresses()
 	}

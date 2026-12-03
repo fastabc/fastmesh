@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -133,4 +135,48 @@ func TestHTTPClientAllocatesTransportOnDemand(t *testing.T) {
 		t.Fatalf("HTTPAuto transport = (h1=%v, h2=%v), want both non-nil", autoTr.h1 != nil, autoTr.h2 != nil)
 	}
 	autoClient.CloseIdleConnections()
+}
+
+func TestNewReadsJoinTokenFile(t *testing.T) {
+	t.Parallel()
+
+	identity, _, _ := lifecycleIdentities(t)
+	tokenPath := filepath.Join(t.TempDir(), "join.token")
+	if err := os.WriteFile(tokenPath, []byte("  secret-token-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := New(Config{Identity: identity, Tenant: "default"},
+		WithController("127.0.0.1:9000", "spiffe://example.test/controller"),
+		WithStateDir(t.TempDir()),
+		WithJoinTokenFile(tokenPath),
+		WithTrustDomain("custom.example.test"),
+	)
+	if err != nil {
+		t.Fatalf("New with JoinTokenFile: %v", err)
+	}
+	defer n.Close()
+	if n.cfg.JoinToken != "secret-token-value" {
+		t.Fatalf("JoinToken = %q, want %q", n.cfg.JoinToken, "secret-token-value")
+	}
+	if n.cfg.TrustDomain != "custom.example.test" {
+		t.Fatalf("TrustDomain = %q, want %q", n.cfg.TrustDomain, "custom.example.test")
+	}
+
+	// Missing token file is tolerated so restarts after deleting one-time token files still succeed.
+	n2, err := New(Config{
+		Identity:             identity,
+		ControllerAddrs:      []string{"127.0.0.1:9000"},
+		AllowedControllerIDs: []string{"spiffe://example.test/controller"},
+		Tenant:               "default",
+		StateDir:             t.TempDir(),
+		JoinTokenFile:        filepath.Join(t.TempDir(), "does-not-exist.token"),
+	})
+	if err != nil {
+		t.Fatalf("New with missing JoinTokenFile: %v", err)
+	}
+	defer n2.Close()
+	if n2.cfg.JoinToken != "" {
+		t.Fatalf("JoinToken = %q, want empty", n2.cfg.JoinToken)
+	}
 }

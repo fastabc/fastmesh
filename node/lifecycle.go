@@ -22,7 +22,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	n.mu.Lock()
 	if n.closed || n.started {
 		n.mu.Unlock()
-		return errors.New("mesh node: already started or closed")
+		return errors.New("node: already started or closed")
 	}
 	st, openErr := state.Open(n.cfg.StateDir)
 	if openErr != nil {
@@ -136,7 +136,7 @@ func (n *Node) openControllers(addrs []string, opts []grpc.DialOption) ([]*grpc.
 func (n *Node) enroll(ctx context.Context, workload spiffeid.ID, opts []grpc.DialOption) error {
 	var err error
 	if n.cfg.JoinToken == "" {
-		return errors.New("mesh node: join token required for first enrollment")
+		return errors.New("node: join token required for first enrollment")
 	}
 	requestID, err := n.state.EnrollmentRequestID(n.cfg.JoinToken, workload.String())
 	if err != nil {

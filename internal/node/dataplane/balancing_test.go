@@ -26,7 +26,7 @@ func TestP2CBalancesActiveConnectionsAndFiltersCandidates(t *testing.T) {
 		_ = server.Shutdown(ctx)
 	})
 	installPlan(t, server, sp)
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	endpoints := make([]model.Endpoint, 2)
 	for n := range endpoints {
 		lis, err := server.Listen(ctx, ref, "127.0.0.1:0", false)

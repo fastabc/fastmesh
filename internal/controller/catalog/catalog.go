@@ -280,14 +280,6 @@ func (c Catalog) members(p model.Principal) []spiffeid.ID {
 	}
 	return c.Groups[p.Group].Members
 }
-func (c Catalog) matches(p model.Principal, workload string) bool {
-	for _, id := range c.members(p) {
-		if id.String() == workload {
-			return true
-		}
-	}
-	return false
-}
 
 type canonicalPlanForHash struct {
 	TypeURL       string                  `json:"wire_type,omitempty"`

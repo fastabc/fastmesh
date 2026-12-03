@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
@@ -31,7 +32,7 @@ func TestSaturatedHandshakeCompletionCannotBeEvicted(t *testing.T) {
 	for range 100 {
 		l := &Listener{runtime: r}
 		local, remote := net.Pipe()
-		c := &Conn{conn: local, runtime: r, ref: ServiceRef{Service: "payments", Port: "api"}}
+		c := &Conn{conn: local, runtime: r, ref: model.ServiceRef{Service: "payments", Port: "api"}}
 		if err := r.admit(c); err != nil {
 			t.Fatal(err)
 		}

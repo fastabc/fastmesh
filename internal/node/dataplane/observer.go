@@ -13,9 +13,9 @@ import (
 // for concurrent control, dial and listener callbacks.
 type Observer interface {
 	PlanApplied(rev int64, notAfter time.Time, topologyChanged bool)
-	ConnDenied(dir model.Direction, svc ServiceRef, peer spiffeid.ID, reason string)
-	ConnRevoked(dir model.Direction, svc ServiceRef, peer spiffeid.ID)
-	DialFailed(svc ServiceRef, endpoint netip.AddrPort, err error)
+	ConnDenied(dir model.Direction, svc model.ServiceRef, peer spiffeid.ID, reason string)
+	ConnRevoked(dir model.Direction, svc model.ServiceRef, peer spiffeid.ID)
+	DialFailed(svc model.ServiceRef, endpoint netip.AddrPort, err error)
 	ControlContact(addr string, err error)
 }
 

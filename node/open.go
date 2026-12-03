@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"time"
 
@@ -29,22 +28,6 @@ func WithController(addr, allowedControllerID string) Option {
 			c.AllowedControllerIDs = append(c.AllowedControllerIDs, allowedControllerID)
 		}
 		c.ControllerAddrs = append(c.ControllerAddrs, addr)
-		return nil
-	}
-}
-
-// WithControllerAddrs appends controller dial addresses.
-func WithControllerAddrs(addrs ...string) Option {
-	return func(c *Config) error {
-		c.ControllerAddrs = append(c.ControllerAddrs, addrs...)
-		return nil
-	}
-}
-
-// WithAllowedControllerIDs appends expected controller SPIFFE IDs.
-func WithAllowedControllerIDs(ids ...string) Option {
-	return func(c *Config) error {
-		c.AllowedControllerIDs = append(c.AllowedControllerIDs, ids...)
 		return nil
 	}
 }
@@ -121,7 +104,7 @@ func WithTimeouts(connect, dial, drain time.Duration) Option {
 // and join token files are read automatically. Call Close when finished.
 func Open(ctx context.Context, identity spiffe.Source, opts ...Option) (*Node, error) {
 	if identity == nil {
-		return nil, errors.New("mesh node: identity source required")
+		return nil, errors.New("node: identity source required")
 	}
 	cfg := Config{
 		Identity: identity,
@@ -144,13 +127,6 @@ func Open(ctx context.Context, identity spiffe.Source, opts ...Option) (*Node, e
 			return nil, spiffe.ErrInvalidSVID
 		}
 		cfg.TrustDomain = svid.ID.TrustDomain().String()
-	}
-	if cfg.JoinToken == "" && cfg.JoinTokenFile != "" {
-		raw, err := os.ReadFile(cfg.JoinTokenFile)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		cfg.JoinToken = strings.TrimSpace(string(raw))
 	}
 	n, err := New(cfg)
 	if err != nil {

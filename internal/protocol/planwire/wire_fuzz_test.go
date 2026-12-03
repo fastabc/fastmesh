@@ -24,7 +24,7 @@ func fuzzPlan() model.Plan {
 }
 
 func FuzzDecodePlan(f *testing.F) {
-	seed, err := PackPlan(fuzzPlan())
+	seed, err := packPlan(fuzzPlan())
 	if err != nil {
 		f.Fatal(err)
 	}

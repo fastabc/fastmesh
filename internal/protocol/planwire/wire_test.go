@@ -7,11 +7,26 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 )
+
+func packPlan(p model.Plan) (*discoveryv1.Resource, error) {
+	if !p.Valid() || p.TopologyHash == "" {
+		return nil, model.ErrInvalid
+	}
+	body, err := json.Marshal(FromPlan(p))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > model.MaxPlanBodyBytes {
+		return nil, model.ErrPlanTooLarge
+	}
+	return &discoveryv1.Resource{Name: p.NodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}, nil
+}
 
 func TestPlanRoundTripAndEnvelopeBinding(t *testing.T) {
 	p := fuzzPlan()
-	resource, err := PackPlan(p)
+	resource, err := packPlan(p)
 	if err != nil {
 		t.Fatal(err)
 	}

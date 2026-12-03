@@ -25,7 +25,7 @@ func TestPlanConnectionsFollowOwnersRatherThanEndpointTopology(t *testing.T) {
 		_ = server.Shutdown(ctx)
 	})
 	installPlan(t, server, sp)
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	lis, err := server.Listen(ctx, ref, "127.0.0.1:0", false)
 	if err != nil {
 		t.Fatal(err)

@@ -63,6 +63,7 @@ type Controller struct {
 	cfg               Config
 	addressesMu       sync.RWMutex
 	objects           store.ObjectStore
+	viewer            store.Viewer
 	elector           *election.Elector
 	ownsElection      bool
 	admission         *admission.Admission
@@ -123,7 +124,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	if cfg.Cache.MaxEntries < 0 || cfg.Cache.MaxPending < 0 || cfg.Cache.Parallelism < 0 || cfg.Cache.MaxTopologyBytes < 0 {
 		return nil, errors.New("controller: cache limits must be nonnegative")
 	}
-	c := &Controller{cfg: cfg, elector: cfg.Elector, ownsElection: cfg.Elector == nil}
+	c := &Controller{cfg: cfg, viewer: viewer, elector: cfg.Elector, ownsElection: cfg.Elector == nil}
 	c.plans.MaxEntries, c.plans.MaxPending, c.plans.Parallelism = cfg.Cache.MaxEntries, cfg.Cache.MaxPending, cfg.Cache.Parallelism
 	c.plans.MaxTopologyBytes = cfg.Cache.MaxTopologyBytes
 	c.compileObserver, _ = cfg.discovery.Metrics.(compileObserver)

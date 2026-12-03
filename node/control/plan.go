@@ -32,7 +32,7 @@ type PlanApplier struct {
 
 func NewPlanApplier(cfg PlanApplierConfig) (*PlanApplier, error) {
 	if cfg.Pipeline == nil || cfg.Verifier == nil || cfg.HighWater == nil || cfg.Recipient.NodeID == "" || !model.ExactName(cfg.Recipient.Tenant) || cfg.Recipient.Workload.IsZero() {
-		return nil, errors.New("mesh: incomplete plan applier configuration")
+		return nil, errors.New("control: incomplete plan applier configuration")
 	}
 	return &PlanApplier{cfg: cfg}, nil
 }
@@ -53,7 +53,7 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if typeURL != model.PlanTypeURL || len(resources) != 1 || signature == nil || resources[0].GetResource().GetTypeUrl() != typeURL {
-		return errors.New("mesh: missing signed plan envelope")
+		return errors.New("control: missing signed plan envelope")
 	}
 	highWater, err := a.cfg.HighWater()
 	if err != nil {
@@ -80,7 +80,7 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 		return err
 	}
 	if revision != p.TopologyHash {
-		return errors.New("mesh: envelope revision mismatch")
+		return errors.New("control: envelope revision mismatch")
 	}
 	sig.Value = append([]byte(nil), sig.Value...)
 	sig.CertChain = spiffe.CloneCertChain(sig.CertChain)

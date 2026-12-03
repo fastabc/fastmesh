@@ -173,3 +173,76 @@ func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string,
 		return c.CanBind(tenant, service, workload), nil
 	}
 }
+
+type txCountingStore struct {
+	*memory.Store
+	applyCalls int
+	failNext   error
+}
+
+func (s *txCountingStore) ApplyObjects(ctx context.Context, changes []store.ObjectChange) error {
+	s.applyCalls++
+	if s.failNext != nil {
+		err := s.failNext
+		s.failNext = nil
+		return err
+	}
+	return s.Store.ApplyObjects(ctx, changes)
+}
+
+func TestDeleteServiceAtomicRemovesEndpointsInSingleTransaction(t *testing.T) {
+	ctx := context.Background()
+	backing := &txCountingStore{Store: memory.New()}
+	c := &Controller{objects: backing, viewer: backing}
+	owner := spiffeid.RequireFromString("spiffe://test/payments")
+	session := model.NodeIdentity{Tenant: "acme", NodeID: "payments", Workload: owner}
+	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "payments", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
+		t.Fatal(err)
+	}
+	m := endpoint.Manager{Objects: backing.Store, CanBind: testCanBindFromViewer(backing.Store)}
+	for _, id := range []string{"ep-1", "ep-2", "ep-3"} {
+		if _, err := m.Register(ctx, session, endpoint.Registration{
+			Service: "payments", Port: "api", InstanceID: id, Generation: 1,
+			Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Leader fence failure must leave both the Service and all Endpoints intact (no partial delete).
+	backing.failNext = &store.NotLeaderError{Hint: "other-leader"}
+	err := c.DeleteService(ctx, "acme", "payments")
+	if !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("fenced DeleteService err=%v want store.ErrConflict", err)
+	}
+	if hint, ok := store.LeaderHint(err); !ok || hint != "other-leader" {
+		t.Fatalf("fenced DeleteService leader hint=(%q, %v), want (other-leader, true)", hint, ok)
+	}
+	if backing.applyCalls != 1 {
+		t.Fatalf("fenced DeleteService retried unexpectedly: applyCalls=%d", backing.applyCalls)
+	}
+	if _, err := backing.GetObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}); err != nil {
+		t.Fatalf("fenced DeleteService removed Service: %v", err)
+	}
+	if eps, err := backing.ListObjects(ctx, "acme", model.EndpointKind); err != nil || len(eps) != 3 {
+		t.Fatalf("fenced DeleteService endpoints=%d err=%v, want 3", len(eps), err)
+	}
+
+	// Successful DeleteService must remove the Service and all 3 Endpoints in a single transaction.
+	backing.applyCalls = 0
+	if err := c.DeleteService(ctx, "acme", "payments"); err != nil {
+		t.Fatalf("DeleteService: %v", err)
+	}
+	if backing.applyCalls != 1 {
+		t.Fatalf("DeleteService applyCalls=%d, want 1 atomic transaction", backing.applyCalls)
+	}
+	if _, err := backing.GetObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("Service still present after DeleteService: %v", err)
+	}
+	if eps, err := backing.ListObjects(ctx, "acme", model.EndpointKind); err != nil || len(eps) != 0 {
+		t.Fatalf("Endpoints remaining after DeleteService=%d err=%v, want 0", len(eps), err)
+	}
+}

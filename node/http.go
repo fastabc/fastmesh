@@ -39,7 +39,7 @@ func WithHTTPVersion(v HTTPVersion) HTTPClientOption {
 // authorization. Close the returned listener to unpublish the endpoint.
 func (n *Node) ServeHTTP(ctx context.Context, service ServiceRef, handler http.Handler) (*Listener, error) {
 	if handler == nil {
-		return nil, errors.New("mesh node: HTTP handler required")
+		return nil, errors.New("node: HTTP handler required")
 	}
 	l, err := n.listen(ctx, service, true)
 	if err != nil {

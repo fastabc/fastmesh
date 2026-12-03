@@ -11,6 +11,7 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -43,7 +44,7 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 			builds.Add(1)
 			p := model.Plan{Tenant: "default", NodeID: r.Session.Identity.NodeID, Workload: r.Session.Identity.Workload, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 			p.TopologyHash = catalog.ComputeTopologyHash(p)
-			res, err := planwire.PackPlan(p)
+			res, err := fixture.PackPlan(p)
 			return Artifact{Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{res}}, err
 		}),
 	})

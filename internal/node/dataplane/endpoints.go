@@ -63,8 +63,8 @@ func (r *Runtime) Circuit(e model.Endpoint) *breaker.Breaker {
 
 // DialableCounts snapshots map ownership under the lock, then checks each
 // breaker's own synchronized state without blocking admission/reconciliation.
-func (r *Runtime) DialableCounts(p *model.Plan, now time.Time) map[ServiceRef]int {
-	out := map[ServiceRef]int{}
+func (r *Runtime) DialableCounts(p *model.Plan, now time.Time) map[model.ServiceRef]int {
+	out := map[model.ServiceRef]int{}
 	if p == nil || !now.Before(p.NotAfter) {
 		return out
 	}
@@ -72,7 +72,7 @@ func (r *Runtime) DialableCounts(p *model.Plan, now time.Time) map[ServiceRef]in
 	circuits := maps.Clone(r.circuits)
 	r.mu.Unlock()
 	for _, service := range p.Outbound {
-		ref := ServiceRef{Service: service.Service, Port: service.Port.Name}
+		ref := model.ServiceRef{Service: service.Service, Port: service.Port.Name}
 		allTerminating := allTerminating(service.Endpoints)
 		for _, e := range service.Endpoints {
 			if !now.Before(e.LeaseExpiresAt) || (!e.Serving || e.Terminating && !allTerminating) {

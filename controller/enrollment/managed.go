@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto"
 	"crypto/x509"
-	"encoding/json"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
@@ -25,26 +24,6 @@ type ManagedIdentity struct {
 	NodeName   string `json:"node_name"`
 	WorkloadID string `json:"workload_id"`
 	Cell       string `json:"cell,omitempty"`
-}
-
-// UnmarshalJSON accepts legacy persisted records that stored cell under "region".
-func (m *ManagedIdentity) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		NodeName   string `json:"node_name"`
-		WorkloadID string `json:"workload_id"`
-		Cell       string `json:"cell,omitempty"`
-		LegacyCell string `json:"region,omitempty"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	m.NodeName = raw.NodeName
-	m.WorkloadID = raw.WorkloadID
-	m.Cell = raw.Cell
-	if m.Cell == "" {
-		m.Cell = raw.LegacyCell
-	}
-	return nil
 }
 
 // CreateManaged issues an expiring token restricted to one registered public key

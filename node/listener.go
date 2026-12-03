@@ -46,7 +46,7 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 	}
 	if _, ok := n.bindings[ref]; ok {
 		n.mu.Unlock()
-		return nil, errors.New("mesh node: service already bound")
+		return nil, errors.New("node: service already bound")
 	}
 	// Reserve the service while registration is in progress.
 	n.bindings[ref] = nil

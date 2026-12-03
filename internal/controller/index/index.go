@@ -51,9 +51,11 @@ func (g *groupBindIndex) matches(service string, workload spiffeid.ID) bool {
 
 // BindOwners is an immutable per-revision binding index shared across endpoint
 // lease renewals without re-decoding the catalog or converting SPIFFE IDs to strings.
+// When expanded membership exceeds maxExpandedBindEntries, BindOwners uses the
+// compact grouped index to bound memory usage.
 type BindOwners struct {
 	expanded map[string]map[spiffeid.ID]struct{}
-	fallback *groupBindIndex
+	grouped  *groupBindIndex
 }
 
 // CanBind reports whether workload is permitted to bind service at this revision.
@@ -65,7 +67,7 @@ func (b *BindOwners) CanBind(service string, workload spiffeid.ID) bool {
 		_, ok := b.expanded[service][workload]
 		return ok
 	}
-	return b.fallback.matches(service, workload)
+	return b.grouped.matches(service, workload)
 }
 
 func buildBindOwners(grants map[store.ObjectKey]model.BindGrant, groups map[string]model.WorkloadGroup) *BindOwners {
@@ -126,7 +128,7 @@ func buildBindOwners(grants map[store.ObjectKey]model.BindGrant, groups map[stri
 			fb.groups[g.Service][g.Workload.Group] = struct{}{}
 		}
 	}
-	return &BindOwners{fallback: fb}
+	return &BindOwners{grouped: fb}
 }
 
 // TenantView is an immutable per-tenant snapshot of the control-plane index.

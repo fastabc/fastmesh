@@ -38,7 +38,7 @@ func TestRuntimeHTTPPrefixRejectsTraversal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ref := ServiceRef{Service: "payments", Port: "api"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
 	lis, err := r.Listen(context.Background(), ref, "127.0.0.1:0", true)
 	if err != nil {
 		t.Fatal(err)
