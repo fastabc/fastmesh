@@ -28,33 +28,34 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 		return nil, model.ErrServiceUnavailable
 	}
 	endpoints := out.Endpoints
+	now := time.Now()
 	var last error = model.ErrNoEndpoints
-	candidates := make([]dialCandidate, 0, len(endpoints))
-	fallback := make([]dialCandidate, 0)
+	r.mu.Lock()
+	circuits := make(map[endpointKey]*breaker.Breaker, len(endpoints))
 	for _, endpoint := range endpoints {
-		if !time.Now().Before(endpoint.LeaseExpiresAt) || !endpoint.Serving {
-			continue
-		}
-		r.mu.Lock()
 		key := keyOf(endpoint)
 		circuit := r.circuits[key]
 		if circuit == nil {
 			circuit = breaker.New(breaker.Config{})
 			r.circuits[key] = circuit
 		}
-		r.mu.Unlock()
+		circuits[key] = circuit
+	}
+	r.mu.Unlock()
+	fallback := needsDrainFallback(endpoints, circuits, now)
+	candidates := make([]dialCandidate, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		circuit := circuits[keyOf(endpoint)]
+		if !endpoint.Serving || !now.Before(endpoint.LeaseExpiresAt) {
+			continue
+		}
 		if !circuit.CanAttempt() {
 			last = breaker.ErrOpen
 			continue
 		}
-		if endpoint.Terminating {
-			fallback = append(fallback, dialCandidate{endpoint, circuit})
-		} else {
+		if !endpoint.Terminating || fallback {
 			candidates = append(candidates, dialCandidate{endpoint, circuit})
 		}
-	}
-	if len(candidates) == 0 && allTerminating(endpoints) {
-		candidates = fallback
 	}
 	if len(candidates) > 0 {
 		start := rand.IntN(len(candidates))
@@ -107,7 +108,7 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 		if probe {
 			r.notifyAvailability()
 		}
-		tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, endpoint: endpoint, ready: true}
+		tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, drainFallback: fallback, endpoint: endpoint, ready: true}
 		if err := r.admit(tracked); err != nil {
 			_ = conn.Close()
 			return nil, err

@@ -61,7 +61,8 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 	if c.compileObserver != nil {
 		recorder = c.compileObserver.RecordPlanCompile
 	}
-	resource, p, err := c.plans.Resource(ctx, captured, r.Session.Identity, r.TypeURL, time.Now(), c.cfg.PlanValidity, recorder)
+	now := time.Now().Truncate(time.Second)
+	resource, p, sigCache, err := c.plans.ResourceWithSignature(ctx, captured, r.Session.Identity, r.TypeURL, now, c.cfg.PlanValidity, recorder)
 	if errors.Is(err, plancache.ErrCapacity) || errors.Is(err, model.ErrPlanTooLarge) {
 		return discovery.Artifact{}, status.Error(codes.ResourceExhausted, err.Error())
 	}
@@ -69,6 +70,11 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 		return discovery.Artifact{}, err
 	}
 	return discovery.Artifact{InputRevision: p.InputRevision, Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{resource}, Sign: func(ctx context.Context) (*discoveryv1.SnapshotSignature, error) {
+		if sigCache != nil {
+			if cached := sigCache.Load(); cached != nil {
+				return cached, nil
+			}
+		}
 		payload, err := verify.PlanBodySigningPayload(r.TypeURL, resource.Resource.Value)
 		if err != nil {
 			return nil, err
@@ -81,7 +87,11 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 		if err != nil {
 			return nil, err
 		}
-		return &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}, nil
+		protoSig := &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}
+		if sigCache != nil {
+			sigCache.Store(protoSig)
+		}
+		return protoSig, nil
 	}}, nil
 }
 

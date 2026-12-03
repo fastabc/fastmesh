@@ -36,6 +36,7 @@ type cachedResource struct {
 	notAfter      time.Time
 	res           *discoveryv1.Resource
 	plan          model.Plan
+	signature     atomic.Pointer[discoveryv1.SnapshotSignature]
 }
 
 type pendingProjection struct {
@@ -59,6 +60,8 @@ type Cache struct {
 	mu                                  sync.Mutex
 	entries                             map[cacheKey]*pendingProjection
 	lru                                 list.List
+	latestEpoch                         map[string]uint64
+	byTenant                            map[string]map[cacheKey]*list.Element
 	slots                               chan struct{}
 	pending, running                    int
 	hits, misses, evictions             uint64
@@ -91,13 +94,22 @@ func (c *Cache) Stats() Stats {
 // Compilation itself is synchronous CPU work and finishes once admitted. The
 // observer must return promptly; it runs once, after publishing the result.
 func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient model.NodeIdentity, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, error) {
+	res, plan, _, err := c.ResourceWithSignature(ctx, s, recipient, typeURL, now, validity, record)
+	return res, plan, err
+}
+
+// ResourceWithSignature behaves like Resource and also returns a per-resource
+// signature cache slot shared across callers hitting the same quantized second.
+func (c *Cache) ResourceWithSignature(ctx context.Context, s *index.TenantView, recipient model.NodeIdentity, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, *atomic.Pointer[discoveryv1.SnapshotSignature], error) {
 	if err := ctx.Err(); err != nil {
-		return nil, model.Plan{}, err
+		return nil, model.Plan{}, nil, err
 	}
 	key := cacheKey{tenant: s.Tenant, topologyEpoch: s.TopologyEpoch, recipient: recipient}
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = make(map[cacheKey]*pendingProjection)
+		c.latestEpoch = make(map[string]uint64)
+		c.byTenant = make(map[string]map[cacheKey]*list.Element)
 		if c.MaxEntries <= 0 {
 			c.MaxEntries = 1024
 		}
@@ -117,7 +129,7 @@ func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient mod
 		if c.pending >= c.MaxPending {
 			c.rejected++
 			c.mu.Unlock()
-			return nil, model.Plan{}, ErrCapacity
+			return nil, model.Plan{}, nil, ErrCapacity
 		}
 		workCtx, cancel := context.WithCancel(context.Background())
 		pending = &pendingProjection{ready: make(chan struct{}), observed: make(chan struct{}), cancel: cancel}
@@ -136,7 +148,7 @@ func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient mod
 	defer c.release(key, pending)
 	select {
 	case <-ctx.Done():
-		return nil, model.Plan{}, ctx.Err()
+		return nil, model.Plan{}, nil, ctx.Err()
 	case <-pending.ready:
 	}
 	// Preserve synchronous observer completion for the initiating call, without
@@ -144,12 +156,12 @@ func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient mod
 	if !exists {
 		select {
 		case <-ctx.Done():
-			return nil, model.Plan{}, ctx.Err()
+			return nil, model.Plan{}, nil, ctx.Err()
 		case <-pending.observed:
 		}
 	}
 	if pending.err != nil {
-		return nil, model.Plan{}, pending.err
+		return nil, model.Plan{}, nil, pending.err
 	}
 	targetRev := pending.value.plan.InputRevision
 	if s != nil {
@@ -157,20 +169,21 @@ func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient mod
 	}
 	targetNotAfter := now.Add(validity).UTC()
 	if cached := pending.lastResource.Load(); cached != nil && cached.typeURL == typeURL && cached.inputRevision == targetRev && cached.notAfter.Equal(targetNotAfter) {
-		return cached.res, cached.plan, nil
+		return cached.res, cached.plan, &cached.signature, nil
 	}
 	res, plan, err := resource(pending.value, s, typeURL, now, validity)
 	if err != nil {
-		return nil, plan, err
+		return nil, plan, nil, err
 	}
-	pending.lastResource.Store(&cachedResource{
+	entry := &cachedResource{
 		typeURL:       typeURL,
 		inputRevision: targetRev,
 		notAfter:      targetNotAfter,
 		res:           res,
 		plan:          plan,
-	})
-	return res, plan, nil
+	}
+	pending.lastResource.Store(entry)
+	return res, plan, &entry.signature, nil
 }
 
 func (c *Cache) release(key cacheKey, p *pendingProjection) {
@@ -230,24 +243,19 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 		} else {
 			// Keep only the newest completed topology epoch of each tenant. An
 			// old captured view can finish, but must not evict current projections.
-			retain := true
-			for e := c.lru.Front(); e != nil; {
-				next := e.Next()
-				other := e.Value.(cacheKey)
-				if other.tenant == key.tenant && other.topologyEpoch != key.topologyEpoch {
-					if other.topologyEpoch > key.topologyEpoch {
-						retain = false
-					} else {
+			latest := c.latestEpoch[key.tenant]
+			if key.topologyEpoch < latest {
+				delete(c.entries, key)
+			} else {
+				if key.topologyEpoch > latest {
+					for _, e := range c.byTenant[key.tenant] {
 						c.evict(e)
 					}
+					c.latestEpoch[key.tenant] = key.topologyEpoch
 				}
-				e = next
-			}
-			if retain {
 				pending.retained = c.lru.PushFront(key)
+				c.indexRetained(key, pending.retained)
 				c.topologyBytes += len(p.topology)
-			} else {
-				delete(c.entries, key)
 			}
 			for c.lru.Len() > c.MaxEntries || c.topologyBytes > c.MaxTopologyBytes {
 				c.evict(c.lru.Back())
@@ -262,6 +270,15 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 	close(pending.observed)
 }
 
+func (c *Cache) indexRetained(key cacheKey, e *list.Element) {
+	m := c.byTenant[key.tenant]
+	if m == nil {
+		m = make(map[cacheKey]*list.Element)
+		c.byTenant[key.tenant] = m
+	}
+	m[key] = e
+}
+
 // evict runs under mu; existing waiters keep their completed projection.
 func (c *Cache) evict(e *list.Element) {
 	key := e.Value.(cacheKey)
@@ -269,6 +286,12 @@ func (c *Cache) evict(e *list.Element) {
 	c.topologyBytes -= len(p.value.topology)
 	p.retained = nil
 	delete(c.entries, key)
+	if m := c.byTenant[key.tenant]; m != nil {
+		delete(m, key)
+		if len(m) == 0 {
+			delete(c.byTenant, key.tenant)
+		}
+	}
 	c.lru.Remove(e)
 	c.evictions++
 }

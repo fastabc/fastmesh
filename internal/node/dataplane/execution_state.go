@@ -23,10 +23,11 @@ type compiledInbound struct {
 }
 
 type executionState struct {
-	source   *model.Plan
-	plan     *model.Plan
-	inbound  map[model.ServiceRef]*compiledInbound
-	outbound map[model.ServiceRef]*model.OutboundService
+	source            *model.Plan
+	plan              *model.Plan
+	inbound           map[model.ServiceRef]*compiledInbound
+	outbound          map[model.ServiceRef]*model.OutboundService
+	outboundEndpoints map[model.ServiceRef]map[endpointKey]model.Endpoint
 }
 
 func (s *executionState) fresh(now time.Time) bool {
@@ -45,6 +46,14 @@ func (s *executionState) outboundEntry(ref model.ServiceRef) *model.OutboundServ
 		return nil
 	}
 	return s.outbound[ref]
+}
+
+func (s *executionState) outboundEndpoint(ref model.ServiceRef, key endpointKey) (model.Endpoint, bool) {
+	if s == nil {
+		return model.Endpoint{}, false
+	}
+	ep, ok := s.outboundEndpoints[ref][key]
+	return ep, ok
 }
 
 func compileInboundEntry(in *model.InboundService) *compiledInbound {
@@ -82,11 +91,17 @@ func (h *planHolder) Store(source, p *model.Plan) {
 	}
 	if len(p.Outbound) > 0 {
 		next.outbound = make(map[model.ServiceRef]*model.OutboundService, len(p.Outbound))
+		next.outboundEndpoints = make(map[model.ServiceRef]map[endpointKey]model.Endpoint, len(p.Outbound))
 		for i := range p.Outbound {
 			out := &p.Outbound[i]
 			ref := model.ServiceRef{Service: out.Service, Port: out.Port.Name}
 			if next.outbound[ref] == nil {
 				next.outbound[ref] = out
+				idx := make(map[endpointKey]model.Endpoint, len(out.Endpoints))
+				for _, ep := range out.Endpoints {
+					idx[keyOf(ep)] = ep
+				}
+				next.outboundEndpoints[ref] = idx
 			}
 		}
 	}

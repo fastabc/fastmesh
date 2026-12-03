@@ -128,17 +128,15 @@ func TestP2CBalancesActiveConnectionsAndFiltersCandidates(t *testing.T) {
 	for range 10 {
 		dialInstance("two")
 	}
-	// Breaker-open normal targets do not turn a draining instance into fallback.
+	// When all non-terminating targets have open circuit breakers, fall back to
+	// a healthy draining instance rather than failing the service completely.
 	client.mu.Lock()
 	circuit := client.circuits[keyOf(endpoints[1])]
 	client.mu.Unlock()
 	for range 5 {
 		circuit.OnFailure()
 	}
-	if c, err := client.Dial(ctx, ref); err == nil {
-		_ = c.Close()
-		t.Fatal("selected draining fallback while a normal instance exists")
-	}
+	dialInstance("one")
 	endpoints[1].Terminating = true
 	endpoints[1].Ready = false
 	installPlan(t, client, cp)

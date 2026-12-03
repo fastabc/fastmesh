@@ -351,14 +351,20 @@ func TestStreamsSkipUnchangedRevisionAndRenewOnHeartbeat(t *testing.T) {
 	}
 }
 
-func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
+func TestHeartbeatSkipsNackedVersion(t *testing.T) {
 	t.Parallel()
 
+	var authCalls atomic.Int32
+	var revoked atomic.Bool
 	server := New(Config{
 		DefaultTypeURL:    model.PlanTypeURL,
-		HeartbeatInterval: 40 * time.Millisecond,
+		HeartbeatInterval: 30 * time.Millisecond,
 		AckTimeout:        2 * time.Second,
 		Authorize: func(_ context.Context, id, _ string) (Session, error) {
+			authCalls.Add(1)
+			if revoked.Load() {
+				return Session{}, status.Error(codes.PermissionDenied, "node revoked")
+			}
 			return Session{
 				Identity: model.NodeIdentity{
 					Tenant:   "default",
@@ -389,7 +395,7 @@ func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
 
-	conn, err := grpc.NewClient("passthrough:///nack-recovery",
+	conn, err := grpc.NewClient("passthrough:///nack-skip",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 	)
@@ -413,25 +419,47 @@ func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Recv: %v", err)
 	}
-	// Simulate a transient local failure via NACK for this version.
 	if err := stream.Send(&discoveryv1.DiscoveryRequest{
 		Node:          reqNode,
 		TypeUrl:       model.PlanTypeURL,
 		ResponseNonce: first.GetNonce(),
-		ErrorDetail:   &rpcstatus.Status{Code: int32(codes.Internal), Message: "transient disk error"},
+		ErrorDetail:   &rpcstatus.Status{Code: int32(codes.InvalidArgument), Message: "rejected"},
 	}); err != nil {
 		t.Fatalf("send NACK: %v", err)
 	}
 
-	// Heartbeat (force=true) must retry the same topology version rather than staying permanently silent.
-	second, err := stream.Recv()
-	if err != nil {
-		t.Fatalf("expected heartbeat retry after transient NACK, got err: %v", err)
+	recvCh := make(chan struct {
+		resp *discoveryv1.DiscoveryResponse
+		err  error
+	}, 1)
+	go func() {
+		r, err := stream.Recv()
+		recvCh <- struct {
+			resp *discoveryv1.DiscoveryResponse
+			err  error
+		}{r, err}
+	}()
+
+	baselineAuth := authCalls.Load()
+	deadline := time.Now().Add(time.Second)
+	for authCalls.Load() < baselineAuth+3 {
+		select {
+		case got := <-recvCh:
+			t.Fatalf("heartbeat unexpectedly resent NACKed version (resp=%v err=%v)", got.resp, got.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected >= 3 heartbeat reauthorizations, got %d", authCalls.Load()-baselineAuth)
+		}
 	}
-	if second.GetVersionInfo() != first.GetVersionInfo() {
-		t.Fatalf("retry version=%q, want %q", second.GetVersionInfo(), first.GetVersionInfo())
-	}
-	if second.GetNonce() == first.GetNonce() {
-		t.Fatal("heartbeat retry reused previous nonce")
+
+	revoked.Store(true)
+	select {
+	case got := <-recvCh:
+		if status.Code(got.err) != codes.PermissionDenied {
+			t.Fatalf("revoked stream err=%v, want PermissionDenied", got.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("revoked stream was not terminated by heartbeat reauthorization")
 	}
 }

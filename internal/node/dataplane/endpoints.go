@@ -30,9 +30,15 @@ func (r *Runtime) selectCandidate(candidates []dialCandidate) int {
 	return 0
 }
 
-func allTerminating(endpoints []model.Endpoint) bool {
-	for _, endpoint := range endpoints {
-		if endpoint.Serving && !endpoint.Terminating && time.Now().Before(endpoint.LeaseExpiresAt) {
+// usable is the single availability predicate shared by Dial, admit and DialableCounts.
+func usable(e model.Endpoint, circuit *breaker.Breaker, now time.Time) bool {
+	return e.Serving && now.Before(e.LeaseExpiresAt) && (circuit == nil || circuit.CanAttempt())
+}
+
+// needsDrainFallback reports whether no non-terminating endpoint can be attempted.
+func needsDrainFallback(endpoints []model.Endpoint, circuits map[endpointKey]*breaker.Breaker, now time.Time) bool {
+	for _, e := range endpoints {
+		if !e.Terminating && usable(e, circuits[keyOf(e)], now) {
 			return false
 		}
 	}
@@ -73,15 +79,11 @@ func (r *Runtime) DialableCounts(p *model.Plan, now time.Time) map[model.Service
 	r.mu.Unlock()
 	for _, service := range p.Outbound {
 		ref := model.ServiceRef{Service: service.Service, Port: service.Port.Name}
-		allTerminating := allTerminating(service.Endpoints)
+		fallback := needsDrainFallback(service.Endpoints, circuits, now)
 		for _, e := range service.Endpoints {
-			if !now.Before(e.LeaseExpiresAt) || (!e.Serving || e.Terminating && !allTerminating) {
-				continue
+			if usable(e, circuits[keyOf(e)], now) && (!e.Terminating || fallback) {
+				out[ref]++
 			}
-			if b := circuits[keyOf(e)]; b != nil && !b.CanAttempt() {
-				continue
-			}
-			out[ref]++
 		}
 	}
 	return out

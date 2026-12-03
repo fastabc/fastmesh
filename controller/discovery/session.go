@@ -176,13 +176,13 @@ func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.Disc
 				return err
 			}
 		case <-heartbeat.C:
-			// Reauthorize even while an unacknowledged response blocks pushes,
-			// without double-authorizing on the normal idle heartbeat path.
-			if state.pending.nonce != "" {
+			// Reauthorize even while an unacknowledged or NACKed response blocks
+			// pushes, without double-authorizing on the normal idle heartbeat path.
+			if state.pending.nonce != "" || (state.nacked != "" && state.lastSent == state.nacked) {
 				if _, err := s.authorize(ctx, node.GetId(), tenant, typeURL); err != nil {
 					return err
 				}
-				state.dirty = true
+				state.dirty = state.pending.nonce != ""
 				continue
 			}
 			if err := push(true); err != nil {

@@ -13,27 +13,26 @@ import (
 // Admission maintains a closed-when-zero channel for bounded shutdown.
 // Verified peer/service metadata permits selective synchronous revocation.
 func (r *Runtime) admit(c *Conn) error {
+	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	state := r.state()
 	if r.closed {
 		return net.ErrClosed
 	}
-	if c.ready && (!state.fresh(time.Now()) || !c.allowedState(state)) {
+	if c.ready && (!state.fresh(now) || !c.allowedState(state)) {
 		return model.ErrDenied
 	}
 	if c.outbound {
-		live := false
-		if out := state.outboundEntry(c.ref); out != nil {
-			for _, endpoint := range out.Endpoints {
-				if endpoint.Owner == c.peer && endpoint.InstanceID == c.endpoint.InstanceID && endpoint.Address == c.endpoint.Address && time.Now().Before(endpoint.LeaseExpiresAt) && (endpoint.Serving && (!endpoint.Terminating || allTerminating(out.Endpoints))) {
-					live = true
-					break
-				}
-			}
-		}
-		if !live {
+		ep, ok := state.outboundEndpoint(c.ref, keyOf(c.endpoint))
+		if !ok || ep.Owner != c.peer || !ep.Serving || !now.Before(ep.LeaseExpiresAt) {
 			return model.ErrDenied
+		}
+		if ep.Terminating && !c.drainFallback {
+			out := state.outboundEntry(c.ref)
+			if out == nil || !needsDrainFallback(out.Endpoints, r.circuits, now) {
+				return model.ErrDenied
+			}
 		}
 	}
 	if len(r.active) == 0 {
@@ -47,13 +46,13 @@ func (r *Runtime) admit(c *Conn) error {
 }
 
 type Conn struct {
-	conn                      net.Conn
-	runtime                   *Runtime
-	ref                       model.ServiceRef
-	peer                      spiffeid.ID
-	outbound, httpMode, ready bool
-	endpoint                  model.Endpoint
-	once                      sync.Once
+	conn                                     net.Conn
+	runtime                                  *Runtime
+	ref                                      model.ServiceRef
+	peer                                     spiffeid.ID
+	outbound, httpMode, ready, drainFallback bool
+	endpoint                                 model.Endpoint
+	once                                     sync.Once
 }
 
 func (c *Conn) Close() error {
