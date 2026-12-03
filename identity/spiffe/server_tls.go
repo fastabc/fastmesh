@@ -81,7 +81,7 @@ func ServerTLSConfig(ctx context.Context, source Source, trustDomain string, opt
 		mu.Lock()
 		cached = &cachedServerConfig{
 			td:         td,
-			bundle:     cloneDERList(svid.Bundle),
+			bundle:     CloneCertChain(svid.Bundle),
 			getCertPtr: reflect.ValueOf(fresh.GetCertificate).Pointer(),
 			nextProtos: slices.Clone(nextProtos),
 			tlsCfg:     fresh,

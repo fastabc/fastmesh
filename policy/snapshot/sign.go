@@ -50,7 +50,7 @@ func SignPayload(ctx context.Context, source spiffe.Source, payload []byte, cloc
 		Algorithm: algorithm,
 		KeyID:     svid.ID.String(),
 		Value:     value,
-		CertChain: cloneCertChain(svid.CertChain),
+		CertChain: spiffe.CloneCertChain(svid.CertChain),
 	}, nil
 }
 
@@ -72,10 +72,4 @@ func signPayload(key crypto.Signer, payload []byte) (string, []byte, error) {
 	}
 }
 
-func cloneCertChain(in [][]byte) [][]byte {
-	out := make([][]byte, 0, len(in))
-	for _, cert := range in {
-		out = append(out, append([]byte(nil), cert...))
-	}
-	return out
-}
+

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -12,9 +13,9 @@ import (
 
 // Returning from the RPC cancels the underlying gRPC Recv. The buffered result
 // lets its goroutine exit even when the deadline wins the select.
-func firstRequest[T any](ctx context.Context, recv func() (*T, error), timeout time.Duration) (*T, error) {
+func firstRequest(ctx context.Context, recv func() (*discoveryv1.DiscoveryRequest, error), timeout time.Duration) (*discoveryv1.DiscoveryRequest, error) {
 	type result struct {
-		value *T
+		value *discoveryv1.DiscoveryRequest
 		err   error
 	}
 	done := make(chan result, 1)

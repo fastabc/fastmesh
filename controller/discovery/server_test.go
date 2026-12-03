@@ -75,11 +75,8 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = delta.Send(&discoveryv1.DeltaDiscoveryRequest{Node: forged, TypeUrl: typeURL}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = delta.Recv(); status.Code(err) != codes.PermissionDenied {
-		t.Fatalf("unenrolled delta received plan: %v", err)
+	if _, err = delta.Recv(); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("delta stream = %v, want Unimplemented", err)
 	}
 	if _, err = client.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: forged, TypeUrl: typeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("unenrolled fetch received plan: %v", err)
@@ -110,11 +107,8 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = delta.Send(&discoveryv1.DeltaDiscoveryRequest{Node: forged, TypeUrl: typeURL}); err != nil {
-		t.Fatal(err)
-	}
-	if response, err := delta.Recv(); err != nil || response.TypeUrl != typeURL {
-		t.Fatalf("enrolled delta: %+v %v", response, err)
+	if _, err := delta.Recv(); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("enrolled delta = %v, want Unimplemented", err)
 	}
 	if response, err := client.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: forged, TypeUrl: typeURL}); err != nil || response.TypeUrl != typeURL {
 		t.Fatalf("enrolled fetch: %+v %v", response, err)

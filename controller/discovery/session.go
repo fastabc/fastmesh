@@ -13,42 +13,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type streamCodec[Req, Resp any] struct {
-	first    func(*Req) (*discoveryv1.Node, string, string)
-	ack      func(*Req) (string, string, bool)
-	response func(Artifact, string, string, *discoveryv1.Node) *Resp
-	delta    bool
-}
-
-func fullCodec() streamCodec[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse] {
-	return streamCodec[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse]{
-		first: func(r *discoveryv1.DiscoveryRequest) (*discoveryv1.Node, string, string) {
-			return r.GetNode(), r.GetTypeUrl(), ""
-		},
-		ack: func(r *discoveryv1.DiscoveryRequest) (string, string, bool) {
-			return r.GetResponseNonce(), r.GetVersionInfo(), r.GetErrorDetail() != nil
-		},
-		response: func(a Artifact, nonce, typeURL string, node *discoveryv1.Node) *discoveryv1.DiscoveryResponse {
-			return &discoveryv1.DiscoveryResponse{VersionInfo: a.Revision, Resources: a.Resources, Nonce: nonce, TypeUrl: typeURL, SnapshotSignature: a.Signature, Node: node}
-		},
-	}
-}
-
-func deltaCodec() streamCodec[discoveryv1.DeltaDiscoveryRequest, discoveryv1.DeltaDiscoveryResponse] {
-	return streamCodec[discoveryv1.DeltaDiscoveryRequest, discoveryv1.DeltaDiscoveryResponse]{
-		delta: true,
-		first: func(r *discoveryv1.DeltaDiscoveryRequest) (*discoveryv1.Node, string, string) {
-			return r.GetNode(), r.GetTypeUrl(), r.GetInitialResourceVersions()["snapshot"]
-		},
-		ack: func(r *discoveryv1.DeltaDiscoveryRequest) (string, string, bool) {
-			return r.GetResponseNonce(), "", r.GetErrorDetail() != nil
-		},
-		response: func(a Artifact, nonce, typeURL string, node *discoveryv1.Node) *discoveryv1.DeltaDiscoveryResponse {
-			return &discoveryv1.DeltaDiscoveryResponse{SystemVersionInfo: a.Revision, Resources: a.Resources, Nonce: nonce, TypeUrl: typeURL, SnapshotSignature: a.Signature, Node: node}
-		},
-	}
-}
-
 type pendingPush struct {
 	nonce         string
 	revision      string
@@ -60,10 +24,10 @@ type sessionState struct {
 	lastSent, acked, nacked string
 	pending                 pendingPush
 	dirty                   bool
-	from                    string
 }
 
-func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, Resp], codec streamCodec[Req, Resp], mode string) (streamErr error) {
+func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse]) (streamErr error) {
+	const mode = "full"
 	ctx, started := stream.Context(), time.Now()
 	defer func() {
 		if s.observer != nil {
@@ -80,7 +44,8 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 	if err != nil {
 		return err
 	}
-	node, typeURL, from := codec.first(first)
+	node := first.GetNode()
+	typeURL := first.GetTypeUrl()
 	if typeURL == "" {
 		typeURL = s.cfg.DefaultTypeURL
 	}
@@ -94,13 +59,13 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 	}
 	defer releaseNode()
 	tenant := initial.Identity.Tenant
-	requests, recvErr := make(chan *Req, 8), make(chan error, 1)
+	requests, recvErr := make(chan *discoveryv1.DiscoveryRequest, 8), make(chan error, 1)
 	go recvLoop(stream, requests, recvErr)
 	changes, err := s.cfg.Watch(ctx, initial, typeURL)
 	if err != nil {
 		return err
 	}
-	state := sessionState{from: from}
+	var state sessionState
 	ackTimer := time.NewTimer(s.cfg.AckTimeout)
 	ackTimer.Stop()
 	defer ackTimer.Stop()
@@ -115,16 +80,12 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 		if err != nil {
 			return err
 		}
-		built, err := s.cfg.Builder.Build(ctx, BuildRequest{Session: session, TypeURL: typeURL, Delta: codec.delta, FromRevision: state.from})
+		built, err := s.cfg.Builder.Build(ctx, BuildRequest{Session: session, TypeURL: typeURL})
 		if err != nil {
 			return err
 		}
 		version := built.Revision + ":" + nodeVersion(session.Node)
-		skipped := !force && (version == state.lastSent || version == state.nacked)
-		if codec.delta {
-			skipped = !force && version == state.acked
-		}
-		if skipped {
+		if !force && (version == state.lastSent || version == state.nacked) {
 			if s.observer != nil {
 				s.observer.RecordDiscoveryPushSkipped(mode)
 			}
@@ -134,8 +95,15 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 			return err
 		}
 		pushNonce := newNonce()
-		response := codec.response(built, pushNonce, typeURL, session.Node)
-		if typeURL == model.PlanTypeURL && proto.Size(any(response).(proto.Message)) > model.MaxPlanEnvelopeBytes {
+		response := &discoveryv1.DiscoveryResponse{
+			VersionInfo:       built.Revision,
+			Resources:         built.Resources,
+			Nonce:             pushNonce,
+			TypeUrl:           typeURL,
+			SnapshotSignature: built.Signature,
+			Node:              session.Node,
+		}
+		if typeURL == model.PlanTypeURL && proto.Size(response) > model.MaxPlanEnvelopeBytes {
 			return status.Error(codes.ResourceExhausted, model.ErrPlanTooLarge.Error())
 		}
 		if err := sendResponse(ctx, func() error { return stream.Send(response) }, s.cfg.AckTimeout); err != nil {
@@ -171,8 +139,10 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 			}
 			return err
 		case request := <-requests:
-			nonce, version, nack := codec.ack(request)
-			if state.pending.nonce == "" || nonce != state.pending.nonce || (!codec.delta && !nack && version != state.pending.revision) {
+			nonce := request.GetResponseNonce()
+			version := request.GetVersionInfo()
+			nack := request.GetErrorDetail() != nil
+			if state.pending.nonce == "" || nonce != state.pending.nonce || (!nack && version != state.pending.revision) {
 				continue
 			}
 			ackTimer.Stop()
@@ -183,16 +153,10 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 			s.recordAckWait(result, state.pending.sentAt)
 			s.recordAck(!nack)
 			if nack {
-				if codec.delta {
-					return status.Error(codes.Unimplemented, "ads: delta rejected; use full stream")
-				}
 				state.nacked = state.lastSent
 			} else {
 				s.recordApplied(node.GetId(), state.pending.inputRevision)
 				state.acked = state.lastSent
-				if codec.delta {
-					state.from = state.pending.revision
-				}
 			}
 			state.pending = pendingPush{}
 			if state.dirty {
@@ -228,7 +192,7 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 	}
 }
 
-func recvLoop[Req, Resp any](stream grpc.BidiStreamingServer[Req, Resp], out chan<- *Req, errc chan<- error) {
+func recvLoop(stream grpc.BidiStreamingServer[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse], out chan<- *discoveryv1.DiscoveryRequest, errc chan<- error) {
 	for {
 		r, err := stream.Recv()
 		if err != nil {

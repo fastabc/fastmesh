@@ -85,6 +85,15 @@ func TestMeteredStoreForwardsEveryOptionalStoreInterface(t *testing.T) {
 	if _, ok := any(metered).(store.BulkObjectDeleter); !ok {
 		t.Error("metered store does not implement BulkObjectDeleter")
 	}
+	if _, ok := any(metered).(store.Viewer); !ok {
+		t.Error("metered store does not implement Viewer")
+	}
+	if _, ok := any(metered).(store.ObjectTransactor); !ok {
+		t.Error("metered store does not implement ObjectTransactor")
+	}
+	if _, ok := any(metered).(store.FencedObjectTransactor); !ok {
+		t.Error("metered store does not implement FencedObjectTransactor")
+	}
 }
 
 func TestMeteredStoreBulkDeleteReachesTheBackend(t *testing.T) {
@@ -170,5 +179,32 @@ func TestMeteredStoreWithoutARecorderStillWorks(t *testing.T) {
 	key := store.ObjectKey{Tenant: "default", Kind: "Route", Name: "api"}
 	if _, err := metered.PutObject(context.Background(), store.Object{Key: key, Data: []byte("{}")}); err != nil {
 		t.Fatalf("put: %v", err)
+	}
+}
+
+type objectStoreOnly struct { store.ObjectStore }
+
+func TestMeteredStoreRecordsViewOperations(t *testing.T) {
+	t.Parallel()
+
+	recorder := &fakeRecorder{}
+	metered := store.NewMetered(memory.New(), recorder)
+	ctx := context.Background()
+	ranges := []store.Range{{Tenant: store.DefaultTenant, Kind: "Route"}}
+
+	if _, err := metered.View(ctx, ranges); err != nil {
+		t.Fatalf("view: %v", err)
+	}
+	if got := recorder.count("view", "ok"); got != 1 {
+		t.Errorf("view ok = %d, want 1 (ops=%v)", got, recorder.ops)
+	}
+
+	unsupportedRecorder := &fakeRecorder{}
+	unsupported := store.NewMetered(objectStoreOnly{ObjectStore: memory.New()}, unsupportedRecorder)
+	if _, err := unsupported.View(ctx, ranges); !errors.Is(err, store.ErrViewUnsupported) {
+		t.Fatalf("unsupported view = %v, want ErrViewUnsupported", err)
+	}
+	if got := unsupportedRecorder.count("view", "error"); got != 1 {
+		t.Errorf("view error = %d, want 1 (ops=%v)", got, unsupportedRecorder.ops)
 	}
 }

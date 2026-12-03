@@ -142,4 +142,6 @@ type LeaseStore interface {
 }
 
 // DefaultTenant is the namespace used when a backend receives an empty tenant.
+// It matches model.DefaultTenant so store and model layers agree on empty-tenant
+// normalization without introducing a dependency from store to model.
 const DefaultTenant = "default"

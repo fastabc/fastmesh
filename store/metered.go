@@ -30,6 +30,8 @@ const (
 	opDeleteObjects   = "delete_objects"
 	opWatch           = "watch"
 	opWatchRevisions  = "watch_revisions"
+	opView            = "view"
+	opApplyObjects    = "apply_objects"
 )
 
 // MeteredStore times every operation on the store it wraps.
@@ -49,6 +51,9 @@ var (
 	_ BulkObjectDeleter        = (*MeteredStore)(nil)
 	_ WatchableStore           = (*MeteredStore)(nil)
 	_ RevisionWatcher          = (*MeteredStore)(nil)
+	_ Viewer                   = (*MeteredStore)(nil)
+	_ ObjectTransactor         = (*MeteredStore)(nil)
+	_ FencedObjectTransactor   = (*MeteredStore)(nil)
 )
 
 // NewMetered wraps next. A nil recorder is allowed and makes every

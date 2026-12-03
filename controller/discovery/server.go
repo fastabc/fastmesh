@@ -25,10 +25,8 @@ type Session struct {
 	Node     *discoveryv1.Node
 }
 type BuildRequest struct {
-	Session      Session
-	TypeURL      string
-	Delta        bool
-	FromRevision string
+	Session Session
+	TypeURL string
 }
 type Artifact struct {
 	InputRevision int64
@@ -37,8 +35,7 @@ type Artifact struct {
 	Signature     *discoveryv1.SnapshotSignature
 	// Sign defers signing until the stream decides this revision needs delivery.
 	// Builders returning an existing Signature leave it nil.
-	Sign         func(context.Context) (*discoveryv1.SnapshotSignature, error)
-	FetchPayload []byte
+	Sign func(context.Context) (*discoveryv1.SnapshotSignature, error)
 }
 type Builder interface {
 	Build(context.Context, BuildRequest) (Artifact, error)
@@ -73,7 +70,7 @@ type Config struct {
 	// FirstRequestTimeout and AckTimeout bound silent clients. Zero uses defaults.
 	FirstRequestTimeout, AckTimeout time.Duration
 	// MaxStreams bounds all streams, including those waiting for their first request.
-	// MaxStreamsPerNode applies after authentication, across full and delta streams.
+	// MaxStreamsPerNode applies after authentication.
 	MaxStreams, MaxStreamsPerNode int
 }
 type Server struct {
@@ -149,12 +146,12 @@ func (s *Server) authorize(ctx context.Context, id, tenant, typeURL string) (Ses
 
 // StreamAggregatedResources delivers full snapshots, retaining rejected versions.
 func (s *Server) StreamAggregatedResources(stream grpc.BidiStreamingServer[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse]) error {
-	return runSession(s, stream, fullCodec(), "full")
+	return s.runFullSession(stream)
 }
 
-// DeltaAggregatedResources advances the client's base only after acknowledgement.
-func (s *Server) DeltaAggregatedResources(stream grpc.BidiStreamingServer[discoveryv1.DeltaDiscoveryRequest, discoveryv1.DeltaDiscoveryResponse]) error {
-	return runSession(s, stream, deltaCodec(), "delta")
+// DeltaAggregatedResources is unsupported; clients must use StreamAggregatedResources.
+func (s *Server) DeltaAggregatedResources(grpc.BidiStreamingServer[discoveryv1.DeltaDiscoveryRequest, discoveryv1.DeltaDiscoveryResponse]) error {
+	return status.Error(codes.Unimplemented, "discovery: delta stream unsupported; use StreamAggregatedResources")
 }
 
 func (s *Server) FetchSnapshot(ctx context.Context, req *discoveryv1.FetchSnapshotRequest) (*discoveryv1.FetchSnapshotResponse, error) {
@@ -173,7 +170,11 @@ func (s *Server) FetchSnapshot(ctx context.Context, req *discoveryv1.FetchSnapsh
 	if err := built.sign(ctx); err != nil {
 		return nil, err
 	}
-	response := &discoveryv1.FetchSnapshotResponse{Tenant: session.Identity.Tenant, Revision: built.Revision, Snapshot: built.FetchPayload, SnapshotSignature: built.Signature, Node: session.Node, TypeUrl: typeURL}
+	var snapshotPayload []byte
+	if len(built.Resources) > 0 {
+		snapshotPayload = built.Resources[0].GetResource().GetValue()
+	}
+	response := &discoveryv1.FetchSnapshotResponse{Tenant: session.Identity.Tenant, Revision: built.Revision, Snapshot: snapshotPayload, SnapshotSignature: built.Signature, Node: session.Node, TypeUrl: typeURL}
 	if typeURL == model.PlanTypeURL && proto.Size(response) > model.MaxPlanEnvelopeBytes {
 		return nil, status.Error(codes.ResourceExhausted, model.ErrPlanTooLarge.Error())
 	}

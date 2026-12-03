@@ -43,7 +43,7 @@ func ValidateObjectChanges(changes []ObjectChange) error {
 	for _, change := range changes {
 		key := change.Object.Key
 		if key.Tenant == "" {
-			key.Tenant = "default"
+			key.Tenant = DefaultTenant
 		}
 		if seen[key] || change.Object.ResourceVersion < 0 || (change.Delete && change.Object.ResourceVersion == 0) {
 			return ErrConflict
@@ -67,17 +67,18 @@ func (s fencedStore) ApplyObjects(ctx context.Context, changes []ObjectChange) e
 func (s *MeteredStore) ApplyObjects(ctx context.Context, changes []ObjectChange) error {
 	started := time.Now()
 	err := ApplyObjects(ctx, s.next, changes)
-	s.observe("apply_objects", started, err)
+	s.observe(opApplyObjects, started, err)
 	return err
 }
 
 func (s *MeteredStore) ApplyObjectsFenced(ctx context.Context, changes []ObjectChange, token FenceToken) error {
+	started := time.Now()
 	txn, ok := s.next.(FencedObjectTransactor)
 	if !ok {
+		s.observe(opApplyObjects, started, ErrTransactionUnsupported)
 		return ErrTransactionUnsupported
 	}
-	started := time.Now()
 	err := txn.ApplyObjectsFenced(ctx, changes, token)
-	s.observe("apply_objects", started, err)
+	s.observe(opApplyObjects, started, err)
 	return err
 }

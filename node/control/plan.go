@@ -7,6 +7,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/apply"
@@ -82,11 +83,7 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 		return errors.New("mesh: envelope revision mismatch")
 	}
 	sig.Value = append([]byte(nil), sig.Value...)
-	chain := make([][]byte, len(sig.CertChain))
-	for i, cert := range sig.CertChain {
-		chain[i] = append([]byte(nil), cert...)
-	}
-	sig.CertChain = chain
+	sig.CertChain = spiffe.CloneCertChain(sig.CertChain)
 	envelope := &snapshot.SignedEnvelope{
 		Version:      snapshot.EnvelopeVersion,
 		TypeURL:      typeURL,

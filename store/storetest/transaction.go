@@ -101,6 +101,11 @@ func RunTransactionConformance(t *testing.T, open func(*testing.T) store.ObjectS
 	if err := store.ApplyObjects(ctx, st, []store.ObjectChange{{Object: b}, {Object: b, Delete: true}}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("duplicate key accepted: %v", err)
 	}
+	emptyTenant := b
+	emptyTenant.Key.Tenant = ""
+	if err := store.ApplyObjects(ctx, st, []store.ObjectChange{{Object: emptyTenant}, {Object: b}}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("empty/default duplicate tenant accepted: %v", err)
+	}
 }
 
 func RunConcurrentTransactionView(t *testing.T, open func(*testing.T) store.ObjectStore) {

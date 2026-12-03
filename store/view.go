@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var ErrViewUnsupported = errors.New("store: coherent view unsupported")
@@ -28,11 +29,15 @@ type Viewer interface {
 }
 
 func (s *MeteredStore) View(ctx context.Context, ranges []Range) (View, error) {
+	started := time.Now()
 	viewer, ok := s.next.(Viewer)
 	if !ok {
+		s.observe(opView, started, ErrViewUnsupported)
 		return View{}, ErrViewUnsupported
 	}
-	return viewer.View(ctx, ranges)
+	v, err := viewer.View(ctx, ranges)
+	s.observe(opView, started, err)
+	return v, err
 }
 
 func (s fencedStore) View(ctx context.Context, ranges []Range) (View, error) {

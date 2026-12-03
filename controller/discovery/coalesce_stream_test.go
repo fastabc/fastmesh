@@ -3,26 +3,26 @@ package discovery
 import (
 	"context"
 	"fmt"
-	"github.com/fastabc/fastmesh/model"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	dv "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/model"
 	rpcstatus "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 )
 
-type coalesceStream[Req, Resp any] struct {
+type coalesceStream struct {
 	grpc.ServerStream
 	ctx       context.Context
-	requests  chan *Req
-	responses chan *Resp
+	requests  chan *dv.DiscoveryRequest
+	responses chan *dv.DiscoveryResponse
 }
 
-func (s *coalesceStream[Req, Resp]) Context() context.Context { return s.ctx }
-func (s *coalesceStream[Req, Resp]) Recv() (*Req, error) {
+func (s *coalesceStream) Context() context.Context { return s.ctx }
+func (s *coalesceStream) Recv() (*dv.DiscoveryRequest, error) {
 	select {
 	case req := <-s.requests:
 		return req, nil
@@ -30,7 +30,7 @@ func (s *coalesceStream[Req, Resp]) Recv() (*Req, error) {
 		return nil, s.ctx.Err()
 	}
 }
-func (s *coalesceStream[Req, Resp]) Send(resp *Resp) error {
+func (s *coalesceStream) Send(resp *dv.DiscoveryResponse) error {
 	select {
 	case s.responses <- resp:
 		return nil
@@ -42,7 +42,7 @@ func (s *coalesceStream[Req, Resp]) Send(resp *Resp) error {
 func TestContinuousChangesReachStreamsAndPreservePendingAck(t *testing.T) {
 	for _, nack := range []bool{false, true} {
 		t.Run(fmt.Sprintf("full/nack=%v", nack), func(t *testing.T) {
-			checkCoalesceStream(t, fullCodec(), &dv.DiscoveryRequest{Node: &dv.Node{Id: "n"}}, func(r *dv.DiscoveryResponse) *dv.DiscoveryRequest {
+			checkCoalesceStream(t, &dv.DiscoveryRequest{Node: &dv.Node{Id: "n"}}, func(r *dv.DiscoveryResponse) *dv.DiscoveryRequest {
 				ack := &dv.DiscoveryRequest{ResponseNonce: r.Nonce, VersionInfo: r.VersionInfo}
 				if nack {
 					ack.ErrorDetail = &rpcstatus.Status{Message: "rejected"}
@@ -51,19 +51,14 @@ func TestContinuousChangesReachStreamsAndPreservePendingAck(t *testing.T) {
 			})
 		})
 	}
-	t.Run("delta", func(t *testing.T) {
-		checkCoalesceStream(t, deltaCodec(), &dv.DeltaDiscoveryRequest{Node: &dv.Node{Id: "n"}}, func(r *dv.DeltaDiscoveryResponse) *dv.DeltaDiscoveryRequest {
-			return &dv.DeltaDiscoveryRequest{ResponseNonce: r.Nonce}
-		})
-	})
 }
 
-func checkCoalesceStream[Req, Resp any](t *testing.T, codec streamCodec[Req, Resp], first *Req, ack func(*Resp) *Req) {
+func checkCoalesceStream(t *testing.T, first *dv.DiscoveryRequest, ack func(*dv.DiscoveryResponse) *dv.DiscoveryRequest) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		stream := &coalesceStream[Req, Resp]{ctx: ctx, requests: make(chan *Req, 2), responses: make(chan *Resp, 8)}
+		stream := &coalesceStream{ctx: ctx, requests: make(chan *dv.DiscoveryRequest, 2), responses: make(chan *dv.DiscoveryResponse, 8)}
 		changes := make(chan struct{}, 1)
 		var revision atomic.Int64
 		s := New(Config{HeartbeatInterval: time.Hour, CoalesceWindow: 50 * time.Millisecond,
@@ -77,7 +72,7 @@ func checkCoalesceStream[Req, Resp any](t *testing.T, codec streamCodec[Req, Res
 		})
 		stream.requests <- first
 		done := make(chan error, 1)
-		go func() { done <- runSession(s, stream, codec, "test") }()
+		go func() { done <- s.runFullSession(stream) }()
 		initial := <-stream.responses
 		stream.requests <- ack(initial)
 		go func() {
@@ -99,7 +94,7 @@ func checkCoalesceStream[Req, Resp any](t *testing.T, codec streamCodec[Req, Res
 		}()
 		time.Sleep(70 * time.Millisecond)
 		synctest.Wait()
-		var next *Resp
+		var next *dv.DiscoveryResponse
 		select {
 		case next = <-stream.responses:
 		default:

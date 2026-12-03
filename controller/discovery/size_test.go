@@ -26,7 +26,7 @@ func TestOversizedEnvelopeRejectedOnAllEntrances(t *testing.T) {
 		},
 		Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
 		Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {
-			return Artifact{Revision: "r1", FetchPayload: payload, Resources: []*dv.Resource{{Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: payload}}}, Signature: &dv.SnapshotSignature{CertChain: [][]byte{make([]byte, 2<<20)}}}, nil
+			return Artifact{Revision: "r1", Resources: []*dv.Resource{{Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: payload}}}, Signature: &dv.SnapshotSignature{CertChain: [][]byte{make([]byte, 2<<20)}}}, nil
 		}),
 	})
 	gs := grpc.NewServer()
@@ -56,15 +56,6 @@ func TestOversizedEnvelopeRejectedOnAllEntrances(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = full.Recv()
-	check(err)
-	delta, err := client.DeltaAggregatedResources(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := delta.Send(&dv.DeltaDiscoveryRequest{Node: &dv.Node{Id: "node"}}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = delta.Recv()
 	check(err)
 	_, err = client.FetchSnapshot(ctx, &dv.FetchSnapshotRequest{Node: &dv.Node{Id: "node"}})
 	check(err)

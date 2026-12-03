@@ -68,7 +68,7 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 	if err != nil {
 		return discovery.Artifact{}, err
 	}
-	return discovery.Artifact{InputRevision: p.InputRevision, Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{resource}, FetchPayload: resource.Resource.Value, Sign: func(ctx context.Context) (*discoveryv1.SnapshotSignature, error) {
+	return discovery.Artifact{InputRevision: p.InputRevision, Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{resource}, Sign: func(ctx context.Context) (*discoveryv1.SnapshotSignature, error) {
 		payload, err := verify.PlanBodySigningPayload(r.TypeURL, resource.Resource.Value)
 		if err != nil {
 			return nil, err

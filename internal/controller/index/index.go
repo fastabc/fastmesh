@@ -4,10 +4,12 @@ package index
 import (
 	"context"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/storekeys"
+	"maps"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/fastabc/fastmesh/internal/storekeys"
 
 	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
@@ -443,7 +445,10 @@ func (i *Index) apply(batch store.RevisionBatch) {
 					continue
 				}
 				if !copiedDeadlines {
-					deadlines = cloneDeadlines(old.deadlines)
+					deadlines = maps.Clone(old.deadlines)
+					if deadlines == nil {
+						deadlines = make(map[store.ObjectKey]time.Time)
+					}
 					copiedDeadlines = true
 				}
 				deadlines[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
@@ -478,7 +483,9 @@ func (i *Index) apply(batch store.RevisionBatch) {
 			for key, obj := range old.objects {
 				s.objects[key] = obj
 			}
-			s.deadlines = cloneDeadlines(old.deadlines)
+			if len(old.deadlines) > 0 {
+				s.deadlines = maps.Clone(old.deadlines)
+			}
 		}
 		grantsCopied := false
 		for _, e := range events {
@@ -531,14 +538,6 @@ func (i *Index) apply(batch store.RevisionBatch) {
 	for tenant := range notify {
 		i.notify(tenant)
 	}
-}
-
-func cloneDeadlines(in map[store.ObjectKey]time.Time) map[store.ObjectKey]time.Time {
-	out := make(map[store.ObjectKey]time.Time, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
 }
 
 func (i *Index) invalidate() { i.mu.Lock(); i.available = false; i.signal(); i.mu.Unlock() }

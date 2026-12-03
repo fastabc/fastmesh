@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -118,7 +119,7 @@ func (m *Manager) create(ctx context.Context, req CreateRequest, managed *Manage
 		MaxUses: req.MaxUses, Ephemeral: req.Ephemeral,
 		Tenant:      req.Tenant,
 		Description: req.Description,
-		Labels:      cloneMap(req.Labels),
+		Labels:      maps.Clone(req.Labels),
 		CreatedAt:   now,
 	}
 	if t.Tenant == "" {
@@ -248,17 +249,6 @@ func randomPart(r io.Reader, n int) (string, error) {
 func hashSecret(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-func cloneMap(in map[string]string) map[string]string {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
 }
 
 // Exhaustion prevents new registrations, but not retrieval of a committed result.

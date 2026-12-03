@@ -84,7 +84,7 @@ func (s *X509Source) GetX509SVID() (*x509svid.SVID, error) {
 
 	s.mu.Lock()
 	s.svidID = material.ID
-	s.svidChainDER = cloneDERList(material.CertChain)
+	s.svidChainDER = CloneCertChain(material.CertChain)
 	s.svidKey = material.Key
 	s.cachedSVID = parsed
 	s.mu.Unlock()
@@ -151,7 +151,7 @@ func (s *X509Source) rootsForMaterial(td spiffeid.TrustDomain, rawBundle [][]byt
 
 	s.mu.Lock()
 	s.bundleTD = td
-	s.bundleDER = cloneDERList(rawBundle)
+	s.bundleDER = CloneCertChain(rawBundle)
 	s.cachedBundle = bundle
 	s.cachedRoots = roots
 	s.mu.Unlock()
@@ -170,7 +170,11 @@ func sameDERList(a, b [][]byte) bool {
 	return true
 }
 
-func cloneDERList(in [][]byte) [][]byte {
+// CloneCertChain returns a deep copy of a DER certificate chain.
+func CloneCertChain(in [][]byte) [][]byte {
+	if in == nil {
+		return nil
+	}
 	out := make([][]byte, len(in))
 	for i, der := range in {
 		out[i] = append([]byte(nil), der...)

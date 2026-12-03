@@ -2,13 +2,12 @@ package discovery
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/model"
 	"net"
 	"testing"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	rpcstatus "google.golang.org/genproto/googleapis/rpc/status"
+	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -68,85 +67,46 @@ func TestDiscoveryFirstFrameTimeout(t *testing.T) {
 	if _, err := full.Recv(); status.Code(err) != codes.DeadlineExceeded {
 		t.Fatalf("full: %v", err)
 	}
-	delta, err := c.DeltaAggregatedResources(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := delta.Recv(); status.Code(err) != codes.DeadlineExceeded {
-		t.Fatalf("delta: %v", err)
-	}
 	waitStreams(t, s, 0)
 }
 
 func TestDiscoveryAckTimeoutReleasesStream(t *testing.T) {
-	for _, deltaMode := range []bool{false, true} {
-		t.Run(map[bool]string{false: "full", true: "delta"}[deltaMode], func(t *testing.T) {
-			s, c := boundedServer(t, Config{AckTimeout: 80 * time.Millisecond})
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			if deltaMode {
-				stream, err := c.DeltaAggregatedResources(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := stream.Send(&discoveryv1.DeltaDiscoveryRequest{Node: &discoveryv1.Node{Id: "a"}}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := stream.Recv(); err != nil {
-					t.Fatal(err)
-				}
-				if err := stream.Send(&discoveryv1.DeltaDiscoveryRequest{ResponseNonce: "stale"}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := stream.Recv(); status.Code(err) != codes.DeadlineExceeded {
-					t.Fatalf("recv: %v", err)
-				}
-			} else {
-				stream, err := c.StreamAggregatedResources(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := stream.Send(&discoveryv1.DiscoveryRequest{Node: &discoveryv1.Node{Id: "a"}}); err != nil {
-					t.Fatal(err)
-				}
-				response, err := stream.Recv()
-				if err != nil {
-					t.Fatal(err)
-				}
-				// Even the right nonce cannot ACK another revision.
-				if err := stream.Send(&discoveryv1.DiscoveryRequest{ResponseNonce: response.Nonce, VersionInfo: "stale"}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := stream.Recv(); status.Code(err) != codes.DeadlineExceeded {
-					t.Fatalf("recv: %v", err)
-				}
-			}
-			waitStreams(t, s, 0)
-		})
-	}
-}
-
-func TestMatchingDeltaNackRequestsFullStream(t *testing.T) {
-	_, client := boundedServer(t, Config{})
+	s, c := boundedServer(t, Config{AckTimeout: 80 * time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	stream, err := client.DeltaAggregatedResources(ctx)
+	stream, err := c.StreamAggregatedResources(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&discoveryv1.DeltaDiscoveryRequest{Node: &discoveryv1.Node{Id: "a"}}); err != nil {
+	if err := stream.Send(&discoveryv1.DiscoveryRequest{Node: &discoveryv1.Node{Id: "a"}}); err != nil {
 		t.Fatal(err)
 	}
 	response, err := stream.Recv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&discoveryv1.DeltaDiscoveryRequest{ResponseNonce: response.Nonce, ErrorDetail: &rpcstatus.Status{Message: "rejected"}}); err != nil {
+	// Even the right nonce cannot ACK another revision.
+	if err := stream.Send(&discoveryv1.DiscoveryRequest{ResponseNonce: response.Nonce, VersionInfo: "stale"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("recv: %v", err)
+	}
+	waitStreams(t, s, 0)
+}
+
+func TestDeltaAggregatedResourcesUnsupported(t *testing.T) {
+	s, client := boundedServer(t, Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	stream, err := client.DeltaAggregatedResources(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := stream.Recv(); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("delta NACK: %v", err)
+		t.Fatalf("delta stream: %v, want Unimplemented", err)
 	}
+	waitStreams(t, s, 0)
 }
 
 func TestDiscoveryPerNodeFairnessAndValidAck(t *testing.T) {
@@ -172,11 +132,11 @@ func TestDiscoveryPerNodeFairnessAndValidAck(t *testing.T) {
 		return stream
 	}
 	_ = open("a")
-	duplicate, err := c.DeltaAggregatedResources(ctx)
+	duplicate, err := c.StreamAggregatedResources(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := duplicate.Send(&discoveryv1.DeltaDiscoveryRequest{Node: &discoveryv1.Node{Id: "a"}}); err != nil {
+	if err := duplicate.Send(&discoveryv1.DiscoveryRequest{Node: &discoveryv1.Node{Id: "a"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := duplicate.Recv(); status.Code(err) != codes.ResourceExhausted {
@@ -198,7 +158,7 @@ func TestDiscoveryTotalLimitIncludesSilentStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitStreams(t, s, 1)
-	second, err := c.DeltaAggregatedResources(ctx)
+	second, err := c.StreamAggregatedResources(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

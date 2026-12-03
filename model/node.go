@@ -1,6 +1,7 @@
 package model
 
 import (
+	"maps"
 	"time"
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -71,10 +72,7 @@ func ApplyNodeIntent(node Node, intent string, managedLabels map[string]string) 
 		node.Intent = intent
 	}
 	if managedLabels != nil {
-		node.ManagedLabels = make(map[string]string, len(managedLabels))
-		for key, value := range managedLabels {
-			node.ManagedLabels[key] = value
-		}
+		node.ManagedLabels = maps.Clone(managedLabels)
 	}
 	node.Generation++
 	return node

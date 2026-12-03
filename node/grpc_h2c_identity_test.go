@@ -336,25 +336,12 @@ func TestDisabledNodeCannotKeepUnackedDiscoveryOrUseCatalog(t *testing.T) {
 	if _, err := full.Recv(); err != nil {
 		t.Fatal(err)
 	} // Intentionally never ACK.
-	delta, err := discovery.DeltaAggregatedResources(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := delta.Send(&discoveryv1.DeltaDiscoveryRequest{Node: &discoveryv1.Node{Id: client.nodeID}, TypeUrl: model.PlanTypeURL}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := delta.Recv(); err != nil {
-		t.Fatal(err)
-	}
 	started := time.Now()
 	if err := c.DisableNode(ctx, client.nodeID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := full.Recv(); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("unacked full remained admitted: %v", err)
-	}
-	if _, err := delta.Recv(); status.Code(err) != codes.PermissionDenied {
-		t.Fatalf("unacked delta remained admitted: %v", err)
 	}
 	if time.Since(started) > time.Second {
 		t.Fatal("revocation missed heartbeat bound")
