@@ -137,11 +137,11 @@ ServiceAccess 和 WorkloadGroup，并提供 `ExplainAccess` 权限诊断；提�
 
 ## 适用边界
 
-需要显式集成 Go SDK。HTTP 授权支持方法和路径，不支持 header/query/body 条件。
-Controller 高可用使用共享 etcd；文件存储仅允许单个独占持有者。
-业务配置的校验、持久化和发布确认由应用负责。
-SDK 升级随应用发布；透明跨语言拦截、通用流量路由不属于当前功能。
-部署验证见[测试指南](docs/testing.md)，发布条件见[发布指南](docs/release.md)。
+FastMesh 需要显式集成 Go SDK。HTTP 授权支持方法和路径（含按路径段匹配的前缀），
+不支持 header/query/body 条件或透明拦截。Controller 高可用使用共享 etcd；
+内存存储易失，文件存储仅允许单个独占持有者。业务配置的校验、持久化和发布确认
+由应用负责。SDK 升级随应用发布；透明跨语言拦截、通用流量路由与 header/query/body
+策略不属于当前范围。部署验证见[测试指南](docs/testing.md)，发布条件见[发布指南](docs/release.md)。
 
 ## 验证
 

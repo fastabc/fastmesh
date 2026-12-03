@@ -1,12 +1,49 @@
 # v0.2.0 code review and validation
 
+## Architecture convergence, examples rewrite and test consolidation on 2026-12-02–2026-12-03
+
+Following the 2026-11-29 audit, P0–P12 (`ed2c250`) and v0.2.0 cleanup Phases 1–4
+converged the control/data plane contracts, examples, tests and documentation:
+
+- **P0–P12 convergence (`ed2c250`)**: converged discovery onto the single full
+  signed stream (`StreamAggregatedResources`, with `DeltaAggregatedResources`
+  returning `Unimplemented`); unified `node.Open` and `node.New` on a single
+  `node.Option` type; shared one Node-owned `spiffe.X509Source` across control
+  and data planes with on-demand HTTP/1.1 and h2c transports; added atomic
+  declarative `Controller.Apply` and `ExplainAccess` diagnostics; separated
+  `TopologyEpoch` from `Revision` with immutable `BindOwners` indexing; added
+  `MeteredStore.View` metrics; fixed gRPC/listener draining and revoke fencing;
+  and completed `Cell`/`CellLabelKey` naming and error-prefix alignment.
+- **Phase 1 (`9bd6b8f`)**: made `Controller.DeleteService` atomically delete a
+  service and its endpoints within a single fenced transaction; unified
+  `JoinTokenFile` loading inside `node.New`; stripped overridden fields
+  (`Authorize`, `Watch`, `Builder`) from `controller.WithDiscovery`; removed
+  dead code and legacy shims (`catalog.matches`, `ManagedIdentity.UnmarshalJSON`
+  legacy `"region"` fallback, `applySequential`, `Bootstrap.ControllerAddrs`,
+  redundant `WithControllerAddrs`/`WithAllowedControllerIDs`, and
+  `planwire.PackPlan`); and aligned package error prefixes.
+- **Phase 2 (`da2c4be`)**: consolidated 153 fragmented test files into focused
+  topic suites, relocated misplaced cross-package tests and benchmarks, unified
+  package test declarations, and renamed legacy terminology (`Region`, `Host`,
+  `Snapshot`, `legacy`) with zero regression in coverage.
+- **Phase 3 (`12c4606`)**: replaced legacy examples with the five-scenario
+  matrix (`quickstart`, `app-config`, `microservices`, `managed-enrollment`,
+  `observability`) and migrated isolated consumer smoke tests from Python to
+  pure Go (`GOWORK=off go test -tags=smoke -v ./test/smoke`), verifying zero
+  etcd transitive dependencies across all five standalone consumer modules.
+- **Phase 4**: resolved remaining documentation drift across `api/README.md`,
+  `docs/security.md`, `docs/review.md`, `docs/integration.md`, `docs/testing.md`,
+  `README.md` and `README.zh.md`; archived completed 2026-12-02/2026-12-03 plans
+  under `docs/plans/archive/`; and added `TestDocumentationNoStaleTerms` in
+  `test/release/docs_test.go`.
+
 ## Deep audit and phased refactor on 2026-11-29
 
 The review covered `master@137ff6e` (including managed HTTPS CSR enrollment and
 the simplified discovery ACK state machine) and delivered Phases 0–4:
 
 - **Correctness and security fixes**: removed the legacy `admission.claimNode`
-  silent error-swallowing shim in favor of strict read-only region validation;
+  silent error-swallowing shim in favor of strict read-only cell validation;
   fixed listener and remote endpoint leaks during concurrent `Node.Close()`;
   prevented `controller.WithDiscovery` from clobbering `WithBuilder`; eliminated
   double authorization on idle discovery heartbeats; clamped `spiffe.X509Issuer`
@@ -22,7 +59,7 @@ the simplified discovery ACK state machine) and delivered Phases 0–4:
   enrollment; and cached in-flight apply journals in `policy/state`.
 - **API, naming and doc parity**: removed `Bootstrap.Objects`, `Plan.AccessSet`,
   `Plan.EndpointsSet`, `control.Config.OnContact`, and the legacy `fgjt` token
-  prefix (`fmboot`); renamed `Node.HTTPHandler` to `ServeHTTP`,
+  prefix (`fmboot`); renamed the Node HTTP handler binding method to `ServeHTTP`,
   `node.Config.Controllers` to `ControllerAddrs`, and unified `HTTPClient` with
   typed `HTTPVersion` options and O(1) outbound lookup; symmetrized
   `PutBindGrant`/`PutServiceAccess` with `Name` on the model structs; and added

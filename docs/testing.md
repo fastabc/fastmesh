@@ -13,8 +13,11 @@ Package tests cover recipient/signature checks, revision fences, apply journal
 recovery, endpoint generation/expiry, authorization, draining, cancellation,
 Controller failover, cache concurrency and storage durability. Tests exercise the
 single current protocol rather than snapshots of past names or package layouts.
-The smoke runner builds isolated consumer modules and runs authenticated HTTP,
-gRPC method authorization, and two-application configuration update/recovery.
+The Go smoke suite (`test/smoke`, tagged `smoke`) builds isolated consumer modules
+for all five scenarios (`quickstart`, `app-config`, `microservices` HTTP/gRPC,
+`managed-enrollment`, and `observability`), asserts zero etcd transitive dependencies
+in each module, and runs end-to-end authorization, renewal/revocation, and recovery
+checks.
 
 ## Real etcd
 

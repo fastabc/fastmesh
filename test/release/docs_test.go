@@ -10,9 +10,8 @@ import (
 	"testing"
 )
 
-// Validate the documentation actually shipped with this baseline, including
-// example guides. Historical/local documentation trees are outside the release.
-func TestDocumentationLinks(t *testing.T) {
+func shippedMarkdownPaths(t *testing.T) []string {
+	t.Helper()
 	root := "../.."
 	paths := []string{"README.md", "README.zh.md", "CHANGELOG.md"}
 	for _, tree := range []string{"docs", "api", "examples"} {
@@ -36,8 +35,15 @@ func TestDocumentationLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return paths
+}
+
+// Validate the documentation actually shipped with this baseline, including
+// example guides. Historical/local documentation trees are outside the release.
+func TestDocumentationLinks(t *testing.T) {
+	root := "../.."
 	links := regexp.MustCompile(`\[[^\]]*\]\(([^ )]+)(?:[^)]*)\)`)
-	for _, path := range paths {
+	for _, path := range shippedMarkdownPaths(t) {
 		raw, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			t.Fatal(err)
@@ -56,6 +62,31 @@ func TestDocumentationLinks(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(root, filepath.Dir(path), target.Path)); err != nil {
 				t.Errorf("%s: broken link %s: %v", path, m[1], err)
+			}
+		}
+	}
+}
+
+func TestDocumentationNoStaleTerms(t *testing.T) {
+	forbidden := []struct {
+		pattern string
+		reason  string
+	}{
+		{"Node.HTTPHandler", "renamed to Node.ServeHTTP"},
+		{"region bindings", "terminology converged to cell bindings"},
+		{"Full and delta Discovery", "discovery converged to single full stream"},
+		{"Full, delta and fetch responses", "delta discovery stream is unsupported"},
+		{"examples.py", "smoke tests migrated to pure Go in test/smoke"},
+	}
+	for _, path := range shippedMarkdownPaths(t) {
+		raw, err := os.ReadFile(filepath.Join("../..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for _, rule := range forbidden {
+			if strings.Contains(text, rule.pattern) {
+				t.Errorf("%s contains stale documentation phrase %q (%s)", path, rule.pattern, rule.reason)
 			}
 		}
 	}

@@ -48,9 +48,11 @@ asymmetric signature uses DSSE PAE over the TypeURL and exact body bytes.
 Verify before decoding. Unknown permission requirements fail closed.
 
 `model.WirePlan` describes the wire body; `model.Plan` is local execution state.
-The internal planwire codec does not verify signatures. Full and delta Discovery
-both replace a complete signed plan. Catalog endpoint messages carry serving and
-terminating state plus generation fencing. See [security](../docs/security.md).
+The internal planwire codec does not verify signatures. Discovery streams
+complete signed plans exclusively over `StreamAggregatedResources`
+(`DeltaAggregatedResources` returns `Unimplemented`). Catalog endpoint messages
+carry serving and terminating state plus generation fencing. See
+[security](../docs/security.md).
 
 ## Enrollment retries
 

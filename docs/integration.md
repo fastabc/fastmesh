@@ -9,13 +9,14 @@ and [managed enrollment](../examples/managed-enrollment/README.md).
 
 Supply `node.Config.Identity` with a SPIFFE Source, `ControllerAddrs` with reachable
 addresses, `AllowedControllerIDs` with exact identities, and `TrustDomain` and
-`Tenant` for admission. `JoinToken` is used for initial enrollment. Give each Node
-its own `StateDir`; concurrent owners are rejected.
+`Tenant` for admission. `JoinToken` or `JoinTokenFile` (loaded consistently by both
+`node.Open` and `node.New`) is used for initial enrollment. Give each Node its own
+`StateDir`; concurrent owners are rejected.
 
 Call `node.Open(ctx, identity, opts...)` (or `node.New(cfg, opts...)` followed by
 `Start(ctx)`). Both share a single `node.Option` type—for example
-`node.WithController(addr, allowedControllerID)`, `node.WithStateDir`, and
-`node.WithObserver`. Select a `node.ServiceRef{Service: ..., Port: ...}`.
+`node.WithController(addr, allowedControllerID)`, `node.WithJoinTokenFile`,
+`node.WithStateDir`, and `node.WithObserver`. Select a `node.ServiceRef{Service: ..., Port: ...}`.
 Providers use `Listen`, `ServeHTTP`, `ServeGRPC` or `NewGRPCServer`; consumers
 use `Dial`, `HTTPClient` or `GRPCDialOptions`. Wait for availability with
 `WaitService` where needed. Always close the Node and client idle connections.

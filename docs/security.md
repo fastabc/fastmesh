@@ -8,7 +8,7 @@ version and creates the full Node plus an optional retry record under the leader
 Request IDs bind to token ID and authenticated workload. Replays still require a valid,
 unrevoked token and an existing active Node; deleted or disabled Nodes are not revived.
 An exhausted token may retrieve its committed result, but cannot enroll another Node.
-Replays on another Controller cell reject mismatched region bindings instead of
+Replays on another Controller cell reject mismatched cell bindings instead of
 redirecting the Node to that cell. Older clients without a request ID cannot recover
 a lost response idempotently.
 
@@ -58,8 +58,9 @@ Plan validity bounds offline authorization; tune it to deployment requirements.
 ## Resource limits
 
 Mesh JSON bodies are limited to 3 MiB before signing/verification copies and decoding.
-Full, delta and fetch responses are checked as complete protobuf messages against
-4 MiB, including signature chains and metadata. Oversized new policy is rejected;
+Discovery responses (`StreamAggregatedResources` and `FetchSnapshot`) are checked
+as complete protobuf messages against 4 MiB, including signature chains and metadata.
+Oversized new policy is rejected;
 last-good retains its signed deadline. These limits do not truncate permissions.
 Snapshot/journal decoding and encoding enforce a 64 MiB decompressed JSON budget;
 this includes host state and encrypted materials. Existing larger state fails closed
