@@ -1,0 +1,117 @@
+# 接入指南
+
+[English](../en/integration.md) · [中文](integration.md)
+
+请使用 [go.mod](../../../go.mod) 中声明的 Go 版本。完整可运行程序位于
+[快速上手](../../../examples/quickstart/README.zh.md)、[微服务（HTTP + gRPC）](../../../examples/microservices/README.zh.md)、
+[应用配置分发](../../../examples/app-config/README.zh.md) 以及 [托管入网](../../../examples/managed-enrollment/README.zh.md)。
+运行时可通过 `fastmesh.Version()` 获取当前链接的 SDK 模块版本。
+
+## Node 接入
+
+为 `node.Config` 提供 SPIFFE 身份源 `Identity`、可达的 `ControllerAddrs`、精确的
+`AllowedControllerIDs` 白名单、以及用于准入的 `TrustDomain` 和 `Tenant`。首次注册使用
+`JoinToken` 或 `JoinTokenFile`（`node.Open` 与 `node.New` 统一加载）；预置入网的
+`Bootstrap.Register` 会返回令牌绑定的租户，若本地配置的 `Tenant` 不一致会立即快速失败，
+而不会无限期卡在启动阶段。每个 Node 必须使用独立的 `StateDir`，并发占用会被拒绝。
+
+使用 `node.Open(ctx, identity, opts...)`（或 `node.New(cfg, opts...)` 加 `Start(ctx)`）启动节点。
+两者共享统一的 `node.Option` 类型（例如 `node.WithController`、`node.WithJoinTokenFile`、
+`node.WithStateDir`、`node.WithObserver`）。服务目标由 `node.ServiceRef{Service: ..., Port: ...}` 指定。
+提供方使用 `Listen`、`ServeHTTP`、`ServeGRPC` 或 `NewGRPCServer`；消费方使用 `Dial`、
+`HTTPClient` 或 `GRPCDialOptions`，按需通过 `WaitService` 等待端点可用。退出时务必关闭
+Node 与客户端空闲连接。
+
+- `ConnectTimeout` 约束单次建连与端点注销预算；
+- `DialTimeout` 约束整体拨号超时；
+- `DrainTimeout` 约束 `Listener.Close()` 与 `Node.Close()` 的优雅排空时间（含 `ServeHTTP` 与 `ServeGRPC`）。
+
+`Listener.Close()` 严格尊重应用通过 `SetServing(false)` 设置的就绪状态，关闭期间不会将已标记
+不可服务的实例重新宣告为 `Serving=true`。`Close` 会取消 Node 的身份缓存上下文并等待控制与
+应用流水线退出，因此阻塞的 Observer 回调可能超出该超时，请确保回调响应取消。调用方拥有
+`Identity` 生命周期；Node 会在应用停止后关闭本地状态目录。通配符监听地址必须同时配置具体的
+`AdvertiseAddress`。
+
+## Controller 接入
+
+为 `controller.Config` 提供 `ID`、SPIFFE 身份、`TrustDomain`、`ObjectStore` 与 `LeaseStore`。
+内置后端包括 `store/memory`、`store/file` 与 `store/etcd`。自定义对象存储后端必须提供一致
+`View`、完整修订监听（`RevisionWatcher`）及注册所需的原子 fenced 对象事务，并使用
+`store/storetest` 一致性套件（含 `RunLargeTransactionConformance`）验证。调用
+`Serve(ctx, listener)` 启动服务。
+
+多 Controller 高可用请使用共享 etcd，并保持 `Cell` / `CellLabelKey` 配置一致，且对象与租约
+使用同一后端。etcd 写入器（包括经 `store.NewMetered` 包装后）会在同一事务内校验 Leader 租约，
+并通过 `TransactionLimiter` 暴露单事务变更上限（可通过 `etcd.Config.MaxTxnOps` 配置，默认 128）。
+Leader 租约续约运行在独立 goroutine 中，与对账解耦。`memory` 与 `file` 仅面向单 Controller
+独占运行。
+
+请在创建存储的宿主应用中导入具体后端包；根模块保留 etcd 适配器与测试，但 `node` 与 `controller`
+生产依赖图不包含 etcd，可通过 `GOWORK=off go list -deps .` 检查。
+
+在 Leader 上可通过声明式 `Apply(ctx, spec)` 管理租户服务、提供方（SPIFFE ID 或
+`ProviderGroups` / `"group:<name>"`）与访问规则（提交前校验工作负载组与端口引用，超出后端
+事务上限时按安全顺序分批提交），也可使用 `PutService`、`PutBindGrant`、`PutServiceAccess`
+与 `DeleteService`（级联删除该服务的端点、绑定授权与访问规则）细粒度管理。`BindGrant` 控制
+发布权限，`ServiceAccess` 控制消费权限（支持端口及 HTTP 方法/路径规则），默认拒绝。可通过
+`ExplainAccess(ctx, req)` 基于与计划编译一致的原子 `View` 规则进行访问诊断。提供方端点租约
+绑定到已入网 Node 与认证工作负载，续期不改变拓扑。
+
+## 新节点托管入网（Managed Enrollment）
+
+托管入网允许应用仅凭服务端认证的 HTTPS 端点与短有效期令牌启动 Node。Node 在本机生成
+ECDSA P-256 私钥，Controller 签发指定 SPIFFE 身份并返回 Node ID、Controller 地址与身份白名单、
+信任域、租户及 Mesh 信任包，后续控制面与数据面均使用 SPIFFE mTLS。
+
+在 Controller 上通过 `controller.WithEnrollment(controller.EnrollmentConfig{Issuer: issuer})` 启用。
+签发器可使用基于现有 CA 的 `spiffe.X509Issuer` 或自定义 `controller.SVIDIssuer`，其叶证书必须能
+链接到 Controller `spiffe.Source` 的信任包。HA 部署中需在 `AllowedControllerIDs` 中列出全部
+可信 Controller ID，并将入网请求路由到目标 `Cell` 的活跃 Leader。嵌入式 Controller 需设置
+`Config.ControllerAddrs` 为对外宣告的 gRPC 地址。
+
+将 `mesh.EnrollmentHandler()` 挂载到宿主的 HTTPS 服务，并配置与入网 URL 匹配的服务器证书。
+该处理器接收 ECDSA P-256 CSR；为支持续期，请在监听器上配置 `tls.RequestClientCert` 并将真实
+TLS 连接透传给处理器（首次 POST 无需客户端证书，续期证书由处理器使用 Mesh 信任包自行校验）。
+
+宿主在调用 Leader 本地签发 API 前，必须先鉴权目标租户与工作负载身份：
+
+```go
+created, err := mesh.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+    Tenant:     "acme",
+    NodeName:   "payments-01",
+    WorkloadID: "spiffe://example.org/workload/payments",
+})
+```
+
+安全交付 `created.Raw`（零 TTL 默认 15 分钟）。可通过 `RevokeEnrollmentToken` 按 ID 吊销令牌，
+对已入网节点则使用 `DisableNode` 或 `RevokeNode`。
+
+在新主机上调用 `node.Join`，再将返回的配置传给 `node.New`：
+
+```go
+cfg, err := node.Join(ctx, node.EnrollmentOptions{
+    URL:      "https://control.example.org/mesh/enroll",
+    Token:    token,
+    StateDir: stateDir,
+})
+if err != nil {
+    return err
+}
+n, err := node.New(cfg)
+```
+
+HTTPS 客户端默认使用系统根证书，私有 HTTPS CA 请传入 `ServerRoots`。响应丢失重试时保持相同
+`StateDir`，以便用原私钥找回已提交的节点。入网完成后，重启时仅需传入 `StateDir` 即可离线加载
+配置。在当前 SVID 到期前由应用调度 `node.RenewEnrollment`；每次续期都会轮换为全新的本地 P-256
+私钥并校验信任包重叠（除非显式设置 `AllowBundleReplacement`），运行中的身份源会在下次读取时自动
+感知更新。
+
+## 宿主扩展与可观测性
+
+`controller.WithDiscovery` 与 `controller.WithGRPCRegistrars` 允许宿主配置发现流限额或在
+Controller 的 gRPC 服务器上挂载自定义服务。业务配置同步建议直接构建在 Mesh 传输之上
+（`Node.ServeHTTP` / `Node.HTTPClient`，见[应用配置示例](../../../examples/app-config/README.zh.md)），
+Mesh 计划始终使用单一签名 v1 契约。
+
+Observer 回调必须尽快返回；指标导出器与业务状态由宿主应用提供，见
+[观测示例](../../../examples/observability/README.zh.md)。

@@ -1,21 +1,30 @@
-# Quickstart（单进程零配置上手）
+# Quickstart (Single-Process Zero-Config)
 
-本例使用 `devmesh.Start` 在单个进程中启动内存版 FastMesh 集群（自动签发临时 SPIFFE CA、启动 Controller 与节点），用于 30 秒内直观体验 FastMesh 的核心能力：
+[English](README.md) · [中文](README.zh.md)
 
-- 通过 `controller.Apply` 声明式发布 `WorkloadGroup`（`checkout`）与 L7 路径前缀授权规则（仅允许 `GET /pay` 前缀）。
-- 通过 `node.ServeHTTP` 与 `node.HTTPClient` 建立经 SPIFFE mTLS 认证的直连 HTTP 通信。
-- 验证合法请求 `GET /pay/order-1` 返回 `200`，越权路径 `GET /admin` 返回 `403`。
-- 通过 `Controller.ExplainAccess` 在控制面结构化诊断允许与拒绝原因及健康端点数量。
+This example uses `devmesh.Start` to launch an in-memory FastMesh cluster inside
+a single process (automatically issuing an ephemeral SPIFFE CA and starting a
+Controller and Nodes) so you can experience FastMesh's core capabilities in
+under 30 seconds:
 
-## 运行
+- Declaratively publish a `WorkloadGroup` (`checkout`) and an L7 path-prefix
+  authorization rule (allowing only `GET /pay` prefixes) via `controller.Apply`.
+- Establish direct SPIFFE mTLS HTTP communication with `node.ServeHTTP` and
+  `node.HTTPClient`.
+- Verify that an authorized request (`GET /pay/order-1`) returns `200`, while an
+  unauthorized path (`GET /admin`) returns `403`.
+- Diagnose allow/deny reasons and healthy endpoint counts on the control plane
+  using `Controller.ExplainAccess`.
 
-从仓库根目录执行：
+## Run
+
+From the repository root:
 
 ```sh
 GOWORK=off go run ./examples/quickstart
 ```
 
-预期输出类似：
+Expected output:
 
 ```text
 GET /pay/order-1 -> 200 paid:/pay/order-1
@@ -24,9 +33,9 @@ ExplainAccess(/pay/order-1): allowed=true reason=allowed healthy_endpoints=1
 ExplainAccess(/admin): allowed=false reason=l7_mismatch healthy_endpoints=1
 ```
 
-## 下一步
+## Next Steps
 
-- 生产级多进程配置热分发与离线韧性：[app-config](../app-config/README.md)
-- HTTP + gRPC 多协议多进程微服务互联：[microservices](../microservices/README.md)
-- 零预置证书托管入网、续期与实时吊销：[managed-enrollment](../managed-enrollment/README.md)
-- 零依赖 Observer 指标采集：[observability](../observability/README.md)
+- Production-style multi-process hot configuration distribution and offline resilience: [app-config](../app-config/README.md)
+- Multi-protocol HTTP + gRPC multi-process microservices: [microservices](../microservices/README.md)
+- Zero-preinstalled-certificate managed enrollment, renewal, and live revocation: [managed-enrollment](../managed-enrollment/README.md)
+- Zero-dependency Observer metrics collection: [observability](../observability/README.md)

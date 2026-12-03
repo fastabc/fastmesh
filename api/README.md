@@ -52,7 +52,7 @@ The internal planwire codec does not verify signatures. Discovery streams
 complete signed plans exclusively over `StreamAggregatedResources`
 (`DeltaAggregatedResources` returns `Unimplemented`). Catalog endpoint messages
 carry serving and terminating state plus generation fencing. See
-[security](../docs/security.md).
+[security](../docs/cookbook/en/security.md).
 
 ## Enrollment retries
 

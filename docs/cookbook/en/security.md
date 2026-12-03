@@ -1,5 +1,7 @@
 # Security model
 
+[English](security.md) · [中文](../zh/security.md)
+
 Production peers use SPIFFE X.509 identities and mutual TLS. Controller IDs are
 explicitly allowlisted. Enrollment binds a Node ID to its transport-authenticated
 workload; a request cannot replace that binding with a claimed Node or tenant.
@@ -44,12 +46,18 @@ retained for recovery; parsed journal fields are reconstructed from verified byt
 
 ## Authorization and lifecycle
 
-BindGrant controls publication; ServiceAccess controls consumption. Group membership
-is resolved during compilation. Established outbound connections follow authorized
-owners; new connections also require usable endpoint leases. Generation tombstones
-prevent delayed registrations from reviving an instance during retention.
-HTTP authorization rejects ambiguous paths, dot segments and encoded separators.
-PathPrefix matches segments: `/api` includes `/api/x`, but excludes `/apix`.
+`BindGrant` controls publication; `ServiceAccess` controls consumption. Group
+membership is resolved during compilation. `DeleteService` cascades the service,
+its endpoints, and all referencing `BindGrant` and `ServiceAccess` objects so
+recreating a same-named service never resurrects old permissions. When a large
+catalog mutation exceeds a backend's `TransactionLimiter` capacity,
+`Controller.commitChanges` commits in safety order (revocations before grants
+and retirements) so every intermediate state grants at most `old ∪ new`.
+Established outbound connections follow authorized owners; new connections also
+require usable endpoint leases. Generation tombstones prevent delayed
+registrations from reviving an instance during retention. HTTP authorization
+rejects ambiguous paths, dot segments and encoded separators. `PathPrefix`
+matches segments: `/api` includes `/api/x`, but excludes `/apix`.
 
 ## Durable recovery
 
@@ -68,11 +76,11 @@ Plan validity bounds offline authorization; tune it to deployment requirements.
 Mesh JSON bodies are limited to 3 MiB before signing/verification copies and decoding.
 Discovery responses (`StreamAggregatedResources` and `FetchSnapshot`) are checked
 as complete protobuf messages against 4 MiB, including signature chains and metadata.
-Oversized new policy is rejected;
-last-good retains its signed deadline. These limits do not truncate permissions.
-Snapshot/journal decoding and encoding enforce a 64 MiB decompressed JSON budget;
-this includes host state and encrypted materials. Existing larger state fails closed
-on recovery. The encoder may allocate JSON before checking the budget, and decoded
-objects/cache snapshots add memory, so these are not peak-RSS guarantees.
-Compiler cache TopologyBytes reports only retained serialized topology; MaxTopologyBytes
-limits that portion (64 MiB by default), alongside entry and pending-work limits.
+Oversized new policy is rejected; last-good retains its signed deadline. These limits
+do not truncate permissions. Snapshot/journal decoding and encoding enforce a 64 MiB
+decompressed JSON budget; this includes host state and encrypted materials. Existing
+larger state fails closed on recovery. The encoder may allocate JSON before checking
+the budget, and decoded objects/cache snapshots add memory, so these are not peak-RSS
+guarantees. Compiler cache `TopologyBytes` reports only retained serialized topology;
+`MaxTopologyBytes` limits that portion (64 MiB by default), alongside entry and
+pending-work limits.

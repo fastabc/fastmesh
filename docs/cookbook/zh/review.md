@@ -1,0 +1,26 @@
+# v0.3.0 代码审查与验证记录
+
+[English](../en/review.md) · [中文](review.md)
+
+## 2026-12-03 存储事务边界、控制面扩展性、托管入网安全与数据面加固
+
+承接 v0.2.0 清理基线（`78837d0`），Phase 0–3（`0c2d330`–`240d6ef`）与 `fastmesh.Version()`（`48ae051`）共解决 10 项缺陷与 7 项扩展性/易用性优化：
+
+- **Phase 0（`0c2d330`）**：新增 `store.TransactionLimiter` 与 `store.ErrTransactionTooLarge`，在 etcd 预检 `MaxTxnOps-1` 并通过 `Controller.commitChanges` 按安全顺序分批提交；`DeleteService` 级联清理关联 `BindGrant` 与 `ServiceAccess`；`dataplane.Listener.acceptLoop` 对 `EMFILE` 等瞬时错误指数退避重试；`node.Listener.close` 尊重 `SetServing(false)`；`Controller.runElection` 独立于对账运行并输出结构化日志。
+- **Phase 1（`62086e0`）**：端点续期改用按服务分片写时复制 `deadlineShards`（`BenchmarkIndexLeaseRenewal10kEndpoints`：`11,405 ns/op`、`16,116 B/op`、`42 allocs/op`，远低于 64 KiB/op 目标）；etcd `WatchRevisions` 改为阻塞背压，memory/file 扩大缓冲并暴露 `DroppedWatchEvents()`，`Index.consume` 批量合并应用；etcd `fencedObjectStore.DeleteObjects` 改为分批事务；`enrollment.Manager.PruneExpired` 按周期与最早过期时间节流；端点续期 `ServiceSpec` 与 `Admission.NodeObject` 热路径改读内存索引。
+- **Phase 2（`e2dd2ea`）**：`node.RenewEnrollment` 每次续期轮换本地 P-256 私钥（`PendingKey` 先落盘防响应丢失），服务端 CAS 原子更新并仅在旧叶证书 `NotAfter` 前保留 `PreviousEnrollmentKey`，同时校验信任包重叠（可由 `AllowBundleReplacement` 放行）；`RegisterResponse` 新增 `tenant` 并重新生成 `discovery.pb.go`，预置入网租户不匹配时快速失败；`Controller.Apply` 预校验悬空组与未知端口引用；共享令牌并发入网 CAS 冲突引入抖动退避。
+- **Phase 3（`240d6ef`）**：`Controller.build` 1 秒时间量化并复用缓存 DSSE 签名（`BenchmarkResourceSameSecond`：`76.04 ns/op`、`0 B/op`、`0 allocs/op`）；心跳跳过已 NACK 版本但保留会话重授权；`plancache` 按租户索引实现 O(1) 旧纪元淘汰；数据面统一 `usable` / `needsDrainFallback` 熔断感知排空回退，`DialPlan` 单次加锁快照熔断器，`executionState` 预建 `outboundEndpoints` 实现 O(1) 准入（`BenchmarkAdmit512Endpoints`：`264.3 ns/op`）。
+- **SDK 版本（`48ae051`）**：根目录新增基于 `runtime/debug.ReadBuildInfo()` 的 `fastmesh.Version()`。
+
+全部包在 macOS arm64 / Go 1.27.4 下通过 `go vet ./...` 与 `go test -race ./...`。
+
+## 2026-12-02–2026-12-03 架构收敛、示例重写与测试归并
+
+承接 2026-11-29 深度审计，P0–P12（`ed2c250`）与 v0.2.0 清理 Phase 1–4 完成了控制面/数据面契约、示例、测试与文档收敛：
+
+- **P0–P12 收敛（`ed2c250`）**：发现流收敛为单一全量签名流（`StreamAggregatedResources`）；`node.Open` 与 `node.New` 统一 `node.Option`；Node 内共享单一 `spiffe.X509Source` 并按需初始化 HTTP/1.1 与 h2c 传输；新增声明式 `Controller.Apply` 与 `ExplainAccess`；分离 `TopologyEpoch` 与 `Revision` 并引入不可变 `BindOwners` 索引；统一 `Cell`/`CellLabelKey` 命名与错误前缀。
+- **Phase 1–4（`9bd6b8f`–`78837d0`）**：移除历史垫片与死代码；归并 153 个碎片测试文件；重写五场景示例矩阵并将冒烟套件迁移为纯 Go（`test/smoke`，验证零 etcd 传递依赖）；清理文档漂移并新增 `TestDocumentationNoStaleTerms`。
+
+## 发布边界
+
+Linux CI、固定版本 etcd 集成测试与定时 fuzz 仍需在目标提交上完成验证。正式发布 `v0.3.0` 前请对照 [发布指南](release.md)。

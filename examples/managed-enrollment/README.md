@@ -1,5 +1,7 @@
 # Managed Enrollment
 
+[English](README.md) · [中文](README.zh.md)
+
 This example demonstrates managed node onboarding and lifecycle management using
 FastMesh public APIs:
 

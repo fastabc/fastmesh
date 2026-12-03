@@ -1,22 +1,34 @@
-# FastMesh 示例
+# FastMesh Examples
 
-这些示例按由浅入深的学习路径组织，全部只使用公开 API，不需要运行额外的 fastmesh 守护进程，且编译依赖图均不包含 etcd。
+[English](README.md) · [中文](README.zh.md)
 
-| 顺序 | 示例 | 运行形态 | 核心 API 与验证目标 |
+These examples are ordered as a progressive learning path. All of them use only
+public APIs, require no extra FastMesh daemon, and have zero etcd dependencies
+in their build graph.
+
+| Order | Example | Topology | Core APIs & Verification Goals |
 | :---: | --- | --- | --- |
-| 1 | [quickstart](quickstart/README.md) | 单进程零配置（`go run`） | `devmesh.Start`、`controller.Apply`（`WorkloadGroup` + L7 前缀）、`ServeHTTP`、`HTTPClient`、403 路径拒绝与 `ExplainAccess` 诊断 |
-| 2 | [app-config](app-config/README.md) | 4 独立进程与目录 | `store/file`、`controller.Apply`、`node.Open`、ETag 304 配置热分发、坏配置回退与离线韧性 |
-| 3 | [microservices](microservices/README.md) | 3 独立进程与目录 | 同一拓扑同时治理 HTTP（`/pay` 前缀）与 gRPC（`Health/Check` 放行、`Watch` 拒绝）、`ServeHTTP`、`ServeGRPC`、`HTTPClient(WithHTTPVersion)`、`GRPCDialOptions`、`WaitService` |
-| 4 | [managed-enrollment](managed-enrollment/README.md) | HTTPS 入网 + mTLS Mesh | `spiffe.X509Issuer`、`controller.WithEnrollment`、`EnrollmentHandler`、`CreateEnrollmentToken`、`node.Join`（CSR 签发与离线重载）、`node.RenewEnrollment`、`RevokeNode` 实时断开与排空 |
-| 5 | [observability](observability/README.md) | 宿主 Observer 适配器 + `devmesh` 实流演示 | `node.Observer`、`controller.Observer`、`node.WithObserver`、`controller.Config.Observer`、`node.Status`、`Inspect` |
+| 1 | [quickstart](quickstart/README.md) | Single-process zero-config (`go run`) | `devmesh.Start`, `controller.Apply` (`WorkloadGroup` + L7 prefix), `ServeHTTP`, `HTTPClient`, 403 path denial, and `ExplainAccess` diagnostics |
+| 2 | [app-config](app-config/README.md) | 4 independent processes & dirs | `store/file`, `controller.Apply`, `node.Open`, ETag 304 hot config distribution, bad-config fallback, and offline resilience |
+| 3 | [microservices](microservices/README.md) | 3 independent processes & dirs | Unified HTTP (`/pay` prefix) + gRPC (`Health/Check` allowed, `Watch` denied) governance, `ServeHTTP`, `ServeGRPC`, `HTTPClient(WithHTTPVersion)`, `GRPCDialOptions`, `WaitService` |
+| 4 | [managed-enrollment](managed-enrollment/README.md) | HTTPS enrollment + mTLS mesh | `spiffe.X509Issuer`, `controller.WithEnrollment`, `EnrollmentHandler`, `CreateEnrollmentToken`, `node.Join` (CSR issuance & offline reload), `node.RenewEnrollment`, `RevokeNode` live disconnect & drain |
+| 5 | [observability](observability/README.md) | Host Observer adapters + `devmesh` live demo | `node.Observer`, `controller.Observer`, `node.WithObserver`, `controller.Config.Observer`, `node.Status`, `Inspect` |
 
-## 离线身份供应与独立模块构建
+## Offline Identity Provisioning & Standalone Module Builds
 
-多进程示例（`app-config`、`microservices`）中的 `setup` 是本地演示的离线身份供应步骤，输出根目录必须不存在，父目录须存在。
-它为每个角色生成独立目录，其中只包含公共 CA 和该角色的证书、私钥（有效期 24 小时），不保存 CA 私钥；运行时的 `-dir` / `-state` 指向具体角色目录。
-Controller 启动后生成演示 join token，示例用 `cp` 模拟可信渠道交付；生产环境推荐使用 [managed-enrollment](managed-enrollment/README.md) 或 Workload API 供应身份。
+The `setup` command in the multi-process examples (`app-config`, `microservices`)
+is a local offline identity-provisioning step. The output root directory must not
+exist yet, while its parent directory must exist. It creates an isolated directory
+for each role containing only the shared CA certificate and that role's leaf
+certificate and private key (valid for 24 hours), without saving the CA private
+key. At runtime, `-dir` / `-state` points to the specific role directory.
+After starting, the Controller writes a demo join token, which the examples
+deliver with `cp` to simulate a trusted channel; production deployments should
+use [managed-enrollment](managed-enrollment/README.md) or a Workload API identity
+source.
 
-如需将任意示例复制为独立工程，复制对应目录的非测试 `.go` 文件即可：
+To copy any example into a standalone Go module, copy the non-test `.go` files
+from its directory:
 
 ```sh
 go mod init example.org/demo
@@ -26,4 +38,7 @@ GOWORK=off go mod tidy
 GOWORK=off go build .
 ```
 
-Go 版本见根目录 `go.mod`。从仓库根目录运行 `GOWORK=off go test -tags=smoke -v ./test/smoke`，会在 5 个临时独立 Go 模块中分别构建、校验零 etcd 依赖并端到端运行全部示例。
+See the root `go.mod` for the Go toolchain version. Running
+`GOWORK=off go test -tags=smoke -v ./test/smoke` from the repository root builds
+all five examples in temporary standalone Go modules, verifies zero etcd
+dependencies, and executes them end to end.

@@ -1,16 +1,21 @@
 # Integration
 
-Use the Go version in [go.mod](../go.mod). Full executable programs are in
-[quickstart](../examples/quickstart/README.md), [microservices (HTTP + gRPC)](../examples/microservices/README.md),
-[application configuration](../examples/app-config/README.md),
-and [managed enrollment](../examples/managed-enrollment/README.md).
+[English](integration.md) · [中文](../zh/integration.md)
+
+Use the Go version in [go.mod](../../../go.mod). Full executable programs are in
+[quickstart](../../../examples/quickstart/README.md), [microservices (HTTP + gRPC)](../../../examples/microservices/README.md),
+[application configuration](../../../examples/app-config/README.md),
+and [managed enrollment](../../../examples/managed-enrollment/README.md).
+Inspect the linked SDK module version at runtime via `fastmesh.Version()`.
 
 ## Node
 
 Supply `node.Config.Identity` with a SPIFFE Source, `ControllerAddrs` with reachable
 addresses, `AllowedControllerIDs` with exact identities, and `TrustDomain` and
 `Tenant` for admission. `JoinToken` or `JoinTokenFile` (loaded consistently by both
-`node.Open` and `node.New`) is used for initial enrollment. Give each Node its own
+`node.Open` and `node.New`) is used for initial enrollment; preprovisioned
+`Bootstrap.Register` returns the token's bound tenant so a mismatched `Tenant`
+configuration fails fast instead of waiting indefinitely. Give each Node its own
 `StateDir`; concurrent owners are rejected.
 
 Call `node.Open(ctx, identity, opts...)` (or `node.New(cfg, opts...)` followed by
@@ -23,23 +28,29 @@ use `Dial`, `HTTPClient` or `GRPCDialOptions`. Wait for availability with
 `ConnectTimeout` bounds an attempt and endpoint deregistration; `DialTimeout`
 bounds the overall dial; `DrainTimeout` bounds `Listener.Close()` and `Node.Close()`
 graceful draining (including HTTP and gRPC servers bound via `ServeHTTP` and
-`ServeGRPC`). `Close` cancels the Node's identity cache context and waits for
-control/apply work, so blocking observers can outlive that timeout. Honor callback
-cancellation. The caller owns the identity Source; Node closes its local state
-after apply stops. Wildcard listener addresses require a concrete advertised address.
+`ServeGRPC`). `Listener.Close()` respects `SetServing(false)` and never
+re-advertises a non-serving instance as serving during shutdown. `Close` cancels
+the Node's identity cache context and waits for control/apply work, so blocking
+observers can outlive that timeout. Honor callback cancellation. The caller owns
+the identity Source; Node closes its local state after apply stops. Wildcard
+listener addresses require a concrete advertised address.
 
 ## Controller
 
 Provide `controller.Config` with ID, SPIFFE identity, trust domain, ObjectStore and
 LeaseStore. Built-in backends are `store/memory`, `store/file` and `store/etcd`.
-The object backend must provide coherent View, complete revision watches, and
-atomic fenced object transactions for registration;
-use the shared store conformance helpers for custom backends. Run `Serve(ctx, listener)`.
-Use shared etcd for multiple Controllers and assign Cell/CellLabelKey consistently.
+The object backend must provide coherent `View`, complete revision watches
+(`RevisionWatcher`), and atomic fenced object transactions for registration;
+use the shared `store/storetest` conformance helpers (including
+`RunLargeTransactionConformance`) for custom backends. Run `Serve(ctx, listener)`.
+Use shared etcd for multiple Controllers and assign `Cell`/`CellLabelKey` consistently.
 Use the same backend for objects and leases. The etcd writer checks the leader lease
-in its write transaction, including when the object store is wrapped with `store.NewMetered`.
-Memory and file target a single Controller owner. Their generic single-object write
-path checks the lease before writing. Registration uses an atomic fenced transaction.
+in its write transaction, including when the object store is wrapped with
+`store.NewMetered`, and reports its per-transaction capacity via `TransactionLimiter`
+(configurable via `etcd.Config.MaxTxnOps`, defaulting to 128). Leader lease renewal
+runs asynchronously from reconciliation. Memory and file target a single Controller
+owner; their generic single-object write path checks the lease before writing, and
+registration uses an atomic fenced transaction.
 
 Import the backend in the host that creates it. The root module maintains the etcd
 adapter and tests together with the SDK. Applications can inspect their compiled
@@ -49,13 +60,15 @@ Declare tenant services, providers (SPIFFE IDs or `ProviderGroups` / `"group:<na
 and access rules with `Apply(ctx, spec)` on the leader (which validates declared
 group and port references before writing and splits large changesets in safety
 order on bounded backends such as etcd), or manage individual objects with
-`PutService`, `PutBindGrant` and `PutServiceAccess`.
-BindGrant permits a workload or WorkloadGroup to publish a service; ServiceAccess
-permits a caller or group to consume it, with optional port and HTTP method/path
-rules. No matching permission means deny. Use `ExplainAccess(ctx, req)` to evaluate
-effective access against an atomic `store.Viewer` snapshot using the same rules as
-plan compilation. Provider endpoint leases bind to the enrolled Node and
-authenticated workload, and renew without changing topology.
+`PutService`, `PutBindGrant`, `PutServiceAccess` and `DeleteService` (which
+cascades endpoints, bind grants and access rules for that service).
+`BindGrant` permits a workload or `WorkloadGroup` to publish a service;
+`ServiceAccess` permits a caller or group to consume it, with optional port and
+HTTP method/path rules. No matching permission means deny. Use
+`ExplainAccess(ctx, req)` to evaluate effective access against an atomic
+`store.Viewer` snapshot using the same rules as plan compilation. Provider
+endpoint leases bind to the enrolled Node and authenticated workload, and renew
+without changing topology.
 
 ## Managed enrollment for new nodes
 
@@ -130,9 +143,9 @@ subsequent calls.
 applications to configure discovery limits or mount additional gRPC services on
 the controller server. Applications synchronizing custom business configuration
 build directly on the mesh transport (`Node.ServeHTTP` / `Node.HTTPClient`, see
-the [application configuration example](../examples/app-config/README.md)). Mesh
+the [application configuration example](../../../examples/app-config/README.md)). Mesh
 plans always use the single signed v1 contract.
 
 Observer callbacks must return promptly. Hosts supply metrics exporters and
-product-specific status owners; see the [observer example](../examples/observability/README.md).
+product-specific status owners; see the [observer example](../../../examples/observability/README.md).
 Applications own business configuration semantics and rollout acknowledgements.
