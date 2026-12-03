@@ -96,6 +96,9 @@ func (s *Store) DeleteObject(_ context.Context, key store.ObjectKey) error {
 
 // DeleteObjectIfVersion satisfies store.ConditionalObjectDeleter.
 func (s *Store) DeleteObjectIfVersion(_ context.Context, key store.ObjectKey, resourceVersion int64) error {
+	if resourceVersion <= 0 {
+		return store.ErrConflict
+	}
 	return s.deleteObject(key, resourceVersion)
 }
 

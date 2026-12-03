@@ -84,3 +84,94 @@ func TestDecodePlanBodyIsolatesUnknownL7RuleAndRejectsDuplicateServicePort(t *te
 		t.Fatalf("preserved source = %s, want spiffe://test/orders", decoded.Inbound[0].Allow[0].Source)
 	}
 }
+
+func TestDecodePlanBodyIsolatesMalformedAllowRuleJSONTypes(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UTC()
+	base := model.Plan{
+		TypeURL:       model.PlanTypeURL,
+		Tenant:        "acme",
+		NodeID:        "node-1",
+		Workload:      spiffeid.RequireFromString("spiffe://test/payments"),
+		InputRevision: 11,
+		NotAfter:      now.Add(time.Minute),
+		Inbound: []model.InboundService{
+			{
+				Service: "payments",
+				Port:    model.ServicePort{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP},
+				Allow: []model.InboundAllow{
+					{Source: spiffeid.RequireFromString("spiffe://test/orders"), L7: &model.HTTPMatch{Method: "POST", Path: "/pay"}},
+				},
+			},
+		},
+	}
+	base.Hash = base.ContentHash()
+
+	cases := []struct {
+		name      string
+		mutate    func(first map[string]any)
+		wantAllow int
+	}{
+		{
+			name: "bad-source-type-preserves-valid-sibling",
+			mutate: func(first map[string]any) {
+				allow := first["allow"].([]any)
+				allow = append(allow, map[string]any{"source": 12345})
+				first["allow"] = allow
+			},
+			wantAllow: 1,
+		},
+		{
+			name: "bad-l7-methods-type-preserves-valid-sibling",
+			mutate: func(first map[string]any) {
+				allow := first["allow"].([]any)
+				allow = append(allow, map[string]any{
+					"source": "spiffe://test/canary",
+					"l7":     map[string]any{"methods": "GET"},
+				})
+				first["allow"] = allow
+			},
+			wantAllow: 1,
+		},
+		{
+			name: "non-array-allow-fails-closed-for-port",
+			mutate: func(first map[string]any) {
+				first["allow"] = map[string]any{"source": "spiffe://test/orders"}
+			},
+			wantAllow: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rawWire, err := json.Marshal(planwire.FromPlan(base))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(rawWire, &doc); err != nil {
+				t.Fatal(err)
+			}
+			first := doc["topology"].(map[string]any)["inbound"].([]any)[0].(map[string]any)
+			tc.mutate(first)
+			mutated, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := planwire.DecodePlanBody(mutated)
+			if err != nil {
+				t.Fatalf("DecodePlanBody err=%v", err)
+			}
+			if len(decoded.Inbound) != 1 {
+				t.Fatalf("decoded.Inbound len=%d, want 1", len(decoded.Inbound))
+			}
+			if len(decoded.Inbound[0].Allow) != tc.wantAllow {
+				t.Fatalf("Allow len=%d, want %d", len(decoded.Inbound[0].Allow), tc.wantAllow)
+			}
+			if tc.wantAllow == 1 && decoded.Inbound[0].Allow[0].Source.String() != "spiffe://test/orders" {
+				t.Fatalf("preserved source=%s, want spiffe://test/orders", decoded.Inbound[0].Allow[0].Source)
+			}
+		})
+	}
+}

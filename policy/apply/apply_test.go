@@ -379,3 +379,72 @@ func TestSentinelMessagesUsePackagePrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreDistinguishesMissingReferencedPayloadFromEmptyDir(t *testing.T) {
+	t.Run("pending-missing-falls-back-to-last-good", func(t *testing.T) {
+		dir := t.TempDir()
+		st := fixture.OpenState(t, dir)
+		p := NewPipeline(NewHolder(), st)
+		if err := p.Apply(context.Background(), snap("sha256:r1")); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SaveApplyPending(snap("sha256:r2")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "plan-2.json.gz")); err != nil {
+			t.Fatal(err)
+		}
+		restored := NewPipeline(NewHolder(), st)
+		rev, err := restored.Restore()
+		if err != nil {
+			t.Fatalf("Restore(pending missing) err=%v, want fallback to sha256:r1", err)
+		}
+		if rev != "sha256:r1" || restored.Current() != "sha256:r1" {
+			t.Fatalf("restored rev=%q current=%q, want sha256:r1", rev, restored.Current())
+		}
+	})
+
+	t.Run("committed-missing-fails-and-preserves-state", func(t *testing.T) {
+		dir := t.TempDir()
+		st := fixture.OpenState(t, dir)
+		if err := st.SaveApplyPending(snap("sha256:r1")); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.CommitApply(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "plan-1.json.gz")); err != nil {
+			t.Fatal(err)
+		}
+		h := NewHolder()
+		p := NewPipeline(h, st)
+		rev, err := p.Restore()
+		if !errors.Is(err, state.ErrMissingPayload) {
+			t.Fatalf("Restore(committed missing) = (%q, %v), want ErrMissingPayload", rev, err)
+		}
+		if h.Load() != nil {
+			t.Fatalf("holder unexpectedly populated on missing committed payload")
+		}
+	})
+
+	t.Run("last-good-missing-fails-and-preserves-state", func(t *testing.T) {
+		dir := t.TempDir()
+		st := fixture.OpenState(t, dir)
+		p := NewPipeline(NewHolder(), st)
+		if err := p.Apply(context.Background(), snap("sha256:r1")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "plan-1.json.gz")); err != nil {
+			t.Fatal(err)
+		}
+		h := NewHolder()
+		restored := NewPipeline(h, st)
+		rev, err := restored.Restore()
+		if !errors.Is(err, state.ErrMissingPayload) {
+			t.Fatalf("Restore(last-good missing) = (%q, %v), want ErrMissingPayload", rev, err)
+		}
+		if h.Load() != nil {
+			t.Fatalf("holder unexpectedly populated on missing last-good payload")
+		}
+	})
+}

@@ -161,6 +161,38 @@ func RunWatchConformance(t *testing.T, open func(t *testing.T) store.WatchableSt
 		}
 	})
 
+	t.Run("subscriber-isolation", func(t *testing.T) {
+		t.Parallel()
+		st := open(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		ch1, err := st.WatchObjects(ctx, store.DefaultTenant, "Route")
+		if err != nil {
+			t.Fatalf("WatchObjects(1) returned error: %v", err)
+		}
+		ch2, err := st.WatchObjects(ctx, store.DefaultTenant, "Route")
+		if err != nil {
+			t.Fatalf("WatchObjects(2) returned error: %v", err)
+		}
+		if _, err := st.PutObject(context.Background(), store.Object{
+			Key:    store.ObjectKey{Tenant: store.DefaultTenant, Kind: "Route", Name: "shared"},
+			Data:   []byte(`{"path":"/ok"}`),
+			Labels: map[string]string{"env": "prod"},
+		}); err != nil {
+			t.Fatalf("PutObject returned error: %v", err)
+		}
+		ev1 := recvEvent(t, ch1)
+		ev2 := recvEvent(t, ch2)
+		ev1.Object.Data[0] = 'X'
+		ev1.Object.Labels["env"] = "mutated"
+		if string(ev2.Object.Data) != `{"path":"/ok"}` {
+			t.Fatalf("subscriber 2 data mutated: %q", string(ev2.Object.Data))
+		}
+		if ev2.Object.Labels["env"] != "prod" {
+			t.Fatalf("subscriber 2 labels mutated: %+v", ev2.Object.Labels)
+		}
+	})
+
 	t.Run("ctx-cancel", func(t *testing.T) {
 		t.Parallel()
 		st := open(t)

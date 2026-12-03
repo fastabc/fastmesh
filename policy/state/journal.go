@@ -217,9 +217,12 @@ func (s *Store) LoadApplyJournal() (ApplyJournal, error) {
 	if !isSafePayloadName(st.PendingFile) {
 		return ApplyJournal{}, errors.New("state: invalid apply journal payload path")
 	}
-	snap, err := s.loadEnvelopeFile(st.PendingFile)
+	snap, err := s.loadReferencedPayload("pending_file", st.PendingFile)
 	if err != nil {
-		return ApplyJournal{}, err
+		return ApplyJournal{
+			Decision:      st.Decision,
+			InputRevision: st.PendingInputRevision,
+		}, err
 	}
 	return ApplyJournal{
 		Decision:      st.Decision,

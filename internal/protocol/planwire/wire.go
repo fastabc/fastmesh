@@ -137,9 +137,19 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 	}
 	seenInbound := make(map[model.ServiceRef]bool, len(wire.Topology.Inbound))
 	for _, raw := range wire.Topology.Inbound {
-		var in model.InboundService
-		if json.Unmarshal(raw, &in) != nil {
+		var item struct {
+			Service    string            `json:"service"`
+			Port       model.ServicePort `json:"port"`
+			RequiresL7 bool              `json:"requires_l7"`
+			Allow      json.RawMessage   `json:"allow"`
+		}
+		if json.Unmarshal(raw, &item) != nil {
 			continue
+		}
+		in := model.InboundService{
+			Service:    item.Service,
+			Port:       item.Port,
+			RequiresL7: item.RequiresL7,
 		}
 		ref := model.ServiceRef{Service: in.Service, Port: in.Port.Name}
 		if seenInbound[ref] {
@@ -150,19 +160,15 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 		}
 		seenInbound[ref] = true
 		headerCheck := p
-		headerCheck.Inbound = []model.InboundService{{Service: in.Service, Port: in.Port, RequiresL7: in.RequiresL7}}
+		headerCheck.Inbound = []model.InboundService{in}
 		headerCheck.Outbound = nil
 		if !headerCheck.Valid() {
 			continue
 		}
-		var rawFields struct {
-			Allow []json.RawMessage `json:"allow"`
-		}
-		if json.Unmarshal(raw, &rawFields) != nil {
-			in.Allow = nil
-		} else {
-			filtered := make([]model.InboundAllow, 0, len(rawFields.Allow))
-			for _, rawAllow := range rawFields.Allow {
+		var rawRules []json.RawMessage
+		if len(item.Allow) > 0 && json.Unmarshal(item.Allow, &rawRules) == nil {
+			filtered := make([]model.InboundAllow, 0, len(rawRules))
+			for _, rawAllow := range rawRules {
 				if rule, ok := decodeValidInboundAllow(p, in, rawAllow); ok {
 					filtered = append(filtered, rule)
 				}

@@ -103,3 +103,59 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 		t.Fatalf("deleted service registered: %v", err)
 	}
 }
+
+func TestDeleteServiceAndAdminDeletesRejectInvalidInputWithoutSideEffects(t *testing.T) {
+	c, s, session := endpointCatalogController(t)
+	ctx := context.Background()
+	m := endpoint.Manager{Objects: s, Viewer: s}
+	req := endpoint.Registration{Service: "payments", Port: "api", InstanceID: "live", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true}
+	if _, err := m.Register(ctx, session, req); err != nil {
+		t.Fatal(err)
+	}
+	// Also seed a same-named service in default tenant to confirm empty tenant does not touch default or acme.
+	if err := c.PutService(ctx, model.Service{Tenant: model.DefaultTenant, Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		tenant string
+		name   string
+	}{
+		{"", "payments"},
+		{"acme", ""},
+		{" bad", "payments"},
+		{"acme", "bad name"},
+	} {
+		if err := c.DeleteService(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("DeleteService(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
+		}
+		if err := c.DeleteBindGrant(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("DeleteBindGrant(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
+		}
+		if err := c.DeleteServiceAccess(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("DeleteServiceAccess(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
+		}
+		if err := c.DeleteWorkloadGroup(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("DeleteWorkloadGroup(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
+		}
+	}
+
+	// Both default and acme services and acme endpoint must remain untouched.
+	if _, err := s.GetObject(ctx, store.ObjectKey{Tenant: model.DefaultTenant, Kind: model.ServiceKind, Name: "payments"}); err != nil {
+		t.Fatalf("default service unexpectedly deleted: %v", err)
+	}
+	if objects, err := s.ListObjects(ctx, "acme", model.EndpointKind); err != nil || len(objects) != 1 {
+		t.Fatalf("acme endpoints = %d err=%v, want 1 untouched", len(objects), err)
+	}
+
+	// Deleting a missing service returns ErrNotFound without deleting orphaned endpoints.
+	if err := s.DeleteObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteService(ctx, "acme", "payments"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("DeleteService(missing) err=%v want store.ErrNotFound", err)
+	}
+	if objects, err := s.ListObjects(ctx, "acme", model.EndpointKind); err != nil || len(objects) != 1 {
+		t.Fatalf("orphaned endpoint unexpectedly deleted on ErrNotFound: len=%d err=%v", len(objects), err)
+	}
+}

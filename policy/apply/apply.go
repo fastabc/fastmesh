@@ -176,6 +176,11 @@ func (p *Pipeline) Restore() (snapshot.Revision, error) {
 			return "", err
 		}
 		snap, err = p.state.LoadLastGood()
+	case errors.Is(err, state.ErrMissingPayload) && journal.Decision == state.ApplyDecisionPending:
+		if err := p.state.ClearApplyJournal(); err != nil {
+			return "", err
+		}
+		snap, err = p.state.LoadLastGood()
 	case errors.Is(err, state.ErrNotFound):
 		snap, err = p.state.LoadLastGood()
 	default:

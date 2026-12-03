@@ -10,6 +10,10 @@ import (
 // ErrNotFound is returned when no state has been persisted yet.
 var ErrNotFound = errors.New("state: not found")
 
+// ErrMissingPayload is returned when a persisted state pointer references a
+// payload filename that is missing on disk.
+var ErrMissingPayload = errors.New("state: referenced payload missing")
+
 // ErrCommitDecisionUncertain means the committed state pointer was renamed into
 // place but its directory fsync failed. Callers must not treat the target
 // revision as rejected: after this point a restart may observe either the old

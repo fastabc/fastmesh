@@ -94,11 +94,24 @@ func RunObjectVersionConformance(t *testing.T, open func(t *testing.T) store.Obj
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := deleter.DeleteObjectIfVersion(context.Background(), key, 0); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("zero-version DeleteObjectIfVersion err=%v want ErrConflict", err)
+		}
+		if err := deleter.DeleteObjectIfVersion(context.Background(), key, -1); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("negative-version DeleteObjectIfVersion err=%v want ErrConflict", err)
+		}
+		stillThere, err := st.GetObject(context.Background(), key)
+		if err != nil || stillThere.ResourceVersion != current.ResourceVersion {
+			t.Fatalf("invalid conditional delete mutated object: obj=%+v err=%v", stillThere, err)
+		}
 		if err := deleter.DeleteObjectIfVersion(context.Background(), key, first.ResourceVersion); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("stale DeleteObjectIfVersion err=%v want ErrConflict", err)
 		}
 		if err := deleter.DeleteObjectIfVersion(context.Background(), key, current.ResourceVersion); err != nil {
 			t.Fatalf("matched DeleteObjectIfVersion: %v", err)
+		}
+		if err := deleter.DeleteObjectIfVersion(context.Background(), key, current.ResourceVersion); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("missing-key DeleteObjectIfVersion err=%v want ErrNotFound", err)
 		}
 		if _, err := st.GetObject(context.Background(), key); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("GetObject after delete err=%v want ErrNotFound", err)

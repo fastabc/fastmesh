@@ -48,7 +48,6 @@ func (s *Store) broadcastSingleObjectEventLocked(ev store.Event) {
 	if len(s.watchers) == 0 {
 		return
 	}
-	ev.Object = storeutil.CloneObject(ev.Object)
 	for _, watcher := range s.watchers {
 		if watcher.tenant != "" && ev.Object.Key.Tenant != watcher.tenant {
 			continue
@@ -56,8 +55,10 @@ func (s *Store) broadcastSingleObjectEventLocked(ev store.Event) {
 		if !watcher.kinds.Matches(ev.Object.Key.Kind) {
 			continue
 		}
+		owned := ev
+		owned.Object = storeutil.CloneObject(ev.Object)
 		select {
-		case watcher.ch <- ev:
+		case watcher.ch <- owned:
 		default:
 			s.droppedWatchEvents++
 		}

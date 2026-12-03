@@ -35,6 +35,8 @@ type Event struct {
 // is not an optimization for the subscriber, which would filter anyway: it is
 // what stops an unrelated write from being delivered to every subscriber in the
 // process, under the store's lock, so that each can decide it does not care.
+// Each subscriber receives an independently owned copy of Event.Object, so
+// mutating Data or Labels never affects other subscribers or the store.
 type WatchableStore interface {
 	ObjectStore
 	WatchObjects(ctx context.Context, tenant string, kinds ...string) (<-chan Event, error)

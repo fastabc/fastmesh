@@ -224,6 +224,9 @@ func (s *Store) DeleteObjects(ctx context.Context, keys []store.ObjectKey) (int,
 
 // DeleteObjectIfVersion satisfies store.ConditionalObjectDeleter.
 func (s *Store) DeleteObjectIfVersion(ctx context.Context, key store.ObjectKey, resourceVersion int64) error {
+	if resourceVersion <= 0 {
+		return store.ErrConflict
+	}
 	key = storeutil.NormalizeObjectKey(key)
 	objectKey := s.objectKey(key)
 	txn, err := s.client.Txn(ctx).
@@ -297,6 +300,9 @@ func (s fencedObjectStore) deleteObjectWithToken(ctx context.Context, key store.
 }
 
 func (s fencedObjectStore) DeleteObjectIfVersion(ctx context.Context, key store.ObjectKey, resourceVersion int64) error {
+	if resourceVersion <= 0 {
+		return store.ErrConflict
+	}
 	token, err := s.fenceToken(ctx)
 	if err != nil {
 		return err

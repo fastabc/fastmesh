@@ -33,10 +33,10 @@ func (s *Store) LoadLastGood() (*snapshot.Snapshot, error) {
 	if err == nil {
 		s.persisted = &st
 		if st.Decision == ApplyDecisionCommitted {
-			return s.loadEnvelopeFile(st.PendingFile)
+			return s.loadReferencedPayload("pending_file", st.PendingFile)
 		}
 		if st.LastGoodFile != "" {
-			return s.loadEnvelopeFile(st.LastGoodFile)
+			return s.loadReferencedPayload("last_good_file", st.LastGoodFile)
 		}
 		return nil, ErrNotFound
 	}
@@ -44,6 +44,14 @@ func (s *Store) LoadLastGood() (*snapshot.Snapshot, error) {
 		return nil, err
 	}
 	return s.loadEnvelopeFile(snapshotFile)
+}
+
+func (s *Store) loadReferencedPayload(field, name string) (*snapshot.Snapshot, error) {
+	snap, err := s.loadEnvelopeFile(name)
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s=%q", ErrMissingPayload, field, name)
+	}
+	return snap, err
 }
 
 func (s *Store) loadEnvelopeFile(name string) (*snapshot.Snapshot, error) {

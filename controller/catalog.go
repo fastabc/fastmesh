@@ -48,8 +48,10 @@ func (c *Controller) PutServiceAccess(ctx context.Context, access model.ServiceA
 }
 
 func (c *Controller) DeleteService(ctx context.Context, tenant, name string) error {
-	err := c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name})
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	if !model.ExactName(tenant) || !model.ExactName(name) {
+		return model.ErrInvalid
+	}
+	if err := c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name}); err != nil {
 		return err
 	}
 	objects, listErr := c.objects.ListObjects(ctx, tenant, model.EndpointKind)
@@ -57,18 +59,25 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 		return listErr
 	}
 	for _, obj := range objects {
-		var record model.EndpointRecord
-		if json.Unmarshal(obj.Data, &record) != nil || record.Endpoint.Service != name {
+		if !belongsToService(obj, tenant, name) {
 			continue
 		}
-		if deleteErr := c.deleteServiceEndpoint(ctx, obj.Key, name, obj.ResourceVersion); deleteErr != nil {
+		if deleteErr := c.deleteServiceEndpoint(ctx, obj.Key, tenant, name, obj.ResourceVersion); deleteErr != nil {
 			return deleteErr
 		}
 	}
-	return err
+	return nil
 }
 
-func (c *Controller) deleteServiceEndpoint(ctx context.Context, key store.ObjectKey, service string, version int64) error {
+func belongsToService(obj store.Object, tenant, service string) bool {
+	if obj.Key.Tenant != tenant {
+		return false
+	}
+	var record model.EndpointRecord
+	return json.Unmarshal(obj.Data, &record) == nil && record.Endpoint.Service == service
+}
+
+func (c *Controller) deleteServiceEndpoint(ctx context.Context, key store.ObjectKey, tenant, service string, version int64) error {
 	for range 8 {
 		err := store.DeleteObjectIfVersion(ctx, c.objects, key, version)
 		if err == nil || errors.Is(err, store.ErrNotFound) {
@@ -87,24 +96,35 @@ func (c *Controller) deleteServiceEndpoint(ctx context.Context, key store.Object
 		if getErr != nil {
 			return getErr
 		}
-		var record model.EndpointRecord
-		if json.Unmarshal(latest.Data, &record) != nil || record.Endpoint.Service != service {
+		if !belongsToService(latest, tenant, service) {
 			return nil
 		}
 		version = latest.ResourceVersion
 	}
 	return store.ErrConflict
 }
+
 func (c *Controller) DeleteBindGrant(ctx context.Context, tenant, name string) error {
+	if !model.ExactName(tenant) || !model.ExactName(name) {
+		return model.ErrInvalid
+	}
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.BindGrantKind, Name: name})
 }
+
 func (c *Controller) DeleteServiceAccess(ctx context.Context, tenant, name string) error {
+	if !model.ExactName(tenant) || !model.ExactName(name) {
+		return model.ErrInvalid
+	}
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.ServiceAccessKind, Name: name})
 }
 
 func (c *Controller) PutWorkloadGroup(ctx context.Context, group model.WorkloadGroup) error {
 	return putCatalogSpec(ctx, c.objects, group.Tenant, model.WorkloadGroupKind, group.Name, group)
 }
+
 func (c *Controller) DeleteWorkloadGroup(ctx context.Context, tenant, name string) error {
+	if !model.ExactName(tenant) || !model.ExactName(name) {
+		return model.ErrInvalid
+	}
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.WorkloadGroupKind, Name: name})
 }
