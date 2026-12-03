@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"sync/atomic"
+	"time"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -25,6 +26,24 @@ type executionState struct {
 	plan     *model.Plan
 	inbound  map[ServiceRef]*compiledInbound
 	outbound map[ServiceRef]*model.OutboundService
+}
+
+func (s *executionState) fresh(now time.Time) bool {
+	return s != nil && s.plan != nil && now.Before(s.plan.NotAfter)
+}
+
+func (s *executionState) inboundEntry(ref ServiceRef) *compiledInbound {
+	if s == nil {
+		return nil
+	}
+	return s.inbound[ref]
+}
+
+func (s *executionState) outboundEntry(ref ServiceRef) *model.OutboundService {
+	if s == nil {
+		return nil
+	}
+	return s.outbound[ref]
 }
 
 func compileInboundEntry(in *model.InboundService) *compiledInbound {
@@ -78,6 +97,10 @@ func (h *planHolder) Load() *model.Plan {
 		return next.plan
 	}
 	return nil
+}
+
+func (r *Runtime) state() *executionState {
+	return r.plan.current.Load()
 }
 
 // lookupCompiledInbound returns the compiled entry and handled=true whenever p

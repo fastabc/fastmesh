@@ -6,6 +6,7 @@ import (
 	"errors"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
@@ -29,6 +30,14 @@ type cacheKey struct {
 	recipient     model.NodeIdentity
 }
 
+type cachedResource struct {
+	typeURL       string
+	inputRevision int64
+	notAfter      time.Time
+	res           *discoveryv1.Resource
+	plan          model.Plan
+}
+
 type pendingProjection struct {
 	ready, observed chan struct{}
 	value           projection
@@ -37,6 +46,7 @@ type pendingProjection struct {
 	waiters         int
 	complete        bool
 	retained        *list.Element
+	lastResource    atomic.Pointer[cachedResource]
 }
 
 // Cache has bounded completed and pending entries. Configure limits before use;
@@ -141,7 +151,26 @@ func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient mod
 	if pending.err != nil {
 		return nil, model.Plan{}, pending.err
 	}
-	return resource(pending.value, s, typeURL, now, validity)
+	targetRev := pending.value.plan.InputRevision
+	if s != nil {
+		targetRev = s.Revision
+	}
+	targetNotAfter := now.Add(validity).UTC()
+	if cached := pending.lastResource.Load(); cached != nil && cached.typeURL == typeURL && cached.inputRevision == targetRev && cached.notAfter.Equal(targetNotAfter) {
+		return cached.res, cached.plan, nil
+	}
+	res, plan, err := resource(pending.value, s, typeURL, now, validity)
+	if err != nil {
+		return nil, plan, err
+	}
+	pending.lastResource.Store(&cachedResource{
+		typeURL:       typeURL,
+		inputRevision: targetRev,
+		notAfter:      targetNotAfter,
+		res:           res,
+		plan:          plan,
+	})
+	return res, plan, nil
 }
 
 func (c *Cache) release(key cacheKey, p *pendingProjection) {

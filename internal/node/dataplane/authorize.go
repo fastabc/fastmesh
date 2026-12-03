@@ -89,6 +89,20 @@ func allowedInbound(in *model.InboundService, peer spiffeid.ID, httpMode, hasReq
 	return false
 }
 
+func (c *Conn) allowedState(state *executionState) bool {
+	if !c.outbound {
+		return allowedCompiledInbound(state.inboundEntry(c.ref), c.peer, c.httpMode, false, "", "")
+	}
+	if out := state.outboundEntry(c.ref); out != nil {
+		for _, owner := range out.Owners {
+			if owner == c.peer {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c *Conn) allowed(p *model.Plan) bool {
 	if !c.outbound {
 		return c.runtime.AllowedInboundMethodPath(p, c.ref, c.peer, c.httpMode, false, "", "")

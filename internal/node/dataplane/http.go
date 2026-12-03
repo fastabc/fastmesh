@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -24,39 +25,17 @@ func PeerContext(ctx context.Context, c net.Conn) context.Context {
 func (r *Runtime) HTTPHandler(ref ServiceRef, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		id, ok := PeerFromContext(req.Context())
-		p := r.CurrentPlan()
+		state := r.state()
 		observer := r.Observer()
-		ci, handled := r.lookupCompiledInbound(p, ref)
-		var l7 bool
-		if handled {
-			if ci != nil {
-				l7 = ci.hasL7
-			}
-		} else if in := Inbound(p, ref); in != nil {
-			l7 = in.RequiresL7
-			for _, rule := range in.Allow {
-				if rule.L7 != nil {
-					l7 = true
-					break
-				}
-			}
-		}
-		if l7 && !model.CanonicalRequestPath(req.URL.Path, req.URL.RawPath) {
+		ci := state.inboundEntry(ref)
+		if ci != nil && ci.hasL7 && !model.CanonicalRequestPath(req.URL.Path, req.URL.RawPath) {
 			if observer != nil {
 				observer.ConnDenied(model.DirectionInbound, ref, id, "mesh: non-canonical request path")
 			}
 			http.Error(w, "service access denied", http.StatusForbidden)
 			return
 		}
-		allowed := false
-		if ok && Fresh(p) {
-			if handled {
-				allowed = allowedCompiledInbound(ci, id, true, true, req.Method, req.URL.Path)
-			} else {
-				allowed = allowedInbound(Inbound(p, ref), id, true, true, req.Method, req.URL.Path)
-			}
-		}
-		if !allowed {
+		if !ok || !state.fresh(time.Now()) || !allowedCompiledInbound(ci, id, true, true, req.Method, req.URL.Path) {
 			if observer != nil {
 				observer.ConnDenied(model.DirectionInbound, ref, id, model.ErrDenied.Error())
 			}

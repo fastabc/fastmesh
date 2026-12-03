@@ -43,7 +43,11 @@ func (r *Runtime) Reconcile() error {
 		r.mu.Unlock()
 		return net.ErrClosed
 	}
-	p := r.CurrentPlan()
+	state := r.state()
+	var p *model.Plan
+	if state != nil {
+		p = state.plan
+	}
 	circuits := map[endpointKey]*breaker.Breaker{}
 	if p != nil {
 		for _, out := range p.Outbound {
@@ -61,7 +65,7 @@ func (r *Runtime) Reconcile() error {
 	r.signalAvailability()
 	var revoked []*Conn
 	for c := range r.active {
-		if c.ready && !c.allowed(p) {
+		if c.ready && !c.allowedState(state) {
 			revoked = append(revoked, c)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/fastabc/fastmesh/model"
 
@@ -15,15 +16,15 @@ import (
 )
 
 func (r *Runtime) Listen(ctx context.Context, ref ServiceRef, address string, httpMode bool) (*Listener, error) {
-	p := r.CurrentPlan()
-	in := r.Inbound(p, ref)
-	if !Fresh(p) || in == nil || (in.RequiresL7 && !httpMode) || (httpMode && in.Port.Protocol != "http" && in.Port.Protocol != "grpc") {
+	state := r.state()
+	ci := state.inboundEntry(ref)
+	if !state.fresh(time.Now()) || ci == nil || ci.service == nil || (ci.service.RequiresL7 && !httpMode) || (httpMode && ci.service.Port.Protocol != "http" && ci.service.Port.Protocol != "grpc") {
 		return nil, model.ErrDenied
 	}
 	native := r.tlsSource()
 	cfg := tlsconfig.MTLSServerConfig(native, native, func(peer spiffeid.ID, _ [][]*x509.Certificate) error {
-		p := r.CurrentPlan()
-		if !Fresh(p) || !r.AllowedInbound(p, ref, peer, httpMode, nil) {
+		state := r.state()
+		if !state.fresh(time.Now()) || !allowedCompiledInbound(state.inboundEntry(ref), peer, httpMode, false, "", "") {
 			return model.ErrDenied
 		}
 		return nil
@@ -169,8 +170,8 @@ func (l *Listener) finishHandshake(c *Conn, peer spiffeid.ID) bool {
 	l.runtime.mu.Lock()
 	defer l.runtime.mu.Unlock()
 	c.peer = peer
-	p := l.runtime.CurrentPlan()
-	if l.runtime.closed || !Fresh(p) || !c.allowed(p) {
+	state := l.runtime.state()
+	if l.runtime.closed || !state.fresh(time.Now()) || !c.allowedState(state) {
 		return false
 	}
 	c.ready = true
