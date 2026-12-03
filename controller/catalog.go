@@ -63,7 +63,9 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 		if !belongsToService(obj, tenant, name) {
 			continue
 		}
-		if deleteErr := c.deleteServiceEndpoint(ctx, obj.Key, tenant, name, obj.ResourceVersion); deleteErr != nil {
+		if deleteErr := deleteObjectIfMatches(ctx, c.objects, obj.Key, obj.ResourceVersion, func(latest store.Object) bool {
+			return belongsToService(latest, tenant, name)
+		}); deleteErr != nil {
 			return deleteErr
 		}
 	}
@@ -78,9 +80,15 @@ func belongsToService(obj store.Object, tenant, service string) bool {
 	return json.Unmarshal(obj.Data, &record) == nil && record.Endpoint.Service == service
 }
 
-func (c *Controller) deleteServiceEndpoint(ctx context.Context, key store.ObjectKey, tenant, service string, version int64) error {
+func deleteObjectIfMatches(
+	ctx context.Context,
+	objects store.ObjectStore,
+	key store.ObjectKey,
+	version int64,
+	match func(store.Object) bool,
+) error {
 	for range 8 {
-		err := store.DeleteObjectIfVersion(ctx, c.objects, key, version)
+		err := store.DeleteObjectIfVersion(ctx, objects, key, version)
 		if err == nil || errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
@@ -90,14 +98,14 @@ func (c *Controller) deleteServiceEndpoint(ctx context.Context, key store.Object
 		if _, fenced := store.LeaderHint(err); fenced {
 			return err
 		}
-		latest, getErr := c.objects.GetObject(ctx, key)
+		latest, getErr := objects.GetObject(ctx, key)
 		if errors.Is(getErr, store.ErrNotFound) {
 			return nil
 		}
 		if getErr != nil {
 			return getErr
 		}
-		if !belongsToService(latest, tenant, service) {
+		if !match(latest) {
 			return nil
 		}
 		version = latest.ResourceVersion

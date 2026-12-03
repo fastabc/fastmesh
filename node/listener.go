@@ -14,6 +14,7 @@ import (
 	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -33,6 +34,7 @@ type Listener struct {
 	once       sync.Once
 	err        error
 	httpServer *http.Server
+	grpcServer *grpc.Server
 	status     BindingStatus // protected by node.mu
 }
 
@@ -208,7 +210,7 @@ func (b *Listener) recordLease(lease *catalogv1.EndpointLease, serving bool) {
 }
 
 func (b *Listener) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), b.node.cfg.ConnectTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), b.node.cfg.DrainTimeout)
 	defer cancel()
 	return b.close(ctx)
 }
@@ -225,21 +227,47 @@ func (b *Listener) close(ctx context.Context) error {
 		b.err = b.listener.Close()
 		b.node.mu.Lock()
 		httpServer := b.httpServer
+		grpcServer := b.grpcServer
 		b.node.mu.Unlock()
 		if httpServer != nil {
 			if err := httpServer.Shutdown(ctx); err != nil {
 				b.err = err
 			}
 		}
+		if grpcServer != nil {
+			if err := stopGRPCServerBounded(ctx, grpcServer); err != nil && b.err == nil {
+				b.err = err
+			}
+		}
 		// A failed publish may have committed remotely. Try the newly reserved
 		// generation and the previous one; catalog CAS prevents deleting a newer
-		// replacement while cleaning up either possible outcome.
-		b.deregisterBestEffort(ctx, b.generation, previous)
+		// replacement while cleaning up either possible outcome. Use a fresh
+		// ConnectTimeout budget so draining up to DrainTimeout does not starve
+		// deregistration.
+		deregCtx, deregCancel := context.WithTimeout(context.Background(), b.node.cfg.ConnectTimeout)
+		b.deregisterBestEffort(deregCtx, b.generation, previous)
+		deregCancel()
 		b.node.mu.Lock()
 		delete(b.node.bindings, b.listener.Service())
 		b.node.mu.Unlock()
 	})
 	return b.err
+}
+
+func stopGRPCServerBounded(ctx context.Context, gs *grpc.Server) error {
+	stopped := make(chan struct{})
+	go func() {
+		gs.GracefulStop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		return nil
+	case <-ctx.Done():
+		gs.Stop()
+		<-stopped
+		return ctx.Err()
+	}
 }
 
 func (b *Listener) deregisterBestEffort(ctx context.Context, generations ...uint64) {

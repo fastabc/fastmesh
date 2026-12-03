@@ -138,3 +138,61 @@ func TestDevMeshEndToEndHTTPAndGRPC(t *testing.T) {
 		t.Fatalf("Health.Watch err = %v, want PermissionDenied", err)
 	}
 }
+
+func TestOpenNodeSupportsCustomTenantAndSlashedWorkloadName(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cluster := NewCluster(t)
+
+	const tenant = "payments-prod"
+	if got, want := cluster.WorkloadID("orders/api").String(), "spiffe://devmesh.local/workload/orders/api"; got != want {
+		t.Fatalf("WorkloadID = %q, want %q", got, want)
+	}
+
+	if err := cluster.Apply(ctx, controller.MeshSpec{
+		Tenant: tenant,
+		Services: []controller.ServiceSpec{{
+			Name:      "payments",
+			Ports:     []model.ServicePort{{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP}},
+			Providers: []string{cluster.WorkloadID("payments/srv").String()},
+			Allow:     []controller.AllowRule{{From: cluster.WorkloadID("orders/api").String()}},
+		}},
+	}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	srvNode, err := cluster.OpenNode(ctx, "payments/srv", node.WithTenant(tenant))
+	if err != nil {
+		t.Fatalf("OpenNode(payments/srv): %v", err)
+	}
+	cliNode, err := cluster.OpenNode(ctx, "orders/api", node.WithTenant(tenant))
+	if err != nil {
+		t.Fatalf("OpenNode(orders/api): %v", err)
+	}
+
+	ref := node.ServiceRef{Service: "payments", Port: "http"}
+	if _, err := srvNode.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok-tenant")
+	})); err != nil {
+		t.Fatalf("ServeHTTP: %v", err)
+	}
+
+	if err := cliNode.WaitService(ctx, ref); err != nil {
+		t.Fatalf("WaitService: %v", err)
+	}
+	httpClient := cliNode.HTTPClient(ref, node.WithHTTPVersion(node.HTTP1))
+	defer httpClient.CloseIdleConnections()
+	resp, err := httpClient.Get("http://payments.mesh/ping")
+	if err != nil {
+		t.Fatalf("HTTP GET: %v", err)
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		t.Fatalf("ReadAll: %v", readErr)
+	}
+	if resp.StatusCode != http.StatusOK || string(body) != "ok-tenant" {
+		t.Fatalf("HTTP GET = (%d, %q), want (200, ok-tenant)", resp.StatusCode, string(body))
+	}
+}

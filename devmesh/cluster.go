@@ -14,9 +14,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/fastabc/fastmesh/controller"
@@ -29,6 +29,15 @@ import (
 )
 
 const DefaultTrustDomain = "devmesh.local"
+
+// TB is the minimal testing.TB subset required by NewCluster, avoiding a
+// dependency on the testing package in non-test binaries.
+type TB interface {
+	Helper()
+	TempDir() string
+	Fatalf(format string, args ...any)
+	Cleanup(func())
+}
 
 type staticSource struct {
 	svid spiffe.SVID
@@ -59,7 +68,7 @@ type Cluster struct {
 
 // NewCluster starts an in-memory Cluster bound to tb and registers automatic
 // cleanup on test completion.
-func NewCluster(tb testing.TB) *Cluster {
+func NewCluster(tb TB) *Cluster {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -118,7 +127,7 @@ func start(ctx context.Context, rootDir string, ownRootDir bool) (*Cluster, erro
 	}
 	c.nextSerial.Store(1)
 
-	ctrlSource, err := c.issue("controller/main")
+	ctrlSource, err := c.issue("controller", "main")
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +175,17 @@ func start(ctx context.Context, rootDir string, ownRootDir bool) (*Cluster, erro
 
 // WorkloadID returns the SPIFFE ID assigned to a named workload in this cluster.
 func (c *Cluster) WorkloadID(name string) spiffeid.ID {
-	return spiffeid.RequireFromString("spiffe://" + c.TrustDomain + "/workload/" + name)
+	td := spiffeid.RequireTrustDomainFromString(c.TrustDomain)
+	id, err := spiffeid.FromSegments(td, workloadSegments(name)...)
+	if err != nil {
+		panic(err)
+	}
+	return id
 }
 
 // Identity issues a fresh SPIFFE SVID Source for the named workload.
 func (c *Cluster) Identity(name string) (spiffe.Source, error) {
-	return c.issue("workload/" + name)
+	return c.issue(workloadSegments(name)...)
 }
 
 // Apply reconciles a declarative MeshSpec against the cluster's controller.
@@ -186,14 +200,22 @@ func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...nod
 	if err != nil {
 		return nil, err
 	}
+	probe, err := node.PreviewOpenConfig(opts...)
+	if err != nil {
+		return nil, err
+	}
+	tenant := probe.Tenant
+	if tenant == "" {
+		tenant = model.DefaultTenant
+	}
 	token, err := c.Controller.CreateJoinToken(ctx, enrollment.CreateRequest{
-		Tenant: model.DefaultTenant,
+		Tenant: tenant,
 		TTL:    time.Hour,
 	})
 	if err != nil {
 		return nil, err
 	}
-	stateDir, err := os.MkdirTemp(c.rootDir, workloadName+"-*")
+	stateDir, err := os.MkdirTemp(c.rootDir, sanitizeDirPrefix(workloadName)+"-*")
 	if err != nil {
 		return nil, err
 	}
@@ -253,15 +275,45 @@ func (c *Cluster) Close() error {
 	return errors.Join(errs...)
 }
 
-func (c *Cluster) issue(path string) (staticSource, error) {
+func workloadSegments(name string) []string {
+	trimmed := strings.Trim(name, "/")
+	if trimmed == "" {
+		return []string{"workload", ""}
+	}
+	return append([]string{"workload"}, strings.Split(trimmed, "/")...)
+}
+
+func sanitizeDirPrefix(name string) string {
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' {
+			b.WriteByte(ch)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	s := strings.Trim(b.String(), ".")
+	if s == "" {
+		return "workload"
+	}
+	return s
+}
+
+func (c *Cluster) issue(segments ...string) (staticSource, error) {
 	pub, leafKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return staticSource{}, err
 	}
-	uri, err := url.Parse("spiffe://" + c.TrustDomain + "/" + path)
+	td, err := spiffeid.TrustDomainFromString(c.TrustDomain)
 	if err != nil {
 		return staticSource{}, err
 	}
+	id, err := spiffeid.FromSegments(td, segments...)
+	if err != nil {
+		return staticSource{}, err
+	}
+	uri := id.URL()
 	serial := c.nextSerial.Add(1)
 	leaf := &x509.Certificate{
 		SerialNumber: big.NewInt(serial),
@@ -272,10 +324,6 @@ func (c *Cluster) issue(path string) (staticSource, error) {
 		URIs:         []*url.URL{uri},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, leaf, c.caCert, pub, c.caKey)
-	if err != nil {
-		return staticSource{}, err
-	}
-	id, err := spiffeid.FromString(uri.String())
 	if err != nil {
 		return staticSource{}, err
 	}

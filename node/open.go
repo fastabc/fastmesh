@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -19,6 +20,26 @@ type openConfig struct {
 	cfg           Config
 	joinTokenFile string
 	nodeOptions   []Option
+}
+
+// PreviewOpenConfig applies opts to a copy of default Config without starting
+// a Node. Callers such as devmesh use it to inspect configured values (e.g.
+// Tenant) before issuing enrollment tokens.
+func PreviewOpenConfig(opts ...OpenOption) (Config, error) {
+	oc := openConfig{
+		cfg: Config{
+			Tenant: model.DefaultTenant,
+		},
+	}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(&oc); err != nil {
+			return Config{}, err
+		}
+	}
+	return oc.cfg, nil
 }
 
 // WithControllers adds one controller address and its expected SPIFFE ID.
@@ -178,7 +199,8 @@ func Open(ctx context.Context, identity spiffe.Source, opts ...OpenOption) (*Nod
 
 // ServeGRPC binds a gRPC service, registers user handlers via register, and
 // starts serving on the authenticated mesh listener in a background goroutine.
-// Close the returned listener and stop the server during shutdown.
+// Closing the returned listener or the Node gracefully drains in-flight RPCs
+// within DrainTimeout before stopping the server.
 func (n *Node) ServeGRPC(ctx context.Context, service ServiceRef, register func(*grpc.Server)) (*grpc.Server, *Listener, error) {
 	server, listener, err := n.NewGRPCServer(ctx, service)
 	if err != nil {
@@ -187,6 +209,15 @@ func (n *Node) ServeGRPC(ctx context.Context, service ServiceRef, register func(
 	if register != nil {
 		register(server)
 	}
-	go func() { _ = server.Serve(listener) }()
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		_ = listener.Close()
+		server.Stop()
+		return nil, nil, net.ErrClosed
+	}
+	listener.grpcServer = server
+	n.mu.Unlock()
+	go func() { _ = server.Serve(listener.listener) }()
 	return server, listener, nil
 }
