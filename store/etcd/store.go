@@ -159,6 +159,13 @@ func (s *Store) MaxTransactionChanges() int {
 	return s.maxTxnOps - 1
 }
 
+func (s *Store) deleteBatchSize() int {
+	if s.maxTxnOps < 1 {
+		return txnOpLimit
+	}
+	return s.maxTxnOps
+}
+
 func (s fencedObjectStore) MaxTransactionChanges() int {
 	return s.Store.MaxTransactionChanges()
 }

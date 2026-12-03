@@ -295,7 +295,7 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 			n.EnrollmentKey = nextKey
 			updatedNode = *n
 			return nil
-		case n.PreviousEnrollmentKey == peerKey && n.EnrollmentKey == nextKey && (n.PreviousEnrollmentKeyUntil.IsZero() || now.Before(n.PreviousEnrollmentKeyUntil)):
+		case n.PreviousEnrollmentKey == peerKey && n.EnrollmentKey == nextKey && !n.PreviousEnrollmentKeyUntil.IsZero() && now.Before(n.PreviousEnrollmentKeyUntil):
 			if issuedChain == nil {
 				var issueErr error
 				issuedChain, issueErr = issue(ctx, n.Workload.String(), csr.PublicKey)

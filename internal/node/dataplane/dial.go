@@ -108,7 +108,7 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 		if probe {
 			r.notifyAvailability()
 		}
-		tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, drainFallback: fallback, endpoint: endpoint, ready: true}
+		tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, endpoint: endpoint, ready: true}
 		if err := r.admit(tracked); err != nil {
 			_ = conn.Close()
 			return nil, err

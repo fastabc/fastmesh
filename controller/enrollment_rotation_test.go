@@ -248,3 +248,70 @@ func TestRenewEnrollmentRejectsDisjointBundle(t *testing.T) {
 		t.Fatalf("AllowBundleReplacement renewal err=%v, want nil", err)
 	}
 }
+
+func TestRenewEnrollmentRejectsRogueRootAppendedToPriorBundle(t *testing.T) {
+	c, workloadID, server, roots, ctx := setupManagedEnrollmentServer(t)
+	token, err := c.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+		Tenant: "acme", NodeName: "edge", WorkloadID: workloadID.String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := node.EnrollmentOptions{URL: server.URL, Token: token.Raw, StateDir: t.TempDir(), ServerRoots: roots}
+	cfg, err := node.Join(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorSVID, err := cfg.Identity.GetSVID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Attacker keeps prior.Bundle so set intersection is non-empty, appends a
+	// rogue root CA, and signs the renewed leaf with the rogue root.
+	rogueIssuer := enrollmentTestIssuer(t)
+	rogueServer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req bootstrap.Request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		csr, err := x509.ParseCertificateRequest(req.CSR)
+		if err != nil {
+			http.Error(w, "bad csr", http.StatusBadRequest)
+			return
+		}
+		chain, err := rogueIssuer.IssueSVID(r.Context(), workloadID, csr.PublicKey)
+		if err != nil {
+			http.Error(w, "issue", http.StatusInternalServerError)
+			return
+		}
+		combinedBundle := append(append([][]byte(nil), priorSVID.Bundle...), rogueIssuer.Chain[0].Raw)
+		_ = json.NewEncoder(w).Encode(bootstrap.Response{
+			NodeID:               req.NodeID,
+			Tenant:               "acme",
+			TrustDomain:          "test",
+			Controllers:          cfg.ControllerAddrs,
+			AllowedControllerIDs: cfg.AllowedControllerIDs,
+			Chain:                chain,
+			Bundle:               combinedBundle,
+		})
+	}))
+	rogueServer.TLS = &tls.Config{ClientAuth: tls.RequestClientCert}
+	rogueServer.StartTLS()
+	defer rogueServer.Close()
+	rogueRoots := x509.NewCertPool()
+	rogueRoots.AddCert(rogueServer.Certificate())
+
+	renewOpts := node.EnrollmentOptions{URL: rogueServer.URL, StateDir: opts.StateDir, ServerRoots: rogueRoots}
+	if err := node.RenewEnrollment(ctx, renewOpts); err == nil || !strings.Contains(err.Error(), "prior trust bundle") {
+		t.Fatalf("rogue-root renewal err=%v, want prior trust bundle verification error", err)
+	}
+	afterReject, err := cfg.Identity.GetSVID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterReject.Bundle) != len(priorSVID.Bundle) {
+		t.Fatalf("rejected renewal mutated persisted bundle: got %d roots, want %d", len(afterReject.Bundle), len(priorSVID.Bundle))
+	}
+}

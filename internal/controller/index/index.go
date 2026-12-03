@@ -562,17 +562,27 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			}
 		}
 		grantsCopied := false
-		var deadlineUpdates map[string]map[store.ObjectKey]time.Time
-		var deadlineDeletes map[string][]store.ObjectKey
+		var deadlineChanges map[string]map[store.ObjectKey]time.Time
+		setDeadline := func(service string, key store.ObjectKey, deadline time.Time) {
+			if service == "" {
+				return
+			}
+			if deadlineChanges == nil {
+				deadlineChanges = map[string]map[store.ObjectKey]time.Time{}
+			}
+			shard := deadlineChanges[service]
+			if shard == nil {
+				shard = map[store.ObjectKey]time.Time{}
+				deadlineChanges[service] = shard
+			}
+			shard[key] = deadline
+		}
 		recordDelete := func(prev store.Object) {
 			if prev.Key.Kind != model.EndpointKind || len(prev.Data) == 0 {
 				return
 			}
 			if rec, err := catalog.DecodeEndpoint(prev); err == nil && rec.Endpoint.Service != "" {
-				if deadlineDeletes == nil {
-					deadlineDeletes = map[string][]store.ObjectKey{}
-				}
-				deadlineDeletes[rec.Endpoint.Service] = append(deadlineDeletes[rec.Endpoint.Service], prev.Key)
+				setDeadline(rec.Endpoint.Service, prev.Key, time.Time{})
 			}
 		}
 		for _, e := range events {
@@ -602,22 +612,17 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				s.objects[e.Object.Key] = cloned
 				if e.Object.Key.Kind == model.EndpointKind {
 					if rec, err := catalog.DecodeEndpoint(cloned); err == nil && rec.RemovedAt.IsZero() {
-						if deadlineUpdates == nil {
-							deadlineUpdates = map[string]map[store.ObjectKey]time.Time{}
+						if prevRec, prevErr := catalog.DecodeEndpoint(prev); prevErr == nil && prevRec.Endpoint.Service != "" && prevRec.Endpoint.Service != rec.Endpoint.Service {
+							setDeadline(prevRec.Endpoint.Service, prev.Key, time.Time{})
 						}
-						shard := deadlineUpdates[rec.Endpoint.Service]
-						if shard == nil {
-							shard = map[store.ObjectKey]time.Time{}
-							deadlineUpdates[rec.Endpoint.Service] = shard
-						}
-						shard[e.Object.Key] = rec.Endpoint.LeaseExpiresAt
+						setDeadline(rec.Endpoint.Service, e.Object.Key, rec.Endpoint.LeaseExpiresAt)
 					} else {
 						recordDelete(prev)
 					}
 				}
 			}
 		}
-		s.deadlines = s.deadlines.withChanges(deadlineUpdates, deadlineDeletes)
+		s.deadlines = s.deadlines.withChanges(deadlineChanges)
 		groupsUpdated := s.groups == nil || groupChanged(events, tenant)
 		if groupsUpdated {
 			s.loadGroups()

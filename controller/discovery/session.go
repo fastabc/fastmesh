@@ -23,7 +23,7 @@ type pendingPush struct {
 type sessionState struct {
 	lastSent, acked, nacked string
 	pending                 pendingPush
-	dirty                   bool
+	dirty, forcePush        bool
 }
 
 func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse]) (streamErr error) {
@@ -154,14 +154,16 @@ func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.Disc
 			s.recordAck(!nack)
 			if nack {
 				state.nacked = state.lastSent
+				state.forcePush = false
 			} else {
 				s.recordApplied(node.GetId(), state.pending.inputRevision)
 				state.acked = state.lastSent
 			}
 			state.pending = pendingPush{}
-			if state.dirty {
-				state.dirty = false
-				if err := push(false); err != nil {
+			if state.dirty || state.forcePush {
+				force := state.forcePush
+				state.dirty, state.forcePush = false, false
+				if err := push(force); err != nil {
 					return err
 				}
 			}
@@ -182,7 +184,9 @@ func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.Disc
 				if _, err := s.authorize(ctx, node.GetId(), tenant, typeURL); err != nil {
 					return err
 				}
-				state.dirty = state.pending.nonce != ""
+				if state.pending.nonce != "" {
+					state.forcePush = true
+				}
 				continue
 			}
 			if err := push(true); err != nil {

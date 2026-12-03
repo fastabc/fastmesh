@@ -281,3 +281,77 @@ func TestNodeNotifications(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexApplyAllPutThenDeleteAndDeleteThenPutDeadlines(t *testing.T) {
+	ctx := context.Background()
+	owner := spiffeid.RequireFromString("spiffe://test/owner")
+	svc := object(t, model.ServiceKind, "api", model.Service{
+		Tenant: "default", Name: "api",
+		Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}},
+	})
+	makeEndpointObj := func(instance string, expiresAt, removedAt time.Time) store.Object {
+		e := model.Endpoint{
+			Tenant: "default", Service: "api", Port: "tcp", InstanceID: instance,
+			Owner: owner, Address: netip.MustParseAddrPort("127.0.0.1:80"),
+			Generation: 1, Ready: removedAt.IsZero(), Serving: removedAt.IsZero(),
+			LeaseExpiresAt: expiresAt,
+		}
+		data, err := json.Marshal(catalog.EndpointRecord{Endpoint: e, RemovedAt: removedAt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data}
+	}
+
+	t1 := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	t2 := t1.Add(time.Minute)
+
+	epPutDel := makeEndpointObj("put-then-del", t1, time.Time{})
+	epPutTomb := makeEndpointObj("put-then-tomb", t1, time.Time{})
+	epPutTombDead := makeEndpointObj("put-then-tomb", t1, time.Now().UTC())
+	epDelPutOld := makeEndpointObj("del-then-put", t1, time.Time{})
+	epDelPutNew := makeEndpointObj("del-then-put", t2, time.Time{})
+
+	i := New(nil, nil)
+	i.reset(store.View{
+		Revision: 1,
+		Objects: map[store.Range][]store.Object{
+			{Tenant: "default", Kind: model.ServiceKind}:  {svc},
+			{Tenant: "default", Kind: model.EndpointKind}: {epDelPutOld},
+		},
+	})
+
+	i.applyAll([]store.RevisionBatch{
+		{
+			Revision: 2,
+			Events: []store.Event{
+				{Type: store.EventPut, Object: epPutDel},
+				{Type: store.EventPut, Object: epPutTomb},
+				{Type: store.EventDelete, Object: epDelPutOld},
+			},
+		},
+		{
+			Revision: 3,
+			Events: []store.Event{
+				{Type: store.EventDelete, Object: epPutDel},
+				{Type: store.EventPut, Object: epPutTombDead},
+				{Type: store.EventPut, Object: epDelPutNew},
+			},
+		},
+	})
+
+	view, err := i.TenantView(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := view.EndpointDeadline("api", epPutDel.Key); ok {
+		t.Fatal("put-then-delete endpoint leaked deadline into deadlineShards")
+	}
+	if _, ok := view.EndpointDeadline("api", epPutTomb.Key); ok {
+		t.Fatal("put-then-tombstone endpoint leaked deadline into deadlineShards")
+	}
+	got, ok := view.EndpointDeadline("api", epDelPutNew.Key)
+	if !ok || !got.Equal(t2) {
+		t.Fatalf("delete-then-put deadline = (%v, %v), want (%v, true)", got, ok, t2)
+	}
+}

@@ -28,7 +28,7 @@ func (r *Runtime) admit(c *Conn) error {
 		if !ok || ep.Owner != c.peer || !ep.Serving || !now.Before(ep.LeaseExpiresAt) {
 			return model.ErrDenied
 		}
-		if ep.Terminating && !c.drainFallback {
+		if ep.Terminating {
 			out := state.outboundEntry(c.ref)
 			if out == nil || !needsDrainFallback(out.Endpoints, r.circuits, now) {
 				return model.ErrDenied
@@ -46,13 +46,13 @@ func (r *Runtime) admit(c *Conn) error {
 }
 
 type Conn struct {
-	conn                                     net.Conn
-	runtime                                  *Runtime
-	ref                                      model.ServiceRef
-	peer                                     spiffeid.ID
-	outbound, httpMode, ready, drainFallback bool
-	endpoint                                 model.Endpoint
-	once                                     sync.Once
+	conn                      net.Conn
+	runtime                   *Runtime
+	ref                       model.ServiceRef
+	peer                      spiffeid.ID
+	outbound, httpMode, ready bool
+	endpoint                  model.Endpoint
+	once                      sync.Once
 }
 
 func (c *Conn) Close() error {

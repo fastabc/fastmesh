@@ -463,3 +463,53 @@ func TestHeartbeatSkipsNackedVersion(t *testing.T) {
 		t.Fatal("revoked stream was not terminated by heartbeat reauthorization")
 	}
 }
+
+func TestHeartbeatDuringPendingAckRefreshesAfterAck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stream := &coalesceStream{
+			ctx:       ctx,
+			requests:  make(chan *dv.DiscoveryRequest, 4),
+			responses: make(chan *dv.DiscoveryResponse, 4),
+		}
+		s := New(Config{
+			HeartbeatInterval: 40 * time.Millisecond,
+			AckTimeout:        time.Second,
+			Authorize: func(context.Context, string, string) (Session, error) {
+				return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: "n"}, Node: &dv.Node{Id: "n"}}, nil
+			},
+			Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
+			Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {
+				return Artifact{Revision: "v1"}, nil
+			}),
+		})
+		stream.requests <- &dv.DiscoveryRequest{Node: &dv.Node{Id: "n"}}
+		done := make(chan error, 1)
+		go func() { done <- s.runFullSession(stream) }()
+
+		first := <-stream.responses
+		// Let one heartbeat tick while the first push is still unacknowledged.
+		time.Sleep(50 * time.Millisecond)
+		synctest.Wait()
+		select {
+		case unexpected := <-stream.responses:
+			t.Fatalf("pushed while ACK pending: %+v", unexpected)
+		default:
+		}
+
+		// ACK the first push; the pending heartbeat must immediately trigger a forced refresh.
+		stream.requests <- &dv.DiscoveryRequest{ResponseNonce: first.Nonce, VersionInfo: first.VersionInfo}
+		synctest.Wait()
+		select {
+		case refreshed := <-stream.responses:
+			if refreshed.VersionInfo != "v1" || refreshed.Nonce == first.Nonce {
+				t.Fatalf("unexpected refreshed response: %+v", refreshed)
+			}
+		default:
+			t.Fatal("heartbeat during pending ACK did not force refresh after ACK")
+		}
+		cancel()
+		<-done
+	})
+}

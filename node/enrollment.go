@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -48,9 +49,14 @@ type enrollmentRecord struct {
 }
 
 type cachedEnrollment struct {
+	info    os.FileInfo
 	modTime time.Time
 	size    int64
 	svid    spiffe.SVID
+}
+
+func (c *cachedEnrollment) matches(info os.FileInfo) bool {
+	return c != nil && os.SameFile(c.info, info) && c.modTime.Equal(info.ModTime()) && c.size == info.Size()
 }
 
 type enrollmentSource struct {
@@ -65,7 +71,7 @@ func (s *enrollmentSource) GetSVID(context.Context) (spiffe.SVID, error) {
 		return spiffe.SVID{}, err
 	}
 	s.mu.RLock()
-	if s.cached != nil && s.cached.modTime.Equal(info.ModTime()) && s.cached.size == info.Size() {
+	if s.cached.matches(info) {
 		svid := s.cached.svid
 		s.mu.RUnlock()
 		return svid, nil
@@ -74,7 +80,7 @@ func (s *enrollmentSource) GetSVID(context.Context) (spiffe.SVID, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cached != nil && s.cached.modTime.Equal(info.ModTime()) && s.cached.size == info.Size() {
+	if s.cached.matches(info) {
 		return s.cached.svid, nil
 	}
 	record, err := loadEnrollment(s.dir)
@@ -85,7 +91,7 @@ func (s *enrollmentSource) GetSVID(context.Context) (spiffe.SVID, error) {
 	if err != nil {
 		return spiffe.SVID{}, err
 	}
-	s.cached = &cachedEnrollment{modTime: info.ModTime(), size: info.Size(), svid: svid}
+	s.cached = &cachedEnrollment{info: info, modTime: info.ModTime(), size: info.Size(), svid: svid}
 	return svid, nil
 }
 
@@ -197,31 +203,44 @@ func RenewEnrollment(ctx context.Context, opts EnrollmentOptions) error {
 		}
 	}
 	prior := record.Response
+	nextKey, err := parseEnrollmentKey(record.PendingKey)
+	if err != nil {
+		return err
+	}
 	cert := &tls.Certificate{Certificate: svid.CertChain, PrivateKey: svid.Key}
 	if err := record.exchange(ctx, opts, cert); err != nil {
 		return err
 	}
-	if err := requireBundleContinuity(prior.Bundle, record.Response.Bundle, opts.AllowBundleReplacement); err != nil {
+	if err := requireBundleContinuity(prior, record.Response, nextKey.Public(), svid.ID, opts.AllowBundleReplacement); err != nil {
 		return err
 	}
 	record.Key, record.PendingKey = record.PendingKey, nil
 	return saveEnrollment(st, record)
 }
 
-func requireBundleContinuity(prior, next [][]byte, allowReplace bool) error {
+func requireBundleContinuity(prior, next *bootstrap.Response, nextKey crypto.PublicKey, expectedID spiffeid.ID, allowReplace bool) error {
 	if allowReplace {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(prior))
-	for _, der := range prior {
+	seen := make(map[string]struct{}, len(prior.Bundle))
+	for _, der := range prior.Bundle {
 		seen[string(der)] = struct{}{}
 	}
-	for _, der := range next {
+	overlap := false
+	for _, der := range next.Bundle {
 		if _, ok := seen[string(der)]; ok {
-			return nil
+			overlap = true
+			break
 		}
 	}
-	return errors.New("node: renewal replaced the trust bundle without overlap")
+	if !overlap {
+		return errors.New("node: renewal replaced the trust bundle without overlap")
+	}
+	_, id, err := bootstrap.VerifyChain(next.Chain, prior.Bundle, nextKey, prior.TrustDomain)
+	if err != nil || id != expectedID {
+		return errors.New("node: renewed certificate chain is not trusted by the prior trust bundle")
+	}
+	return nil
 }
 
 func enrollmentDir(stateDir string) string {

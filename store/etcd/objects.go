@@ -205,9 +205,9 @@ func (s *Store) DeleteObject(ctx context.Context, key store.ObjectKey) error {
 // independent and idempotent, so a run interrupted between batches is resumed
 // by repeating it. Keys that are not present are skipped rather than reported.
 func (s *Store) DeleteObjects(ctx context.Context, keys []store.ObjectKey) (int, error) {
-	removed := 0
-	for start := 0; start < len(keys); start += txnOpLimit {
-		end := min(start+txnOpLimit, len(keys))
+	removed, batch := 0, s.deleteBatchSize()
+	for start := 0; start < len(keys); start += batch {
+		end := min(start+batch, len(keys))
 		ops := make([]clientv3.Op, 0, end-start)
 		for _, key := range keys[start:end] {
 			ops = append(ops, clientv3.OpDelete(s.objectKey(storeutil.NormalizeObjectKey(key))))
