@@ -25,10 +25,10 @@ const (
 )
 
 var (
-	ErrInvalidToken   = errors.New("join token: invalid")
-	ErrRevokedToken   = errors.New("join token: revoked")
-	ErrExhaustedToken = errors.New("join token: exhausted")
-	ErrExpiredToken   = errors.New("join token: expired")
+	ErrInvalidToken   = errors.New("enrollment: invalid token")
+	ErrRevokedToken   = errors.New("enrollment: revoked token")
+	ErrExhaustedToken = errors.New("enrollment: exhausted token")
+	ErrExpiredToken   = errors.New("enrollment: expired token")
 )
 
 // Manager persists token metadata and validates presented tokens.

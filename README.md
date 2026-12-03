@@ -38,10 +38,11 @@ policy updates reconcile their owner permissions.
 | Storage | Memory for volatile state; exclusively owned file store for one Controller; shared etcd for HA |
 | Observability | Status and observer hooks; applications supply exporters |
 
-The mesh uses `fastmesh.plan.v1`. Its ADS-style API is a project-specific contract;
-mesh delta responses still carry complete signed plans. The `node` and `controller`
-production package dependency graphs do not include etcd; the backend is selected
-by the host. The root Go module currently includes the etcd adapter and its tests.
+The mesh uses `fastmesh.plan.v1` over a single full signed discovery stream
+(`StreamAggregatedResources`); `DeltaAggregatedResources` returns `Unimplemented`.
+The `node` and `controller` production package dependency graphs do not include
+etcd; the backend is selected by the host. The root Go module currently includes
+the etcd adapter and its tests.
 
 Enrollment commits the token use, complete Node and retry result atomically.
 When enrolling with an existing certificate, Nodes persist a request ID before
@@ -120,13 +121,15 @@ For deployments with preprovisioned credentials, construct `node.Config` with
 the SPIFFE identity source, Controller addresses and identity allowlist, trust
 domain, tenant, join token and exclusive state directory.
 
-Call `node.New` with the configuration, then `Start` to connect over SPIFFE mTLS
-and apply a signed plan. Bind a service with `Listen`, `ServeHTTP` or
+Call `node.Open` with unified `node.Option` helpers (such as `node.WithController`),
+or construct `node.New` followed by `Start` to connect over SPIFFE mTLS and apply
+a signed plan. Bind a service with `Listen`, `ServeHTTP`, `ServeGRPC` or
 `NewGRPCServer`; clients use `Dial`, `HTTPClient` or `GRPCDialOptions`. Always call `Close`.
-The Controller owns Services, BindGrants, ServiceAccess rules and WorkloadGroups.
-Providers register independent Endpoint leases through the authenticated Catalog API.
-Close client idle connections when finished, and close a shared identity Source
-after the Nodes using it have stopped. Observer callbacks must return promptly.
+The Controller owns Services, BindGrants, ServiceAccess rules and WorkloadGroups
+(via declarative `Apply` or individual `Put*` calls) and supports `ExplainAccess`
+diagnostics. Providers register independent Endpoint leases through the authenticated
+Catalog API. Close client idle connections when finished, and close a shared identity
+Source after the Nodes using it have stopped. Observer callbacks must return promptly.
 
 ## Documentation
 

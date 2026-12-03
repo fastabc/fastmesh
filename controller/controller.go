@@ -80,7 +80,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 		cfg.discovery.Metrics = cfg.Observer
 	}
 	if cfg.Objects == nil || cfg.Leases == nil {
-		return nil, errors.New("mesh controller: object and lease stores required")
+		return nil, errors.New("controller: object and lease stores required")
 	}
 	viewer, ok := cfg.Objects.(store.Viewer)
 	if !ok {
@@ -91,7 +91,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 		return nil, store.ErrWatchUnsupported
 	}
 	if !cfg.DevInsecure && cfg.Identity == nil {
-		return nil, errors.New("mesh controller: identity required")
+		return nil, errors.New("controller: identity required")
 	}
 	if err := validateEnrollmentConfig(cfg); err != nil {
 		return nil, err
@@ -112,7 +112,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 		cfg.ReconcileInterval = time.Second
 	}
 	if cfg.LeaseTTL/3 <= 0 || cfg.EndpointTTL/3 <= 0 || cfg.EphemeralTTL/3 <= 0 || cfg.PlanValidity/3 <= 0 {
-		return nil, errors.New("mesh controller: lease, endpoint, ephemeral and plan durations must be at least 3ns")
+		return nil, errors.New("controller: lease, endpoint, ephemeral and plan durations must be at least 3ns")
 	}
 	if cfg.discovery.HeartbeatInterval <= 0 || cfg.discovery.HeartbeatInterval > min(cfg.PlanValidity/3, cfg.EndpointTTL/3, cfg.EphemeralTTL/3) {
 		cfg.discovery.HeartbeatInterval = min(cfg.PlanValidity/3, cfg.EndpointTTL/3, cfg.EphemeralTTL/3)
@@ -121,7 +121,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 		cfg.discovery.DefaultTypeURL = model.PlanTypeURL
 	}
 	if cfg.Cache.MaxEntries < 0 || cfg.Cache.MaxPending < 0 || cfg.Cache.Parallelism < 0 || cfg.Cache.MaxTopologyBytes < 0 {
-		return nil, errors.New("mesh controller: cache limits must be nonnegative")
+		return nil, errors.New("controller: cache limits must be nonnegative")
 	}
 	c := &Controller{cfg: cfg, elector: cfg.Elector, ownsElection: cfg.Elector == nil}
 	c.plans.MaxEntries, c.plans.MaxPending, c.plans.Parallelism = cfg.Cache.MaxEntries, cfg.Cache.MaxPending, cfg.Cache.Parallelism
@@ -130,7 +130,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	c.signatureObserver, _ = cfg.discovery.Metrics.(signatureObserver)
 	if c.elector == nil {
 		if cfg.ID == "" {
-			return nil, errors.New("mesh controller: controller ID required")
+			return nil, errors.New("controller: controller ID required")
 		}
 		c.elector = election.New(cfg.Leases, election.Config{Holder: cfg.ID, LeaseName: election.LeaseNameFor(cfg.Cell), TTL: cfg.LeaseTTL})
 	}

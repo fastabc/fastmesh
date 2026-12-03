@@ -34,9 +34,10 @@ Node 在发布执行状态前检查原始签名字节、接收方、有效期和
 | 存储 | memory 易失；file 由单个 Controller 独占；共享 etcd 用于 HA |
 | 观测 | Status 与 Observer 回调；exporter 由应用提供 |
 
-协议采用 `fastmesh.plan.v1`，ADS 风格 API 是项目自己的契约；mesh delta 响应
-仍携带完整签名计划。`node` 和 `controller` 的生产包编译依赖不包含 etcd，
-由宿主选择具体存储后端；根 Go 模块目前仍包含 etcd 适配器及相关测试。
+协议采用 `fastmesh.plan.v1`，通过单一全量签名发现流（`StreamAggregatedResources`）
+下发计划；`DeltaAggregatedResources` 返回 `Unimplemented`。`node` 和 `controller`
+的生产包编译依赖不包含 etcd，由宿主选择具体存储后端；根 Go 模块目前仍包含
+etcd 适配器及相关测试。
 
 注册在同一事务中提交 token 使用次数、完整 Node 与重试结果。通过已有证书注册时，
 Node 在请求前持久化 request ID，可在 token 有效期内重试并找回同一个 active Node。
@@ -107,11 +108,13 @@ if err != nil {
 如果部署时已准备好证书，可直接为 `node.Config` 提供 SPIFFE 身份源、Controller
 地址及身份白名单、信任域、租户、首次注册 token 和独占状态目录。
 
-调用 `node.New` 和 `Start`，通过 SPIFFE mTLS 连接 Controller 并应用签名计划。
-服务端使用 `Listen`、`ServeHTTP` 或 `NewGRPCServer`，客户端使用 `Dial`、
-`HTTPClient` 或 `GRPCDialOptions`，退出时调用 `Close`。
+使用统一的 `node.Option`（如 `node.WithController`）调用 `node.Open`，或调用
+`node.New` 和 `Start`，通过 SPIFFE mTLS 连接 Controller 并应用签名计划。
+服务端使用 `Listen`、`ServeHTTP`、`ServeGRPC` 或 `NewGRPCServer`，客户端使用
+`Dial`、`HTTPClient` 或 `GRPCDialOptions`，退出时调用 `Close`。
 
-Controller 管理 Service、BindGrant、ServiceAccess 和 WorkloadGroup；提供方通过
+Controller 通过声明式 `Apply` 或细粒度 `Put*` 接口管理 Service、BindGrant、
+ServiceAccess 和 WorkloadGroup，并提供 `ExplainAccess` 权限诊断；提供方通过
 认证后的 Catalog API 注册独立 Endpoint 租约。应用用完 HTTP 客户端后关闭空闲连接，
 共享身份源在使用它的 Node 全部停止后关闭；Observer 回调需要及时返回。
 

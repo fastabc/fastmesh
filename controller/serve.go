@@ -21,14 +21,14 @@ const gracefulStopTimeout = 5 * time.Second
 // RegisterServices to attach its RPC services to their own server.
 func (c *Controller) Serve(ctx context.Context, listener net.Listener) error {
 	if listener == nil {
-		return errors.New("mesh controller: listener required")
+		return errors.New("controller: listener required")
 	}
 	c.addressesMu.Lock()
 	if len(c.cfg.ControllerAddrs) == 0 {
 		addr := listener.Addr().String()
 		if addrPort, err := netip.ParseAddrPort(addr); err == nil && (addrPort.Addr().IsUnspecified() || addrPort.Addr().IsMulticast()) {
 			c.addressesMu.Unlock()
-			return errors.New("mesh controller: wildcard listener requires explicit ControllerAddrs")
+			return errors.New("controller: wildcard listener requires explicit ControllerAddrs")
 		}
 		c.cfg.ControllerAddrs = []string{addr}
 	}
@@ -106,7 +106,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	if c.ownsElection {
 		if !c.Active() {
 			if _, err := c.elector.TryAcquire(ctx); err != nil {
-				slog.Warn("mesh controller: lease acquisition failed", "error", err)
+				slog.Warn("controller: lease acquisition failed", "error", err)
 			}
 		}
 		defer func() {
@@ -144,7 +144,7 @@ func (c *Controller) Run(ctx context.Context) error {
 		}
 		if err := c.reconcile(ctx); err != nil {
 			delay := reconcileBackoff.Next()
-			slog.Warn("mesh controller: reconciliation failed", "error", err, "retry_after", delay)
+			slog.Warn("controller: reconciliation failed", "error", err, "retry_after", delay)
 			retryAt = time.Now().Add(delay)
 			continue
 		}

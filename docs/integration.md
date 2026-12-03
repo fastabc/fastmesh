@@ -11,15 +11,20 @@ addresses, `AllowedControllerIDs` with exact identities, and `TrustDomain` and
 `Tenant` for admission. `JoinToken` is used for initial enrollment. Give each Node
 its own `StateDir`; concurrent owners are rejected.
 
-Call `node.New(cfg)` and `Start(ctx)`. Select a `node.ServiceRef{Service: ..., Port: ...}`.
-Providers use `Listen`, `ServeHTTP` or `NewGRPCServer`; consumers use `Dial`,
-`HTTPClient` or `GRPCDialOptions`. Wait for availability with `WaitService` where needed.
-Always close the Node and client idle connections. `ConnectTimeout` bounds an
-attempt; `DialTimeout` bounds the overall dial; `DrainTimeout` bounds listener
-and connection draining. `Close` also waits for control/apply work, so blocking
-observers can outlive that timeout. Honor callback cancellation. The caller owns
-the identity Source; Node closes its local state after apply stops.
-Wildcard listener addresses require a concrete advertised address.
+Call `node.Open(ctx, identity, opts...)` (or `node.New(cfg, opts...)` followed by
+`Start(ctx)`). Both share a single `node.Option` type—for example
+`node.WithController(addr, allowedControllerID)`, `node.WithStateDir`, and
+`node.WithObserver`. Select a `node.ServiceRef{Service: ..., Port: ...}`.
+Providers use `Listen`, `ServeHTTP`, `ServeGRPC` or `NewGRPCServer`; consumers
+use `Dial`, `HTTPClient` or `GRPCDialOptions`. Wait for availability with
+`WaitService` where needed. Always close the Node and client idle connections.
+`ConnectTimeout` bounds an attempt and endpoint deregistration; `DialTimeout`
+bounds the overall dial; `DrainTimeout` bounds `Listener.Close()` and `Node.Close()`
+graceful draining (including HTTP and gRPC servers bound via `ServeHTTP` and
+`ServeGRPC`). `Close` cancels the Node's identity cache context and waits for
+control/apply work, so blocking observers can outlive that timeout. Honor callback
+cancellation. The caller owns the identity Source; Node closes its local state
+after apply stops. Wildcard listener addresses require a concrete advertised address.
 
 ## Controller
 
@@ -38,11 +43,15 @@ Import the backend in the host that creates it. The root module maintains the et
 adapter and tests together with the SDK. Applications can inspect their compiled
 package dependencies with `GOWORK=off go list -deps .`.
 
-Create a Service and its named protocol ports with `PutService`. BindGrant permits
-a workload or WorkloadGroup to publish the service. ServiceAccess permits a caller
-or group to consume it; an optional port and HTTP method/path rule narrow access.
-No matching permission means deny. Provider endpoint leases bind to the enrolled
-Node and authenticated workload, and renew without changing topology.
+Declare tenant services, providers (SPIFFE IDs or `ProviderGroups` / `"group:<name>"`),
+and access rules atomically with `Apply(ctx, spec)` on the leader, or manage
+individual objects with `PutService`, `PutBindGrant` and `PutServiceAccess`.
+BindGrant permits a workload or WorkloadGroup to publish a service; ServiceAccess
+permits a caller or group to consume it, with optional port and HTTP method/path
+rules. No matching permission means deny. Use `ExplainAccess(ctx, req)` to evaluate
+effective access against an atomic `store.Viewer` snapshot using the same rules as
+plan compilation. Provider endpoint leases bind to the enrolled Node and
+authenticated workload, and renew without changing topology.
 
 ## Managed enrollment for new nodes
 

@@ -15,7 +15,7 @@ import (
 // terminal error, or an apply decision that requires local recovery.
 func (c *Client) Run(ctx context.Context, addrs []string) error {
 	if len(addrs) == 0 {
-		return errors.New("ads: no controller addresses")
+		return errors.New("control: no controller addresses")
 	}
 	retryBackoff := backoff.Jittered{Base: c.cfg.Backoff, Max: 30 * time.Second}
 	for i := 0; ; i++ {

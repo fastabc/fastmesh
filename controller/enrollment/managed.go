@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/x509"
+	"encoding/json"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
@@ -23,12 +24,32 @@ type ManagedTokenRequest struct {
 type ManagedIdentity struct {
 	NodeName   string `json:"node_name"`
 	WorkloadID string `json:"workload_id"`
-	Region     string `json:"region,omitempty"`
+	Cell       string `json:"cell,omitempty"`
+}
+
+// UnmarshalJSON accepts legacy persisted records that stored cell under "region".
+func (m *ManagedIdentity) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		NodeName   string `json:"node_name"`
+		WorkloadID string `json:"workload_id"`
+		Cell       string `json:"cell,omitempty"`
+		LegacyCell string `json:"region,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	m.NodeName = raw.NodeName
+	m.WorkloadID = raw.WorkloadID
+	m.Cell = raw.Cell
+	if m.Cell == "" {
+		m.Cell = raw.LegacyCell
+	}
+	return nil
 }
 
 // CreateManaged issues an expiring token restricted to one registered public key
 // and the controller cell that created it. It cannot authorize bootstrap registration.
-func (m *Manager) CreateManaged(ctx context.Context, req ManagedTokenRequest, region string) (CreateResponse, error) {
+func (m *Manager) CreateManaged(ctx context.Context, req ManagedTokenRequest, cell string) (CreateResponse, error) {
 	if req.Tenant == "" {
 		req.Tenant = model.DefaultTenant
 	}
@@ -41,20 +62,20 @@ func (m *Manager) CreateManaged(ctx context.Context, req ManagedTokenRequest, re
 	}
 	return m.create(ctx, CreateRequest{
 		Tenant: req.Tenant, Description: req.Description, TTL: req.TTL, MaxUses: 1, Ephemeral: req.Ephemeral,
-	}, &ManagedIdentity{NodeName: req.NodeName, WorkloadID: id.String(), Region: region})
+	}, &ManagedIdentity{NodeName: req.NodeName, WorkloadID: id.String(), Cell: cell})
 }
 
 type managedRegistration struct {
-	region string
-	key    crypto.PublicKey
-	issue  func(context.Context, string, crypto.PublicKey) ([][]byte, error)
+	cell  string
+	key   crypto.PublicKey
+	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error)
 }
 
 // RegisterManaged proves possession of the CSR key and commits the Node, token
 // use and certificate chain in one transaction. A retry with the same key
 // returns the committed chain. The issuer may be called again if commits race.
 func (m *Manager) RegisterManaged(
-	ctx context.Context, raw, region string, csr *x509.CertificateRequest,
+	ctx context.Context, raw, cell string, csr *x509.CertificateRequest,
 	build func(Token, ManagedIdentity) (model.Node, error),
 	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error),
 ) (model.Node, [][]byte, error) {
@@ -65,6 +86,6 @@ func (m *Manager) RegisterManaged(
 	if err != nil {
 		return model.Node{}, nil, model.ErrInvalid
 	}
-	return m.register(ctx, raw, "", bootstrap.KeyID(spki), &managedRegistration{region: region, key: csr.PublicKey, issue: issue},
+	return m.register(ctx, raw, "", bootstrap.KeyID(spki), &managedRegistration{cell: cell, key: csr.PublicKey, issue: issue},
 		func(tok storedToken) (model.Node, error) { return build(tok.Token, *tok.Managed) })
 }

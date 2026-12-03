@@ -16,7 +16,7 @@ func (c *Client) applyFull(ctx context.Context, r *discoveryv1.DiscoveryResponse
 		typeURL = c.cfg.TypeURL
 	}
 	if typeURL != c.cfg.TypeURL || c.cfg.Receiver == nil {
-		return errors.New("ads: unexpected response type")
+		return errors.New("control: unexpected response type")
 	}
 	return c.cfg.Receiver.AcceptFull(ctx, r)
 }

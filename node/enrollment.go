@@ -110,10 +110,10 @@ func Join(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 	}
 	if record.Response == nil {
 		if existingID != "" {
-			return Config{}, errors.New("mesh enrollment: state already has a node ID")
+			return Config{}, errors.New("node: state already has a node ID")
 		}
 		if opts.Token == "" {
-			return Config{}, errors.New("mesh enrollment: token required")
+			return Config{}, errors.New("node: token required")
 		}
 		if _, err := enrollmentURL(opts.URL); err != nil {
 			return Config{}, err
@@ -144,7 +144,7 @@ func Join(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 	}
 	resp := record.Response
 	if existingID != "" && existingID != resp.NodeID {
-		return Config{}, errors.New("mesh enrollment: persisted node ID does not match identity")
+		return Config{}, errors.New("node: persisted node ID does not match identity")
 	}
 	if existingID == "" {
 		if err := st.SaveNodeID(resp.NodeID); err != nil {
@@ -160,7 +160,7 @@ func Join(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 // its next read, including while a Node is running.
 func RenewEnrollment(ctx context.Context, opts EnrollmentOptions) error {
 	if opts.StateDir == "" {
-		return errors.New("mesh enrollment: state directory required")
+		return errors.New("node: state directory required")
 	}
 	dir := enrollmentDir(opts.StateDir)
 	st, err := state.Open(dir)
@@ -276,14 +276,14 @@ func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions,
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("mesh enrollment: HTTPS request returned %s", res.Status)
+		return fmt.Errorf("node: HTTPS request returned %s", res.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, bootstrap.MaxResponseSize+1))
 	if err != nil {
 		return err
 	}
 	if len(data) > bootstrap.MaxResponseSize {
-		return errors.New("mesh enrollment: HTTPS response too large")
+		return errors.New("node: HTTPS response too large")
 	}
 	var resp bootstrap.Response
 	if err := json.Unmarshal(data, &resp); err != nil {
@@ -303,7 +303,7 @@ func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions,
 			return err
 		}
 		if resp.NodeID != r.Response.NodeID || resp.Tenant != r.Response.Tenant || issued.ID != prior.ID {
-			return errors.New("mesh enrollment: renewal changed the workload binding")
+			return errors.New("node: renewal changed the workload binding")
 		}
 	}
 	r.Response = &resp
@@ -313,24 +313,24 @@ func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions,
 func enrollmentURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, errors.New("mesh enrollment: valid HTTPS endpoint required")
+		return nil, errors.New("node: valid HTTPS endpoint required")
 	}
 	return u, nil
 }
 
 func validateEnrollmentResponse(resp bootstrap.Response) error {
 	if !model.ExactName(resp.NodeID) || !model.ExactName(resp.Tenant) || len(resp.Controllers) == 0 || len(resp.AllowedControllerIDs) == 0 {
-		return errors.New("mesh enrollment: incomplete controller response")
+		return errors.New("node: incomplete controller response")
 	}
 	for _, addr := range resp.Controllers {
 		if strings.TrimSpace(addr) == "" {
-			return errors.New("mesh enrollment: empty controller address")
+			return errors.New("node: empty controller address")
 		}
 	}
 	for _, raw := range resp.AllowedControllerIDs {
 		id, err := spiffeid.FromString(raw)
 		if err != nil || id.String() != raw || id.TrustDomain().String() != resp.TrustDomain {
-			return errors.New("mesh enrollment: invalid controller identity")
+			return errors.New("node: invalid controller identity")
 		}
 	}
 	return nil

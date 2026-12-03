@@ -13,8 +13,8 @@ import (
 )
 
 var (
-	ErrDenied     = errors.New("catalog: bind denied")
-	ErrGeneration = errors.New("catalog: stale instance generation")
+	ErrDenied     = errors.New("endpoint: bind denied")
+	ErrGeneration = errors.New("endpoint: stale instance generation")
 )
 
 // Manager writes must use the controller's fenced ObjectStore.

@@ -9,11 +9,14 @@ Controller for coordination. The Controller is outside the application data path
 2. The Controller reads a coherent object View and watches complete revision batches.
 3. Its tenant index compiles recipient-specific service bindings, inbound permissions,
    authorized owners and live endpoints. A bounded cache reuses topology on heartbeats.
-4. Discovery signs the exact header/topology JSON body and sends a complete plan.
+4. Discovery signs the exact header/topology JSON body and sends complete plans
+   over a single full stream (`StreamAggregatedResources`).
 5. The Node verifies bytes before decoding, checks recipient, expiry and revision,
-   then persists prepare/commit decisions before publishing execution state.
-6. TCP, HTTP and gRPC connections authenticate peers directly. Revocation and draining
-   reconcile listeners, pending handshakes and established connections.
+   then persists prepare/commit decisions before publishing a single atomic
+   execution state. One Node-owned `spiffe.X509Source` serves both control and
+   data planes.
+6. TCP, HTTP and gRPC connections authenticate peers directly. Revocation and
+   draining reconcile listeners, pending handshakes and established connections.
 
 ## Package ownership
 
@@ -28,6 +31,7 @@ Controller for coordination. The Controller is outside the application data path
 | `internal/node/dataplane` | Peer transport, authorization and connection reconciliation |
 | `internal/controller` | Catalog compiler, endpoint lifecycle, index, expiry and plan cache |
 | `internal/protocol` | Managed HTTPS enrollment (`bootstrap`) and wire plan (`planwire`) codecs |
+| `devmesh` | In-process controller, ephemeral CA and Node helpers for local development and tests |
 | `api` | Protobuf Discovery, Bootstrap and Catalog contracts |
 
 ## Persistence and failure behavior

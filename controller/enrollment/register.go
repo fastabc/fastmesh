@@ -86,7 +86,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 			return model.Node{}, nil, ErrInvalidToken
 		}
 		if managed != nil {
-			if tok.Managed.Region != managed.region {
+			if tok.Managed.Cell != managed.cell {
 				return model.Node{}, nil, model.ErrDenied
 			}
 			workload = tok.Managed.WorkloadID

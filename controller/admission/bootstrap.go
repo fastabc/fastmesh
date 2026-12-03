@@ -93,7 +93,7 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 	// A retry on another cell must not redirect the already-enrolled Node to
 	// addresses that cannot serve its committed cell binding.
 	if node.ManagedLabels[label] != s.Cell {
-		return nil, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller region")
+		return nil, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller cell")
 	}
 	addrs := s.ControllerAddrs
 	if s.ControllerAddresses != nil {

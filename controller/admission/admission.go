@@ -50,8 +50,8 @@ func (s *Admission) AuthorizeSession(ctx context.Context, nodeID, requestedTenan
 	return s.authorizeSession(ctx, nodeID, requestedTenant, false)
 }
 
-// AuthorizeReadSession retains identity, tenant and region checks but cannot
-// claim an unassigned node. Followers serve only the leader's enrolled region.
+// AuthorizeReadSession retains identity, tenant and cell checks but cannot
+// claim an unassigned node. Followers serve only the leader's enrolled cell.
 func (s *Admission) AuthorizeReadSession(ctx context.Context, nodeID, requestedTenant string) (model.Node, error) {
 	return s.authorizeSession(ctx, nodeID, requestedTenant, true)
 }
@@ -97,7 +97,7 @@ func (s *Admission) authorizeSession(ctx context.Context, nodeID, requestedTenan
 	if requestedTenant != "" && requestedTenant != node.Tenant {
 		return node, status.Error(codes.PermissionDenied, "tenant does not match node registration")
 	}
-	if err := s.verifyRegion(node); err != nil {
+	if err := s.verifyCell(node); err != nil {
 		return node, err
 	}
 	if node.Ephemeral && !readOnly {
@@ -175,7 +175,7 @@ func (s *Admission) readDevNode(ctx context.Context, nodeID, requestedTenant str
 	return node, nil
 }
 
-func (s *Admission) verifyRegion(node model.Node) error {
+func (s *Admission) verifyCell(node model.Node) error {
 	nodeCell := node.ManagedLabels[s.cellLabel()]
 	if nodeCell != s.Cell {
 		return status.Errorf(codes.FailedPrecondition,

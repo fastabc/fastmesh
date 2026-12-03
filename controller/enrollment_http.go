@@ -51,20 +51,20 @@ func validateEnrollmentConfig(cfg Config) error {
 		return nil
 	}
 	if cfg.DevInsecure || cfg.enrollment.Issuer == nil || cfg.TrustDomain == "" {
-		return errors.New("mesh controller: managed enrollment requires secure mode, trust domain and SVID issuer")
+		return errors.New("controller: managed enrollment requires secure mode, trust domain and SVID issuer")
 	}
 	if td, err := spiffeid.TrustDomainFromString(cfg.TrustDomain); err != nil || td.String() != cfg.TrustDomain {
-		return errors.New("mesh controller: invalid enrollment trust domain")
+		return errors.New("controller: invalid enrollment trust domain")
 	}
 	for _, addr := range cfg.ControllerAddrs {
 		if strings.TrimSpace(addr) == "" {
-			return errors.New("mesh controller: empty enrollment controller address")
+			return errors.New("controller: empty enrollment controller address")
 		}
 	}
 	for _, raw := range cfg.enrollment.AllowedControllerIDs {
 		id, err := spiffeid.FromString(raw)
 		if err != nil || id.String() != raw || id.TrustDomain().String() != cfg.TrustDomain {
-			return errors.New("mesh controller: invalid enrollment controller identity")
+			return errors.New("controller: invalid enrollment controller identity")
 		}
 	}
 	return nil
@@ -74,7 +74,7 @@ func validateEnrollmentConfig(cfg Config) error {
 // Embedding applications must authorize the requested workload ID and tenant.
 func (c *Controller) CreateEnrollmentToken(ctx context.Context, req enrollment.ManagedTokenRequest) (enrollment.CreateResponse, error) {
 	if c.cfg.enrollment == nil {
-		return enrollment.CreateResponse{}, errors.New("mesh controller: managed enrollment is disabled")
+		return enrollment.CreateResponse{}, errors.New("controller: managed enrollment is disabled")
 	}
 	if err := c.requireLeader(); err != nil {
 		return enrollment.CreateResponse{}, err
@@ -93,7 +93,7 @@ func (c *Controller) CreateEnrollmentToken(ctx context.Context, req enrollment.M
 // join response. Use RevokeNode to remove an already enrolled workload.
 func (c *Controller) RevokeEnrollmentToken(ctx context.Context, id string) error {
 	if c.cfg.enrollment == nil {
-		return errors.New("mesh controller: managed enrollment is disabled")
+		return errors.New("controller: managed enrollment is disabled")
 	}
 	if err := c.requireLeader(); err != nil {
 		return err
@@ -113,7 +113,7 @@ func (c *Controller) enrollmentIdentity(ctx context.Context) (spiffe.SVID, []str
 	if len(ids) == 0 {
 		ids = []string{svid.ID.String()}
 	} else if !slices.Contains(ids, svid.ID.String()) {
-		return spiffe.SVID{}, nil, errors.New("mesh controller: serving identity missing from enrollment allowlist")
+		return spiffe.SVID{}, nil, errors.New("controller: serving identity missing from enrollment allowlist")
 	}
 	return svid, ids, nil
 }
