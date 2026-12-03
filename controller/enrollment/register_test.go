@@ -2,10 +2,9 @@ package enrollment
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/storekeys"
-	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,12 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	etcdstore "github.com/fastabc/fastmesh/store/etcd"
 	filestore "github.com/fastabc/fastmesh/store/file"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/fastabc/fastmesh/test/fixture"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -260,5 +261,31 @@ func TestRegistrationRejectsLostFence(t *testing.T) {
 				t.Fatalf("partial node: %v", err)
 			}
 		})
+	}
+}
+
+func TestManagedIdentityJSONRoundTrip(t *testing.T) {
+	in := ManagedIdentity{
+		NodeName:   "payments-01",
+		WorkloadID: "spiffe://example.org/workload/payments",
+		Cell:       "cell-a",
+	}
+	encoded, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"cell":"cell-a"`) {
+		t.Fatalf("expected cell field in json, got %s", encoded)
+	}
+	if strings.Contains(string(encoded), `"region"`) {
+		t.Fatalf("unexpected region field in json: %s", encoded)
+	}
+
+	var decoded ManagedIdentity
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal cell: %v", err)
+	}
+	if decoded != in {
+		t.Fatalf("round-trip mismatch: got %+v, want %+v", decoded, in)
 	}
 }

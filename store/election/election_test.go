@@ -2,6 +2,8 @@ package election
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,5 +52,60 @@ func TestElectorRenewRequiresToken(t *testing.T) {
 	}
 	if ok, err := a.Renew(context.Background()); err != nil || !ok {
 		t.Fatalf("Renew() ok=%v err=%v, want active", ok, err)
+	}
+}
+
+func TestElectorSetAdvertiseConcurrentWithAcquireAndRenew(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	st := memory.New()
+	e := New(st, Config{
+		LeaseName: "controller",
+		Holder:    "c1",
+		Advertise: "127.0.0.1:7443",
+		TTL:       time.Minute,
+	})
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			e.SetAdvertise(fmt.Sprintf("127.0.0.1:%d", 8000+i))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_, _ = e.TryAcquire(ctx)
+			_, _ = e.Renew(ctx)
+		}
+	}()
+	wg.Wait()
+}
+
+// Each controller cell has with its own leader lease.
+// Two cells contending for one lease would elect one leader across cells,
+// rather than one independent leader per cell.
+func TestLeaseNameIsScopedByCell(t *testing.T) {
+	if got := LeaseNameFor("cn"); got == LeaseNameFor("us") {
+		t.Fatalf("cn and us share the lease %q", got)
+	}
+	if got := LeaseNameFor("cn"); got != DefaultLeaseName+"/cn" {
+		t.Fatalf("lease=%q", got)
+	}
+}
+
+// A deployment that never configured cells keeps the lease it already holds.
+// A new name here would make an upgrade look like a leaderless control plane
+// to the offline tooling that reads this lease, and to the operator watching
+// two processes both believe they are active during the changeover.
+func TestUncelledLeaseKeepsItsName(t *testing.T) {
+	if got := LeaseNameFor(""); got != DefaultLeaseName {
+		t.Fatalf("lease=%q, want the name a single-cell deployment already uses", got)
+	}
+	if got := LeaseNameFor("   "); got != DefaultLeaseName {
+		t.Fatalf("lease=%q, want blank treated as uncelled", got)
 	}
 }

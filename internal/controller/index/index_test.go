@@ -3,13 +3,13 @@ package index
 import (
 	"context"
 	"encoding/json"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -24,7 +24,7 @@ func object(t *testing.T, kind, name string, spec any) store.Object {
 	}
 	return store.Object{Key: store.ObjectKey{Tenant: "default", Kind: kind, Name: name}, Data: data}
 }
-func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T) {
+func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	backing := memory.New()
@@ -183,5 +183,101 @@ func TestWatchLossRebuildsFromCoherentView(t *testing.T) {
 	}
 	if s.starts.Load() != 2 || initial.Revision >= saved.ResourceVersion {
 		t.Fatal("invalid watch recovery")
+	}
+}
+
+func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingPreviousView(t *testing.T) {
+	ctx := context.Background()
+	s := memory.New()
+	owner := spiffeid.RequireFromString("spiffe://test/owner")
+	group := object(t, model.WorkloadGroupKind, "owners", model.WorkloadGroup{Tenant: "default", Name: "owners", Members: []spiffeid.ID{owner}})
+	grant := object(t, model.BindGrantKind, "grant", model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{Group: "owners"}})
+	for _, o := range []store.Object{group, grant} {
+		if _, err := s.PutObject(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := s.View(ctx, catalog.Ranges(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := New(s, s)
+	i.reset(v)
+	old, err := i.TenantView(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !old.CanBind("api", owner) {
+		t.Fatal("group member cannot bind")
+	}
+	group = object(t, model.WorkloadGroupKind, "owners", model.WorkloadGroup{Tenant: "default", Name: "owners"})
+	i.apply(store.RevisionBatch{Revision: v.Revision + 1, Events: []store.Event{{Object: group}}})
+	next, err := i.TenantView(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.CanBind("api", owner) {
+		t.Fatal("removed member can still bind")
+	}
+	if !old.CanBind("api", owner) {
+		t.Fatal("old immutable snapshot was mutated")
+	}
+}
+
+func TestNodeNotifications(t *testing.T) {
+	for _, mode := range []string{"contact", "intent", "delete", "malformed", "default", "move"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			n := model.Node{ID: "n", Tenant: "acme", Intent: "active", Ephemeral: true}
+			if mode == "default" {
+				n.Tenant = ""
+			}
+			data, err := json.Marshal(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := store.Object{Key: storekeys.Node("n"), Data: data}
+			i := New(nil, nil)
+			i.reset(store.View{Revision: 1, Objects: map[store.Range][]store.Object{{Kind: model.NodeKind}: {old}}})
+			channels := map[string]<-chan struct{}{}
+			for _, tenant := range []string{"acme", "other", "default"} {
+				channels[tenant], err = i.Subscribe(ctx, tenant)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			n.Status.LastContact, n.Status.ObservedAt = time.Now(), time.Now()
+			if mode != "contact" {
+				n.Intent = "disabled"
+			}
+			if mode == "move" {
+				n.Tenant = "other"
+			}
+			data, err = json.Marshal(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "malformed" {
+				data = []byte("{invalid")
+			}
+			e := store.Event{Type: store.EventPut, Object: store.Object{Key: old.Key, Data: data}}
+			if mode == "delete" {
+				e.Type, e.Object.Data = store.EventDelete, nil
+			}
+			i.apply(store.RevisionBatch{Revision: 2, Events: []store.Event{e}})
+			for tenant, ch := range channels {
+				want := mode == "malformed" || ((mode == "intent" || mode == "delete") && tenant == "acme") || (mode == "default" && tenant == "default") || (mode == "move" && (tenant == "acme" || tenant == "other"))
+				got := false
+				select {
+				case <-ch:
+					got = true
+				default:
+				}
+				if got != want {
+					t.Errorf("%s notified=%v want=%v", tenant, got, want)
+				}
+			}
+		})
 	}
 }

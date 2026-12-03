@@ -1,12 +1,16 @@
 package dataplane
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
@@ -138,5 +142,109 @@ func BenchmarkExecutionIndexBuild(b *testing.B) {
 				h.Store(p, p)
 			}
 		})
+	}
+}
+
+func TestLocalDeadline(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct{ signed, previous, want time.Time }{
+		{now.Add(time.Minute), time.Time{}, now.Add(time.Minute)},
+		{now.Add(time.Minute), now.Add(time.Minute), now.Add(time.Minute)},
+		{now.Add(30 * time.Second), now.Add(time.Minute), now.Add(30 * time.Second)},
+		{now.Add(2 * time.Minute), now.Add(time.Minute), now.Add(2 * time.Minute)},
+	} {
+		if got := localDeadline(c.signed, c.previous, now); !got.Equal(c.want) {
+			t.Errorf("deadline=%v want=%v", got, c.want)
+		}
+	}
+}
+
+func TestExecutablePlanDropsDuplicateServiceEntries(t *testing.T) {
+	id := spiffeid.RequireFromString("spiffe://test/client")
+	_, p := runtimePlans(id, spiffeid.RequireFromString("spiffe://test/server"))
+	p.Inbound = append(p.Inbound, p.Inbound[0])
+	if got := executablePlan(&p); len(got.Inbound) != 0 {
+		t.Fatal("duplicate service retained")
+	}
+	if len(p.Inbound) != 2 {
+		t.Fatal("signed input changed")
+	}
+}
+
+func TestAllowedInboundRequiresHTTPForL7(t *testing.T) {
+	id := spiffeid.RequireFromString("spiffe://test/client")
+	_, p := runtimePlans(id, spiffeid.RequireFromString("spiffe://test/server"))
+	in := &p.Inbound[0]
+	in.RequiresL7 = true
+	in.Allow[0].L7 = &model.HTTPMatch{Method: "GET", Path: "/allowed"}
+	ref := model.ServiceRef{Service: "payments", Port: "api"}
+	if AllowedInbound(&p, ref, id, false, nil) {
+		t.Fatal("L7 rule admitted raw connection")
+	}
+	for _, path := range []string{"/allowed", "/denied"} {
+		got := AllowedInbound(&p, ref, id, true, &http.Request{Method: "GET", URL: &url.URL{Path: path}})
+		if got != (path == "/allowed") {
+			t.Errorf("%s allowed=%v", path, got)
+		}
+	}
+	in.Allow = nil
+	if AllowedInbound(&p, ref, id, true, nil) {
+		t.Fatal("empty allow granted access")
+	}
+	in.Allow = []model.InboundAllow{{Source: id}}
+	if !AllowedInbound(&p, ref, id, true, nil) {
+		t.Fatal("authorized L4 rule lost in HTTP mode")
+	}
+}
+
+func TestExecutionDeadlinesPreserveSignedInputAndUnrenewedLeases(t *testing.T) {
+	client := spiffeid.RequireFromString("spiffe://test/client")
+	server := spiffeid.RequireFromString("spiffe://test/server")
+	p, inbound := runtimePlans(client, server)
+	p.NotAfter = p.NotAfter.UTC() // Wire times never carry a monotonic component.
+	p.Outbound = []model.OutboundService{{Service: "payments", Port: inbound.Inbound[0].Port, Endpoints: []model.Endpoint{{Tenant: "default", Service: "payments", Port: "api", InstanceID: "one", Owner: server, Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true, Serving: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Minute).UTC()}}}}
+	p.TopologyHash = catalog.ComputeTopologyHash(p)
+	before, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(nil, time.Second)
+	applyPlan := func(p *model.Plan) {
+		t.Helper()
+		if err := r.Publish(context.Background(), nil, p, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyPlan(&p)
+	first := r.CurrentPlan()
+	lease := first.Outbound[0].Endpoints[0].LeaseExpiresAt
+	if first.NotAfter == first.NotAfter.Round(0) || lease == lease.Round(0) {
+		t.Fatal("wire deadlines were not anchored to the monotonic clock")
+	}
+	after, _ := json.Marshal(p)
+	if string(before) != string(after) || !first.NotAfter.Equal(p.NotAfter) || catalog.ComputeTopologyHash(*first) != p.TopologyHash {
+		t.Fatal("anchoring changed the signed input or content hash")
+	}
+	applyPlan(&p)
+	if r.CurrentPlan() != first {
+		t.Fatal("same input acquired new local deadlines")
+	}
+	renewed := p
+	renewed.InputRevision++
+	renewed.NotAfter = renewed.NotAfter.Add(time.Minute)
+	applyPlan(&renewed)
+	if got := r.CurrentPlan(); !got.NotAfter.After(first.NotAfter) || got.Outbound[0].Endpoints[0].LeaseExpiresAt != lease {
+		t.Fatal("plan renewal extended an unrenewed endpoint lease")
+	}
+	// An unchanged signed expiry retains its original local anchor even if a
+	// later input arrives after a backwards clock adjustment.
+	if got := localDeadline(p.NotAfter, first.NotAfter, time.Now().Add(-time.Hour)); got != first.NotAfter {
+		t.Fatal("unchanged expiry was reanchored after clock rollback")
+	}
+	expired := p
+	expired.NotAfter = time.Now().Add(-time.Second).UTC()
+	applyPlan(&expired)
+	if Fresh(r.CurrentPlan()) {
+		t.Fatal("an expired signed plan gained validity during anchoring")
 	}
 }

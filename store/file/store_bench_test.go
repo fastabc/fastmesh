@@ -24,7 +24,7 @@ func BenchmarkPutObjectAtScale(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				if _, err := s.PutObject(ctx, store.Object{
 					Key:  store.ObjectKey{Tenant: "default", Kind: "Route", Name: "hot"},
-					Data: []byte(`{"apiVersion":"example/v1alpha1","kind":"Route","spec":{"host":"b.example","path":"/"}}`),
+					Data: []byte(`{"apiVersion":"example/v1","kind":"Route","spec":{"host":"b.example","path":"/"}}`),
 				}); err != nil {
 					b.Fatal(err)
 				}
@@ -44,7 +44,7 @@ func benchStore(b *testing.B, objects int) *Store {
 	for i := 0; i < objects; i++ {
 		if _, err := s.PutObject(ctx, store.Object{
 			Key:  store.ObjectKey{Tenant: "default", Kind: "Route", Name: fmt.Sprintf("r-%04d", i)},
-			Data: []byte(`{"apiVersion":"example/v1alpha1","kind":"Route","spec":{"host":"a.example","path":"/"}}`),
+			Data: []byte(`{"apiVersion":"example/v1","kind":"Route","spec":{"host":"a.example","path":"/"}}`),
 		}); err != nil {
 			b.Fatal(err)
 		}

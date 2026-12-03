@@ -1,4 +1,4 @@
-package controller
+package controller_test
 
 import (
 	"bytes"
@@ -22,6 +22,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
@@ -38,6 +39,11 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 )
+
+type enrollmentIdentity struct{ svid spiffe.SVID }
+
+func (s enrollmentIdentity) GetSVID(context.Context) (spiffe.SVID, error) { return s.svid, nil }
+func (enrollmentIdentity) Watch(ctx context.Context) <-chan spiffe.SVID   { return nil }
 
 func TestManagedEnrollment(t *testing.T) {
 	t.Run("memory", func(t *testing.T) { testManagedEnrollment(t, memory.New()) })
@@ -68,9 +74,9 @@ func testManagedEnrollment(t *testing.T, backing interface {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	c, err := New(Config{ID: "controller", Objects: backing, Leases: backing, TrustDomain: "test",
+	c, err := controller.New(controller.Config{ID: "controller", Objects: backing, Leases: backing, TrustDomain: "test",
 		Identity: enrollmentTestIdentity(t, issuer, controlID)},
-		WithEnrollment(EnrollmentConfig{Issuer: issuer}))
+		controller.WithEnrollment(controller.EnrollmentConfig{Issuer: issuer}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,10 +186,10 @@ func testManagedEnrollment(t *testing.T, backing interface {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	legacy := discoveryv1.NewBootstrapClient(conn)
+	bootstrapClient := discoveryv1.NewBootstrapClient(conn)
 	rewritten := "fmboot" + strings.TrimPrefix(token.Raw, "fmjoin")
-	if _, err := legacy.Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: rewritten}); status.Code(err) != codes.PermissionDenied {
-		t.Fatalf("managed token accepted by legacy enrollment: %v", err)
+	if _, err := bootstrapClient.Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: rewritten}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("managed token accepted by bootstrap enrollment: %v", err)
 	}
 	otherPeer := discoveryv1.NewDiscoveryClient(conn)
 	if _, err := otherPeer.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: committed.NodeID}, TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
@@ -253,7 +259,7 @@ func enrollmentTestIssuer(t *testing.T) spiffe.X509Issuer {
 	return spiffe.X509Issuer{Chain: []*x509.Certificate{ca}, Key: key, TTL: 30 * time.Minute}
 }
 
-func enrollmentTestIdentity(t *testing.T, issuer spiffe.X509Issuer, id spiffeid.ID) lifecycleIdentity {
+func enrollmentTestIdentity(t *testing.T, issuer spiffe.X509Issuer, id spiffeid.ID) enrollmentIdentity {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -268,5 +274,5 @@ func enrollmentTestIdentity(t *testing.T, issuer spiffe.X509Issuer, id spiffeid.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lifecycleIdentity{spiffe.SVID{ID: workload, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, CertChain: chain, Key: key, Bundle: bundle}}
+	return enrollmentIdentity{spiffe.SVID{ID: workload, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, CertChain: chain, Key: key, Bundle: bundle}}
 }

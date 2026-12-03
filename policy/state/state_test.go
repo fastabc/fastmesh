@@ -5,13 +5,36 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
+
+func openState(t testing.TB, dir string) *Store {
+	t.Helper()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s
+}
+func reopenState(t testing.TB, s *Store, dir string) *Store {
+	t.Helper()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return openState(t, dir)
+}
 
 func sampleEnvelope(hash string) *snapshot.SignedEnvelope {
 	return &snapshot.SignedEnvelope{
@@ -265,5 +288,163 @@ func TestSentinelMessagesUsePackagePrefix(t *testing.T) {
 		if err.Error() != want {
 			t.Errorf("%q, want %q", err, want)
 		}
+	}
+}
+
+func TestEnrollmentRequestSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.EnrollmentRequestID("secret-token", "spiffe://test/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	again, err := s.EnrollmentRequestID("secret-token", "spiffe://test/app")
+	if err != nil || id != again {
+		t.Fatalf("restart: %q %v", again, err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "enrollment.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "secret-token") {
+		t.Fatal("raw token persisted")
+	}
+	next, err := s.EnrollmentRequestID("new-token", "spiffe://test/app")
+	if err != nil || id == next {
+		t.Fatalf("new token: %q %v", next, err)
+	}
+	nextPeer, err := s.EnrollmentRequestID("new-token", "spiffe://test/other")
+	if err != nil || next == nextPeer {
+		t.Fatalf("new peer: %q %v", nextPeer, err)
+	}
+}
+
+func TestMeshGenerationSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	for want := uint64(1); want <= 3; want++ {
+		st := openState(t, dir)
+		got, err := st.NextMeshGeneration()
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err != nil || got != want {
+			t.Fatalf("generation=%d want=%d err=%v", got, want, err)
+		}
+	}
+}
+
+func TestInputRevisionFollowsDurableDecisionAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	st := openState(t, dir)
+	env := sampleEnvelope("sha256:rev100")
+	if err := st.SaveApplyPending(env, 100); err != nil {
+		t.Fatal(err)
+	}
+	st = reopenState(t, st, dir)
+	if got, err := st.InputRevision(); err != nil || got != 0 {
+		t.Fatalf("pending raised watermark: %d %v", got, err)
+	}
+	if err := st.CommitApply(); err != nil {
+		t.Fatal(err)
+	}
+	st = reopenState(t, st, dir)
+	if got, err := st.InputRevision(); err != nil || got != 100 {
+		t.Fatalf("committed decision lost: %d %v", got, err)
+	}
+	journal, err := st.LoadApplyJournal()
+	if err != nil || journal.InputRevision != 100 {
+		t.Fatalf("journal watermark: %+v %v", journal, err)
+	}
+	if err := st.CompleteApply(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveApplyPending(sampleEnvelope("sha256:rev98"), 98); !errors.Is(err, ErrRevisionRegression) {
+		t.Fatalf("rollback accepted: %v", err)
+	}
+}
+
+func readTestPayload(t *testing.T, encoded []byte) error {
+	t.Helper()
+	dir := t.TempDir()
+	s := openState(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "plan-1.json.gz"), encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(`{"version":2,"seq":1,"last_good_file":"plan-1.json.gz","last_good_input_revision":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.LoadLastGood()
+	return err
+}
+
+func TestStateDecodedSizeBoundary(t *testing.T) {
+	for _, extra := range []int{0, 1} {
+		var b bytes.Buffer
+		gz := gzip.NewWriter(&b)
+		// Valid JSON with whitespace padding avoids expanding a giant string object.
+		prefix := `{"version":2,"input_revision":1,"envelope":{"version":1,"type_url":"fastmesh.plan.v1","topology_hash":"sha256:x"}}`
+		_, _ = gz.Write([]byte(prefix))
+		chunk := bytes.Repeat([]byte(" "), 1<<20)
+		left := MaxStateDecodedBytes - len(prefix) + extra
+		for left > 0 {
+			n := min(left, len(chunk))
+			_, _ = gz.Write(chunk[:n])
+			left -= n
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		for _, err := range []error{readGzipJSON(bytes.NewReader(b.Bytes()), &out), readTestPayload(t, b.Bytes())} {
+			if extra == 0 && err != nil {
+				t.Fatal(err)
+			}
+			if extra == 1 && !errors.Is(err, ErrStateTooLarge) {
+				t.Fatalf("oversize: %v", err)
+			}
+		}
+	}
+}
+
+func TestStateWriterRejectsBeforeOverflow(t *testing.T) {
+	w := stateWriter{writer: io.Discard, written: MaxStateDecodedBytes - 1}
+	if _, err := w.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.Write([]byte("x")); n != 0 || !errors.Is(err, ErrStateTooLarge) {
+		t.Fatalf("write: %d %v", n, err)
+	}
+}
+
+func TestStateRejectsTrailingJSONAndCorruptGzip(t *testing.T) {
+	for _, raw := range []string{"{}{}", "{"} {
+		var b bytes.Buffer
+		gz := gzip.NewWriter(&b)
+		_, _ = gz.Write([]byte(raw))
+		_ = gz.Close()
+		var out any
+		if readTestPayload(t, b.Bytes()) == nil || readGzipJSON(&b, &out) == nil {
+			t.Fatal("accepted malformed JSON")
+		}
+	}
+	b, err := encodeGzipJSON(map[string]string{"a": "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[len(b)-5] ^= 1
+	var out any
+	if readTestPayload(t, b) == nil || readGzipJSON(bytes.NewReader(b), &out) == nil {
+		t.Fatal("accepted corrupt gzip")
 	}
 }

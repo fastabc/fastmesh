@@ -2,17 +2,19 @@ package catalogrpc
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 
 	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -22,6 +24,29 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
+
+var ctx = context.Background()
+
+func put(t *testing.T, s store.ObjectStore, key store.ObjectKey, value any) store.Object {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := s.PutObject(ctx, store.Object{Key: key, Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj
+}
+func seed(t *testing.T, s store.ObjectStore) (model.NodeIdentity, endpoint.Registration) {
+	t.Helper()
+
+	session := model.NodeIdentity{Tenant: "acme", NodeID: "node-payments", Workload: spiffeid.RequireFromString("spiffe://test/payments")}
+	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}, map[string]any{"spec": model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}})
+	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.BindGrantKind, Name: "payments"}, map[string]any{"spec": model.BindGrant{Tenant: "acme", Service: "payments", Workload: model.Principal{ID: session.Workload}}})
+	return session, endpoint.Registration{Service: "payments", Port: "api", InstanceID: "instance-1", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:10001"), Ready: true}
+}
 
 func TestRPCErrorClassification(t *testing.T) {
 	for _, tc := range []struct {
@@ -111,5 +136,41 @@ func TestCatalogRPCSharesDiscoveryServerAndSessionAdmission(t *testing.T) {
 	}
 	if _, err = client.RenewEndpoint(ctx, update); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("missing lease renewal: %v", err)
+	}
+}
+
+func TestRegisterRPCAdditiveConditions(t *testing.T) {
+	s := memory.New()
+	session, req := seed(t, s)
+	m := &endpoint.Manager{Objects: s, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		v, err := s.View(ctx, catalog.Ranges(tenant))
+		if err != nil {
+			return false, err
+		}
+		c, err := catalog.Decode(v, tenant)
+		if err != nil {
+			return false, err
+		}
+		return c.CanBind(tenant, service, workload), nil
+	}}
+	rpc := Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (model.NodeIdentity, error) { return session, nil }}
+	for _, terminating := range []bool{false, true} {
+		_, err := rpc.RegisterEndpoint(ctx, &catalogv1.RegisterEndpointRequest{NodeId: session.NodeID, Service: req.Service, Port: req.Port, InstanceId: req.InstanceID, Generation: req.Generation, Address: req.Address.String(), Serving: true, Terminating: terminating})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.View(ctx, catalog.Ranges(session.Tenant))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := catalog.Decode(v, session.Tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := c.Services[req.Service].Endpoints[0]
+		if !e.Serving || e.Terminating != terminating || e.Ready == terminating {
+			t.Fatalf("conditions=%+v", e)
+		}
+		req.Generation++
 	}
 }

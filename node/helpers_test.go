@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
@@ -17,8 +18,8 @@ import (
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/apply"
 	"github.com/fastabc/fastmesh/policy/snapshot"
@@ -256,4 +257,81 @@ func (s *fakeCatalogServer) RegisterEndpoint(_ context.Context, r *catalogv1.Reg
 	s.generations = append(s.generations, r.Generation)
 	s.doneOnce.Do(func() { close(s.done) })
 	return &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(3 * time.Second))}, nil
+}
+
+func waitUntil(t *testing.T, ctx context.Context, check func() bool) {
+	t.Helper()
+	for !check() {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+func waitForPortProtocol(t *testing.T, client, server *Node, ctx context.Context, protocol string) {
+	t.Helper()
+	waitUntil(t, ctx, func() bool {
+		p := server.runtime.CurrentPlan()
+		return p != nil && len(p.Inbound) > 0 && p.Inbound[0].Port.Protocol == protocol
+	})
+	waitUntil(t, ctx, func() bool {
+		p := client.runtime.CurrentPlan()
+		return p != nil && len(p.Outbound) > 0 && p.Outbound[0].Port.Protocol == protocol
+	})
+}
+
+// A real TLS echo pair exercises connection revocation, not just the predicate.
+func runtimeNodePair(t *testing.T, timeout time.Duration, httpMode bool) (*Node, *Node, *dataplane.Listener, model.Plan) {
+	t.Helper()
+	clientIdentity, serverIdentity, _ := lifecycleIdentities(t)
+	clientPlan, serverPlan := runtimePlans(spiffeid.RequireFromString(clientIdentity.svid.ID.String()), spiffeid.RequireFromString(serverIdentity.svid.ID.String()))
+	if httpMode {
+		serverPlan.Inbound[0].Port.Protocol = "http"
+	}
+	clientRuntime, serverRuntime := dataplane.New(testX509Source(clientIdentity), timeout), dataplane.New(testX509Source(serverIdentity), timeout)
+	installPlan(t, serverRuntime, serverPlan)
+	ref := ServiceRef{Service: "payments", Port: "api"}
+	lis, err := serverRuntime.Listen(context.Background(), ref, "127.0.0.1:0", httpMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := model.Endpoint{Tenant: "default", Service: ref.Service, Port: ref.Port, InstanceID: "one", Owner: serverPlan.Workload, Address: netip.MustParseAddrPort(lis.Addr().String()), Ready: true, Serving: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Minute)}
+	clientPlan.Outbound = []model.OutboundService{{Service: ref.Service, Port: serverPlan.Inbound[0].Port, Endpoints: []model.Endpoint{e}}}
+	installPlan(t, clientRuntime, clientPlan)
+	client := &Node{cfg: Config{Identity: clientIdentity, ConnectTimeout: timeout}, runtime: clientRuntime}
+	server := &Node{cfg: Config{Identity: serverIdentity, ConnectTimeout: timeout}, runtime: serverRuntime}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		_ = clientRuntime.Shutdown(ctx)
+		_ = serverRuntime.Shutdown(ctx)
+	})
+	return client, server, lis, clientPlan
+}
+
+func assertEcho(t *testing.T, c net.Conn) {
+	t.Helper()
+	_ = c.SetDeadline(time.Now().Add(time.Second))
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 'x' {
+		t.Fatalf("echo=%q err=%v", b, err)
+	}
+}
+
+func serveEcho(l net.Listener) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+	}
+}
+
+func testX509Source(s spiffe.Source) *spiffe.X509Source {
+	return spiffe.NewX509Source(context.Background(), s)
 }
