@@ -19,7 +19,7 @@ func TestGroupAndExactRulesCompileEquivalent(t *testing.T) {
 	ctx := context.Background()
 	s := memory.New()
 	publisher, req := seed(t, s)
-	manager := endpoint.Manager{Objects: s, Viewer: s}
+	manager := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	if _, err := manager.Register(ctx, publisher, req); err != nil {
 		t.Fatal(err)
 	}

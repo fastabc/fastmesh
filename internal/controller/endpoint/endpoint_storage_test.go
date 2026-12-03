@@ -16,6 +16,7 @@ import (
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 type endpointCountingStore struct {
@@ -46,8 +47,8 @@ func TestThousandInstancesRenewIndependentObjectsAtTTLThird(t *testing.T) {
 	s := &endpointCountingStore{Store: backing}
 	now := time.Now().UTC()
 	ttl := 30 * time.Second
-	m := endpoint.Manager{Objects: s, Viewer: s, TTL: ttl, Now: func() time.Time { return now }, CanBind: func(_ context.Context, tenant, service, workload string) (bool, error) {
-		return tenant == session.Tenant && service == req.Service && workload == session.Workload.String(), nil
+	m := endpoint.Manager{Objects: s, TTL: ttl, Now: func() time.Time { return now }, CanBind: func(_ context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		return tenant == session.Tenant && service == req.Service && workload == session.Workload, nil
 	}}
 	original, err := backing.GetObject(ctx, store.ObjectKey{Tenant: session.Tenant, Kind: model.ServiceKind, Name: req.Service})
 	if err != nil {
@@ -98,7 +99,7 @@ func TestEndpointExpiryVersionFenceAndTombstoneRetention(t *testing.T) {
 	s := memory.New()
 	session, req := seed(t, s)
 	now := time.Now().UTC()
-	m := endpoint.Manager{Objects: s, Viewer: s, TTL: 30 * time.Second, Now: func() time.Time { return now }}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s), TTL: 30 * time.Second, Now: func() time.Time { return now }}
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestEndpointTopologyIgnoresLeaseAndTombstoneOnlyUpdates(t *testing.T) {
 	s := memory.New()
 	session, req := seed(t, s)
 	now := time.Now().UTC()
-	m := endpoint.Manager{Objects: s, Viewer: s, Now: func() time.Time { return now }}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s), Now: func() time.Time { return now }}
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}

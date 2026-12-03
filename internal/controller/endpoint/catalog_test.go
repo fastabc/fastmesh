@@ -26,7 +26,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 	s := memory.New()
 	session, req := seed(t, s)
 	now := time.Now().UTC()
-	m := endpoint.Manager{Objects: s, Viewer: s, TTL: time.Minute, Now: func() time.Time { return now }}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s), TTL: time.Minute, Now: func() time.Time { return now }}
 	imposter := session
 	imposter.Workload = spiffeid.RequireFromString("spiffe://test/imposter")
 	if _, err := m.Register(ctx, imposter, req); !errors.Is(err, endpoint.ErrDenied) {
@@ -82,7 +82,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 	if err = expireCatalog(&m, ctx, "acme"); err != nil {
 		t.Fatal(err)
 	}
-	c, err := readCatalog(m.Viewer, ctx, "acme")
+	c, err := readCatalog(s, ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 func TestConcurrentEndpointUpdatesPreserveBothInstancesAndSpec(t *testing.T) {
 	s := memory.New()
 	session, req := seed(t, s)
-	m := endpoint.Manager{Objects: s, Viewer: s}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	var wg sync.WaitGroup
 	errs := make(chan error, 4)
 	for i := range 4 {
@@ -118,7 +118,7 @@ func TestConcurrentEndpointUpdatesPreserveBothInstancesAndSpec(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c, err := readCatalog(m.Viewer, ctx, "acme")
+	c, err := readCatalog(s, ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestExpirySurvivesRestartAndLeaderHandoff(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("lease: %v", err)
 	}
-	m := endpoint.Manager{Objects: store.Fenced(s, s, "catalog", "a", a.Token), Viewer: s, TTL: time.Second, Now: func() time.Time { return now }}
+	m := endpoint.Manager{Objects: store.Fenced(s, s, "catalog", "a", a.Token), CanBind: testCanBindFromViewer(s), TTL: time.Second, Now: func() time.Time { return now }}
 	if _, err = m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +164,11 @@ func TestExpirySurvivesRestartAndLeaderHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	newLeader := endpoint.Manager{Objects: store.Fenced(reopened, reopened, "catalog", "b", b.Token), Viewer: reopened, Now: func() time.Time { return now }}
+	newLeader := endpoint.Manager{Objects: store.Fenced(reopened, reopened, "catalog", "b", b.Token), CanBind: testCanBindFromViewer(reopened), Now: func() time.Time { return now }}
 	if err = expireCatalog(&newLeader, ctx, "acme"); err != nil {
 		t.Fatal(err)
 	}
-	c, err := readCatalog(newLeader.Viewer, ctx, "acme")
+	c, err := readCatalog(reopened, ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
-
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 var (
@@ -21,12 +21,12 @@ var (
 // Each instance has its own CAS boundary, independent of Service status.
 type Manager struct {
 	Objects     store.ObjectStore
-	Viewer      store.Viewer
 	TTL         time.Duration
 	RPCDeadline time.Duration
 	Now         func() time.Time
-	// CanBind reads the controller's materialized catalog when installed.
-	CanBind func(context.Context, string, string, string) (bool, error)
+	// CanBind checks bind authorization against the controller's materialized
+	// TenantView BindOwners index. If nil, Manager fails closed.
+	CanBind func(context.Context, string, string, spiffeid.ID) (bool, error)
 }
 
 func (m *Manager) now() time.Time {
@@ -50,14 +50,6 @@ func (m *Manager) rpcDeadline() time.Duration {
 	return 5 * time.Second
 }
 
-func (m *Manager) read(ctx context.Context, tenant string) (catalog.Catalog, error) {
-	v, err := m.Viewer.View(ctx, catalog.Ranges(tenant))
-	if err != nil {
-		return catalog.Catalog{}, err
-	}
-	return catalog.Decode(v, tenant)
-}
-
 func (m *Manager) service(ctx context.Context, tenant, name string) (store.Object, model.Service, error) {
 	obj, err := m.Objects.GetObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name})
 	var record struct {
@@ -75,15 +67,11 @@ func (m *Manager) service(ctx context.Context, tenant, name string) (store.Objec
 	return obj, record.Spec, nil
 }
 
-func (m *Manager) allowed(ctx context.Context, tenant, service, workload string) (bool, error) {
-	if m.CanBind != nil {
-		return m.CanBind(ctx, tenant, service, workload)
+func (m *Manager) allowed(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+	if m.CanBind == nil {
+		return false, nil
 	}
-	c, err := m.read(ctx, tenant)
-	if err != nil {
-		return false, err
-	}
-	return c.CanBind(tenant, service, workload), nil
+	return m.CanBind(ctx, tenant, service, workload)
 }
 
 func (m *Manager) tombstone(nodeID string, e model.Endpoint, now time.Time) catalog.EndpointRecord {

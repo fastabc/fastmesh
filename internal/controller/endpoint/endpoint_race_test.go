@@ -41,12 +41,12 @@ func TestInFlightRenewalCannotOverwriteNewGeneration(t *testing.T) {
 	defer cancel()
 	backing := memory.New()
 	session, req := seed(t, backing)
-	current := &endpoint.Manager{Objects: backing, Viewer: backing}
+	current := &endpoint.Manager{Objects: backing, CanBind: testCanBindFromViewer(backing)}
 	if _, err := current.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
 	held := &heldEndpointWriter{ObjectStore: backing, entered: make(chan struct{}), resume: make(chan struct{})}
-	delayed := &endpoint.Manager{Objects: held, Viewer: backing}
+	delayed := &endpoint.Manager{Objects: held, CanBind: testCanBindFromViewer(backing)}
 	done := make(chan struct{})
 	var renewErr error
 	go func() {

@@ -37,8 +37,12 @@ func seed(t *testing.T, s store.ObjectStore) (model.NodeIdentity, endpoint.Regis
 
 // expireCatalog drives the coherent-view test scenario through ExpireObject.
 func expireCatalog(m *endpoint.Manager, ctx context.Context, tenant string) error {
+	viewer, ok := m.Objects.(store.Viewer)
+	if !ok {
+		return store.ErrViewUnsupported
+	}
 	r := store.Range{Tenant: tenant, Kind: model.EndpointKind}
-	view, err := m.Viewer.View(ctx, []store.Range{r})
+	view, err := viewer.View(ctx, []store.Range{r})
 	if err != nil {
 		return err
 	}
@@ -59,4 +63,14 @@ func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (catal
 		return catalog.Catalog{}, err
 	}
 	return catalog.Decode(v, tenant)
+}
+
+func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string, spiffeid.ID) (bool, error) {
+	return func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		c, err := readCatalog(v, ctx, tenant)
+		if err != nil {
+			return false, err
+		}
+		return c.CanBind(tenant, service, workload), nil
+	}
 }

@@ -167,10 +167,9 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 	// Manager's internal clock is behind deadline, simulating clock skew.
 	mgr := &endpoint.Manager{
 		Objects: backing,
-		Viewer:  backing,
 		TTL:     30 * time.Second,
 		Now:     func() time.Time { return deadline.Add(-5 * time.Second) },
-		CanBind: func(context.Context, string, string, string) (bool, error) { return true, nil },
+		CanBind: func(context.Context, string, string, spiffeid.ID) (bool, error) { return true, nil },
 	}
 	// Passing the exact unified reconcile timestamp `deadline` must tombstone the endpoint.
 	if err := mgr.ExpireObjectAt(ctx, saved, deadline); err != nil {

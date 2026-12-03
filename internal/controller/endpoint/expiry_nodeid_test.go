@@ -20,7 +20,7 @@ func TestExpireObjectPreservesTombstoneNodeID(t *testing.T) {
 	now := time.Now().UTC()
 	m := endpoint.Manager{
 		Objects: s,
-		Viewer:  s,
+		CanBind: testCanBindFromViewer(s),
 		TTL:     time.Second,
 		Now:     func() time.Time { return now },
 	}

@@ -54,4 +54,14 @@ func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (catal
 	return catalog.Decode(v, tenant)
 }
 
+func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string, spiffeid.ID) (bool, error) {
+	return func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		c, err := readCatalog(v, ctx, tenant)
+		if err != nil {
+			return false, err
+		}
+		return c.CanBind(tenant, service, workload), nil
+	}
+}
+
 var ctx = context.Background()

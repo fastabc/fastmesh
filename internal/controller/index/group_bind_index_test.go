@@ -32,7 +32,7 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingOldSnapshot(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !old.CanBind("api", owner.String()) {
+	if !old.CanBind("api", owner) {
 		t.Fatal("group member cannot bind")
 	}
 	group = object(t, model.WorkloadGroupKind, "owners", model.WorkloadGroup{Tenant: "default", Name: "owners"})
@@ -41,10 +41,10 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingOldSnapshot(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.CanBind("api", owner.String()) {
+	if next.CanBind("api", owner) {
 		t.Fatal("removed member can still bind")
 	}
-	if !old.CanBind("api", owner.String()) {
+	if !old.CanBind("api", owner) {
 		t.Fatal("old immutable snapshot was mutated")
 	}
 }

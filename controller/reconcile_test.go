@@ -179,7 +179,7 @@ func (s *failingExpiryReadStore) GetObject(ctx context.Context, key store.Object
 func TestExpiryBatchRetriesAllRemainingTasksAfterStoreFailure(t *testing.T) {
 	ctx := context.Background()
 	s := &failingExpiryReadStore{Store: memory.New()}
-	c := &Controller{index: index.New(s, s), endpoints: &endpoint.Manager{Objects: s, Viewer: s}}
+	c := &Controller{index: index.New(s, s), endpoints: &endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}}
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
 	var objects []store.Object
 	for _, instance := range []string{"one", "two"} {

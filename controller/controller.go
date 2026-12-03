@@ -16,6 +16,7 @@ import (
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/election"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -140,7 +141,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	c.enrollment = enrollment.New(c.objects)
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
-	c.endpoints = &endpoint.Manager{Objects: c.objects, Viewer: viewer, TTL: cfg.EndpointTTL, CanBind: func(ctx context.Context, tenant, service, workload string) (bool, error) {
+	c.endpoints = &endpoint.Manager{Objects: c.objects, TTL: cfg.EndpointTTL, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
 		s, err := c.index.TenantView(ctx, tenant)
 		if err != nil {
 			return false, err

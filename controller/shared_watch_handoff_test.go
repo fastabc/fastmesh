@@ -125,7 +125,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	if err := leader.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "acme", Name: "self", Service: service.Name, Source: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
-	manager := endpoint.Manager{Objects: leader.objects, Viewer: backing}
+	manager := endpoint.Manager{Objects: leader.objects, CanBind: testCanBindFromViewer(backing)}
 	if _, err := manager.Register(ctx, model.NodeIdentity{Tenant: "acme", NodeID: node.ID, Workload: owner}, endpoint.Registration{Service: service.Name, Port: "api", InstanceID: "one", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	renewCtx, stopRenew := context.WithCancel(ctx)
 	defer stopRenew()
 	delayed := *leader.endpoints
-	delayed.CanBind = func(ctx context.Context, tenant, service, workload string) (bool, error) {
+	delayed.CanBind = func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
 		allowed, err := leader.endpoints.CanBind(ctx, tenant, service, workload)
 		close(checked)
 		select {

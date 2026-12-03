@@ -79,10 +79,10 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Revision != v.Revision+1 || nextCat.CanBind("default", "api", owner.String()) || !nextCat.CanBind("default", "api", caller.String()) || !oldCat.CanBind("default", "api", owner.String()) {
+	if next.Revision != v.Revision+1 || nextCat.CanBind("default", "api", owner) || !nextCat.CanBind("default", "api", caller) || !oldCat.CanBind("default", "api", owner) {
 		t.Fatal("partial transaction or mutated previous snapshot")
 	}
-	if next.CanBind("api", owner.String()) || !next.CanBind("api", caller.String()) || !old.CanBind("api", owner.String()) {
+	if next.CanBind("api", owner) || !next.CanBind("api", caller) || !old.CanBind("api", owner) {
 		t.Fatal("lease admission index mixed grant revisions")
 	}
 	p, err := catalog.Compile(nextCat, next.Revision, model.NodeIdentity{Tenant: "default", NodeID: "node", Workload: caller}, time.Now(), time.Minute)

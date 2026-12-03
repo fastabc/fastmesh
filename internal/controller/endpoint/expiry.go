@@ -49,7 +49,7 @@ func (m *Manager) ExpireObjectAt(ctx context.Context, obj store.Object, now time
 		}
 		return store.DeleteObjectIfVersion(ctx, m.Objects, current.Key, current.ResourceVersion)
 	}
-	allowed, err := m.allowed(ctx, record.Endpoint.Tenant, record.Endpoint.Service, record.Endpoint.Owner.String())
+	allowed, err := m.allowed(ctx, record.Endpoint.Tenant, record.Endpoint.Service, record.Endpoint.Owner)
 	if err != nil {
 		return err
 	}

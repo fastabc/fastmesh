@@ -27,7 +27,7 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity
 		if err != nil {
 			return model.Endpoint{}, err
 		}
-		allowed, err := m.allowed(ctx, session.Tenant, service, session.Workload.String())
+		allowed, err := m.allowed(ctx, session.Tenant, service, session.Workload)
 		if err != nil {
 			return model.Endpoint{}, err
 		}

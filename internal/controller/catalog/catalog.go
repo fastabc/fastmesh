@@ -215,16 +215,25 @@ func DecodeEndpoint(obj store.Object) (EndpointRecord, error) {
 	return record, nil
 }
 
-func (c Catalog) CanBind(tenant, service, workload string) bool {
-	if c.ownerSet != nil {
-		if id, err := spiffeid.FromString(workload); err == nil {
-			_, ok := c.ownerSet[service][id]
-			return ok
-		}
+func (c Catalog) CanBind(tenant, service string, workload spiffeid.ID) bool {
+	if workload.IsZero() {
 		return false
 	}
+	if c.ownerSet != nil {
+		_, ok := c.ownerSet[service][workload]
+		return ok
+	}
 	for _, g := range c.Grants {
-		if g.Tenant == tenant && g.Service == service && c.matches(g.Workload, workload) {
+		if g.Tenant == tenant && g.Service == service && c.matchesID(g.Workload, workload) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c Catalog) matchesID(p model.Principal, workload spiffeid.ID) bool {
+	for _, id := range c.members(p) {
+		if id == workload {
 			return true
 		}
 	}

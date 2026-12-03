@@ -12,8 +12,10 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -50,7 +52,17 @@ func TestRPCErrorClassification(t *testing.T) {
 func TestCatalogRPCSharesDiscoveryServerAndSessionAdmission(t *testing.T) {
 	backing := memory.New()
 	session, req := seed(t, backing)
-	rpc := &Server{Manager: &endpoint.Manager{Objects: backing, Viewer: backing}, AuthorizeSession: func(_ context.Context, node string) (model.NodeIdentity, error) {
+	rpc := &Server{Manager: &endpoint.Manager{Objects: backing, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		v, err := backing.View(ctx, catalog.Ranges(tenant))
+		if err != nil {
+			return false, err
+		}
+		c, err := catalog.Decode(v, tenant)
+		if err != nil {
+			return false, err
+		}
+		return c.CanBind(tenant, service, workload), nil
+	}}, AuthorizeSession: func(_ context.Context, node string) (model.NodeIdentity, error) {
 		if node != session.NodeID {
 			return model.NodeIdentity{}, status.Error(codes.PermissionDenied, "node not bound to peer")
 		}

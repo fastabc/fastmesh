@@ -19,7 +19,7 @@ func TestCompileRecipientScopeAndCoherentRevocation(t *testing.T) {
 	consumer := model.NodeIdentity{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 	key := store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "orders-payments"}
 	put(t, s, key, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Source: model.Principal{ID: consumer.Workload}, Service: "payments", Port: "api"}})
-	m := endpoint.Manager{Objects: s, Viewer: s}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	if _, err := m.Register(ctx, publisher, req); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestCompileLeaseRenewalAndRevokedBind(t *testing.T) {
 	consumer := model.NodeIdentity{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "allow"}, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Service: "payments", Source: model.Principal{ID: consumer.Workload}}})
 	now := time.Now().UTC()
-	m := endpoint.Manager{Objects: s, Viewer: s, TTL: time.Minute, Now: func() time.Time { return now }}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s), TTL: time.Minute, Now: func() time.Time { return now }}
 	if _, err := m.Register(ctx, publisher, req); err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ func TestCompileOwnersSurviveTerminationDeletionAndExpiry(t *testing.T) {
 	consumer := model.NodeIdentity{Tenant: "acme", NodeID: "orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "allow"}, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Service: "payments", Source: model.Principal{ID: consumer.Workload}}})
 	now := time.Now().UTC()
-	m := endpoint.Manager{Objects: s, Viewer: s, TTL: time.Minute, Now: func() time.Time { return now }}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s), TTL: time.Minute, Now: func() time.Time { return now }}
 	compile := func() model.OutboundService {
 		t.Helper()
 		v, err := s.View(ctx, catalog.Ranges("acme"))
@@ -95,14 +95,14 @@ func TestCompileOwnersSurviveTerminationDeletionAndExpiry(t *testing.T) {
 func TestRegisterRPCAdditiveConditions(t *testing.T) {
 	s := memory.New()
 	session, req := seed(t, s)
-	m := &endpoint.Manager{Objects: s, Viewer: s}
+	m := &endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	rpc := catalogrpc.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (model.NodeIdentity, error) { return session, nil }}
 	for _, terminating := range []bool{false, true} {
 		_, err := rpc.RegisterEndpoint(ctx, &catalogv1.RegisterEndpointRequest{NodeId: session.NodeID, Service: req.Service, Port: req.Port, InstanceId: req.InstanceID, Generation: req.Generation, Address: req.Address.String(), Serving: true, Terminating: terminating})
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := readCatalog(m.Viewer, ctx, session.Tenant)
+		c, err := readCatalog(s, ctx, session.Tenant)
 		if err != nil {
 			t.Fatal(err)
 		}

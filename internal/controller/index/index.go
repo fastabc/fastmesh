@@ -15,12 +15,116 @@ import (
 	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 type sharedCatalog struct {
 	once    sync.Once
 	decoded catalog.Catalog
 	err     error
+}
+
+const maxExpandedBindEntries = 65536
+
+type groupBindIndex struct {
+	direct  map[string]map[spiffeid.ID]struct{}
+	groups  map[string]map[string]struct{}
+	members map[string]map[spiffeid.ID]struct{}
+}
+
+func (g *groupBindIndex) matches(service string, workload spiffeid.ID) bool {
+	if g == nil {
+		return false
+	}
+	if _, ok := g.direct[service][workload]; ok {
+		return true
+	}
+	for groupName := range g.groups[service] {
+		if _, ok := g.members[groupName][workload]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// BindOwners is an immutable per-revision binding index shared across endpoint
+// lease renewals without re-decoding the catalog or converting SPIFFE IDs to strings.
+type BindOwners struct {
+	expanded map[string]map[spiffeid.ID]struct{}
+	fallback *groupBindIndex
+}
+
+// CanBind reports whether workload is permitted to bind service at this revision.
+func (b *BindOwners) CanBind(service string, workload spiffeid.ID) bool {
+	if b == nil || workload.IsZero() {
+		return false
+	}
+	if b.expanded != nil {
+		_, ok := b.expanded[service][workload]
+		return ok
+	}
+	return b.fallback.matches(service, workload)
+}
+
+func buildBindOwners(grants map[store.ObjectKey]model.BindGrant, groups map[string]model.WorkloadGroup) *BindOwners {
+	if len(grants) == 0 {
+		return &BindOwners{}
+	}
+	estimated := 0
+	for _, g := range grants {
+		if !g.Workload.ID.IsZero() {
+			estimated++
+		} else if g.Workload.Group != "" {
+			estimated += len(groups[g.Workload.Group].Members)
+		}
+		if estimated > maxExpandedBindEntries {
+			break
+		}
+	}
+	if estimated <= maxExpandedBindEntries {
+		expanded := make(map[string]map[spiffeid.ID]struct{})
+		for _, g := range grants {
+			set := expanded[g.Service]
+			if set == nil {
+				set = make(map[spiffeid.ID]struct{})
+				expanded[g.Service] = set
+			}
+			if !g.Workload.ID.IsZero() {
+				set[g.Workload.ID] = struct{}{}
+			} else if g.Workload.Group != "" {
+				for _, id := range groups[g.Workload.Group].Members {
+					set[id] = struct{}{}
+				}
+			}
+		}
+		return &BindOwners{expanded: expanded}
+	}
+	fb := &groupBindIndex{
+		direct:  make(map[string]map[spiffeid.ID]struct{}),
+		groups:  make(map[string]map[string]struct{}),
+		members: make(map[string]map[spiffeid.ID]struct{}, len(groups)),
+	}
+	for name, grp := range groups {
+		m := make(map[spiffeid.ID]struct{}, len(grp.Members))
+		for _, id := range grp.Members {
+			m[id] = struct{}{}
+		}
+		fb.members[name] = m
+	}
+	for _, g := range grants {
+		if !g.Workload.ID.IsZero() {
+			if fb.direct[g.Service] == nil {
+				fb.direct[g.Service] = make(map[spiffeid.ID]struct{})
+			}
+			fb.direct[g.Service][g.Workload.ID] = struct{}{}
+		} else if g.Workload.Group != "" {
+			if fb.groups[g.Service] == nil {
+				fb.groups[g.Service] = make(map[string]struct{})
+			}
+			fb.groups[g.Service][g.Workload.Group] = struct{}{}
+		}
+	}
+	return &BindOwners{fallback: fb}
 }
 
 // TenantView is an immutable per-tenant snapshot of the control-plane index.
@@ -34,27 +138,26 @@ type TenantView struct {
 	objects       map[store.ObjectKey]store.Object
 	grants        map[store.ObjectKey]model.BindGrant
 	groups        map[string]model.WorkloadGroup
+	bindOwners    *BindOwners
 	deadlines     map[store.ObjectKey]time.Time
 	cat           *sharedCatalog
 }
 
-// CanBind uses grants decoded at publication, independently of lease revisions.
-// Renewal must not decode every service and endpoint in the tenant.
-func (s *TenantView) CanBind(service, workload string) bool {
-	for _, g := range s.grants {
-		if g.Service != service {
-			continue
-		}
-		if g.Workload.ID.String() == workload {
-			return true
-		}
-		for _, id := range s.groups[g.Workload.Group].Members {
-			if id.String() == workload {
-				return true
-			}
-		}
+// BindOwners returns the immutable binding ownership index for this revision.
+func (s *TenantView) BindOwners() *BindOwners {
+	if s == nil {
+		return nil
 	}
-	return false
+	return s.bindOwners
+}
+
+// CanBind uses the immutable BindOwners index built at publication,
+// independently of lease revisions. Renewal never decodes services or endpoints.
+func (s *TenantView) CanBind(service string, workload spiffeid.ID) bool {
+	if s == nil {
+		return false
+	}
+	return s.bindOwners.CanBind(service, workload)
 }
 
 // EndpointDeadline returns the active endpoint lease expiration recorded at
@@ -259,6 +362,7 @@ func (i *Index) reset(v store.View) {
 	}
 	for _, s := range next {
 		s.loadGroups()
+		s.bindOwners = buildBindOwners(s.grants, s.groups)
 	}
 	i.views = next
 	i.revision = v.Revision
@@ -351,6 +455,7 @@ func (i *Index) apply(batch store.RevisionBatch) {
 				objects:       old.objects,
 				grants:        old.grants,
 				groups:        old.groups,
+				bindOwners:    old.bindOwners,
 				deadlines:     deadlines,
 				cat:           old.cat,
 			}
@@ -368,6 +473,7 @@ func (i *Index) apply(batch store.RevisionBatch) {
 		if old != nil {
 			s.grants = old.grants
 			s.groups = old.groups
+			s.bindOwners = old.bindOwners
 			s.objects = make(map[store.ObjectKey]store.Object, len(old.objects)+len(events))
 			for key, obj := range old.objects {
 				s.objects[key] = obj
@@ -409,8 +515,12 @@ func (i *Index) apply(batch store.RevisionBatch) {
 				}
 			}
 		}
-		if s.groups == nil || groupChanged(events, tenant) {
+		groupsUpdated := s.groups == nil || groupChanged(events, tenant)
+		if groupsUpdated {
 			s.loadGroups()
+		}
+		if grantsCopied || groupsUpdated || s.bindOwners == nil {
+			s.bindOwners = buildBindOwners(s.grants, s.groups)
 		}
 		i.views[tenant] = s
 		notify[tenant] = true

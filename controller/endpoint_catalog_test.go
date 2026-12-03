@@ -62,7 +62,7 @@ func TestPutServicePreservesDesiredPortsWithoutMutatingCaller(t *testing.T) {
 func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 	c, s, session := endpointCatalogController(t)
 	ctx := context.Background()
-	m := endpoint.Manager{Objects: s, Viewer: s}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	req := endpoint.Registration{Service: "payments", Port: "api", InstanceID: "live", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true}
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 func TestDeleteServiceAndAdminDeletesRejectInvalidInputWithoutSideEffects(t *testing.T) {
 	c, s, session := endpointCatalogController(t)
 	ctx := context.Background()
-	m := endpoint.Manager{Objects: s, Viewer: s}
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	req := endpoint.Registration{Service: "payments", Port: "api", InstanceID: "live", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true}
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
@@ -157,5 +157,19 @@ func TestDeleteServiceAndAdminDeletesRejectInvalidInputWithoutSideEffects(t *tes
 	}
 	if objects, err := s.ListObjects(ctx, "acme", model.EndpointKind); err != nil || len(objects) != 1 {
 		t.Fatalf("orphaned endpoint unexpectedly deleted on ErrNotFound: len=%d err=%v", len(objects), err)
+	}
+}
+
+func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string, spiffeid.ID) (bool, error) {
+	return func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		view, err := v.View(ctx, catalog.Ranges(tenant))
+		if err != nil {
+			return false, err
+		}
+		c, err := catalog.Decode(view, tenant)
+		if err != nil {
+			return false, err
+		}
+		return c.CanBind(tenant, service, workload), nil
 	}
 }
