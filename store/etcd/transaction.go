@@ -3,6 +3,7 @@ package etcd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/storeutil"
@@ -29,6 +30,9 @@ func (s fencedObjectStore) ApplyObjects(ctx context.Context, changes []store.Obj
 func (s *Store) applyObjects(ctx context.Context, changes []store.ObjectChange, token *store.FenceToken) error {
 	if err := store.ValidateObjectChanges(changes); err != nil {
 		return err
+	}
+	if limit := s.MaxTransactionChanges(); len(changes) > limit {
+		return fmt.Errorf("%w: %d changes, limit %d", store.ErrTransactionTooLarge, len(changes), limit)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

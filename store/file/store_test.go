@@ -221,6 +221,9 @@ func TestTransactionConformance(t *testing.T) {
 func TestConcurrentTransactionView(t *testing.T) {
 	storetest.RunConcurrentTransactionView(t, transactionBackend)
 }
+func TestLargeTransactionConformance(t *testing.T) {
+	storetest.RunLargeTransactionConformance(t, transactionBackend)
+}
 
 func TestViewConformance(t *testing.T) {
 	storetest.RunViewConformance(t, func(t *testing.T) store.ObjectStore {

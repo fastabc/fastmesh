@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -155,5 +156,24 @@ func RunConcurrentTransactionView(t *testing.T, open func(*testing.T) store.Obje
 			return
 		default:
 		}
+	}
+}
+
+func RunLargeTransactionConformance(t *testing.T, open func(*testing.T) store.ObjectStore) {
+	t.Helper()
+	backend := open(t)
+	changes := make([]store.ObjectChange, 300)
+	for i := range changes {
+		changes[i] = store.ObjectChange{Object: store.Object{
+			Key: store.ObjectKey{Tenant: "default", Kind: "Large", Name: fmt.Sprintf("o-%03d", i)}, Data: []byte("x"),
+		}}
+	}
+	err := store.ApplyObjects(context.Background(), backend, changes)
+	limit := store.MaxTransactionChanges(backend)
+	switch {
+	case limit == 0 && err != nil:
+		t.Fatalf("unbounded backend rejected large transaction: %v", err)
+	case limit > 0 && limit < len(changes) && !errors.Is(err, store.ErrTransactionTooLarge):
+		t.Fatalf("bounded backend must fail fast with ErrTransactionTooLarge, got %v", err)
 	}
 }

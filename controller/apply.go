@@ -307,7 +307,7 @@ func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenan
 			return nil
 		}
 
-		err = store.ApplyObjects(ctx, c.objects, changes)
+		err = c.commitChanges(ctx, changes)
 		if err == nil {
 			return nil
 		}

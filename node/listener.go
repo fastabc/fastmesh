@@ -219,11 +219,15 @@ func (b *Listener) close(ctx context.Context) error {
 	b.once.Do(func() {
 		b.leaseMu.Lock()
 		b.closing = true
+		serving := b.serving
 		b.leaseMu.Unlock()
 		b.cancel()
 		<-b.done
 		previous := b.generation
-		_, _ = b.registerConditions(ctx, true, true)
+		if serving {
+			// Advertise draining only for an instance that was still serving.
+			_, _ = b.registerConditions(ctx, true, true)
+		}
 		b.err = b.listener.Close()
 		b.node.mu.Lock()
 		httpServer := b.httpServer

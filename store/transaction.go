@@ -8,6 +8,24 @@ import (
 
 var ErrTransactionUnsupported = errors.New("store: atomic object transaction unsupported")
 
+// ErrTransactionTooLarge reports that a backend cannot commit the requested
+// changes atomically. Callers may split work only when their invariants allow it.
+var ErrTransactionTooLarge = errors.New("store: transaction exceeds backend limit")
+
+// TransactionLimiter is implemented by backends with a bounded atomic commit.
+// The returned value counts ObjectChange entries, excluding any fence compare.
+type TransactionLimiter interface {
+	MaxTransactionChanges() int
+}
+
+// MaxTransactionChanges returns 0 when the backend is unbounded.
+func MaxTransactionChanges(objects ObjectStore) int {
+	if l, ok := objects.(TransactionLimiter); ok {
+		return l.MaxTransactionChanges()
+	}
+	return 0
+}
+
 // ObjectChange compares Object.ResourceVersion before replacing or deleting it.
 // Version zero requires absence and creates an object; deletion requires a
 // positive version. A transaction publishes every change at one revision.
@@ -64,6 +82,10 @@ func (s fencedStore) ApplyObjects(ctx context.Context, changes []ObjectChange) e
 	return txn.ApplyObjectsFenced(ctx, changes, s.source())
 }
 
+func (s fencedStore) MaxTransactionChanges() int {
+	return MaxTransactionChanges(s.inner)
+}
+
 func (s *MeteredStore) ApplyObjects(ctx context.Context, changes []ObjectChange) error {
 	started := time.Now()
 	err := ApplyObjects(ctx, s.next, changes)
@@ -81,4 +103,8 @@ func (s *MeteredStore) ApplyObjectsFenced(ctx context.Context, changes []ObjectC
 	err := txn.ApplyObjectsFenced(ctx, changes, token)
 	s.observe(opApplyObjects, started, err)
 	return err
+}
+
+func (s *MeteredStore) MaxTransactionChanges() int {
+	return MaxTransactionChanges(s.next)
 }

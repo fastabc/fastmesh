@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -212,5 +214,72 @@ func TestListenerClosesPendingHandshakesAndEnforcesLimit(t *testing.T) {
 	}
 	if count := server.runtime.ActiveConnections(); count != 0 {
 		t.Fatalf("%d pending connections leaked", count)
+	}
+}
+
+type recordingCatalogServer struct {
+	catalogv1.UnimplementedCatalogServer
+	mu        sync.Mutex
+	registers []*catalogv1.RegisterEndpointRequest
+	deregs    int
+}
+
+func (s *recordingCatalogServer) RegisterEndpoint(_ context.Context, req *catalogv1.RegisterEndpointRequest) (*catalogv1.EndpointLease, error) {
+	s.mu.Lock()
+	s.registers = append(s.registers, req)
+	s.mu.Unlock()
+	return &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
+}
+
+func (s *recordingCatalogServer) SetEndpointServing(_ context.Context, _ *catalogv1.EndpointRequest) (*catalogv1.EndpointLease, error) {
+	return &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
+}
+
+func (s *recordingCatalogServer) DeregisterEndpoint(_ context.Context, _ *catalogv1.EndpointRequest) (*emptypb.Empty, error) {
+	s.mu.Lock()
+	s.deregs++
+	s.mu.Unlock()
+	return &emptypb.Empty{}, nil
+}
+
+func TestListenerCloseRespectsNotServing(t *testing.T) {
+	_, server, lis, _ := runtimeNodePair(t, time.Second, false)
+	rec := &recordingCatalogServer{}
+	buf := bufconn.Listen(1024 * 1024)
+	gs := grpc.NewServer()
+	catalogv1.RegisterCatalogServer(gs, rec)
+	go func() { _ = gs.Serve(buf) }()
+	defer gs.Stop()
+	cc, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cc.Close()
+	server.conns = []*grpc.ClientConn{cc}
+	server.state = fixture.OpenState(t, t.TempDir())
+	server.nodeID = "server"
+	server.ctx = context.Background()
+	server.cfg.ConnectTimeout = time.Second
+	server.cfg.DrainTimeout = time.Second
+
+	_, cancel := context.WithCancel(context.Background())
+	b := &Listener{listener: lis, node: server, instance: "one", generation: 1, serving: true, cancel: cancel, done: make(chan struct{})}
+	close(b.done)
+
+	if err := b.SetServing(false); err != nil {
+		t.Fatalf("SetServing(false): %v", err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	for _, req := range rec.registers {
+		if req.GetServing() {
+			t.Fatalf("Close re-registered Serving=true after SetServing(false): %+v", req)
+		}
+	}
+	if rec.deregs == 0 {
+		t.Fatal("Close did not deregister endpoint")
 	}
 }

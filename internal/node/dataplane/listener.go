@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"net"
 	"sync"
 	"time"
@@ -83,15 +84,31 @@ func (l *Listener) Accept() (net.Conn, error) {
 
 func (l *Listener) acceptLoop() {
 	defer l.wg.Done()
+	var delay time.Duration
 	for {
 		raw, err := l.listener.Accept()
 		if err != nil {
-			l.mu.Lock()
-			l.acceptErr = err
-			l.mu.Unlock()
-			l.stop()
-			return
+			if errors.Is(err, net.ErrClosed) || l.ctx.Err() != nil {
+				l.mu.Lock()
+				l.acceptErr = err
+				l.mu.Unlock()
+				l.stop()
+				return
+			}
+			delay = min(max(2*delay, 5*time.Millisecond), time.Second)
+			if observer := l.runtime.Observer(); observer != nil {
+				observer.ConnDenied(model.DirectionInbound, l.ref, spiffeid.ID{}, "mesh: accept retry: "+err.Error())
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-l.done:
+				timer.Stop()
+				return
+			}
+			continue
 		}
+		delay = 0
 		tlsConn := tls.Server(raw, l.config)
 		c := &Conn{conn: tlsConn, runtime: l.runtime, ref: l.ref, httpMode: l.httpMode}
 		if err := l.runtime.admit(c); err != nil {

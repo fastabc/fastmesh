@@ -244,3 +244,60 @@ func TestReconciliationYieldsToElectionWhileIndexIsUnavailable(t *testing.T) {
 		t.Fatal("timed-out expiry was lost")
 	}
 }
+
+type slowReconcileStore struct {
+	*memory.Store
+	delay     time.Duration
+	reconcile atomic.Int32
+}
+
+func (s *slowReconcileStore) ListObjects(ctx context.Context, tenant, kind string) ([]store.Object, error) {
+	if tenant == model.SystemTenant {
+		s.reconcile.Add(1)
+		timer := time.NewTimer(s.delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.Store.ListObjects(ctx, tenant, kind)
+}
+
+func TestLeaseRenewalIndependentOfSlowReconcile(t *testing.T) {
+	backing := memory.New()
+	leaseTTL := 60 * time.Millisecond
+	s := &slowReconcileStore{Store: backing, delay: 2 * leaseTTL}
+	c, err := New(Config{
+		ID:                "leader-slow-reconcile",
+		Objects:           s,
+		Leases:            backing,
+		DevInsecure:       true,
+		LeaseTTL:          leaseTTL,
+		ReconcileInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := c.elector.TryAcquire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	token := c.elector.Lease().Token
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+
+	time.Sleep(4 * leaseTTL)
+	if !c.Active() || c.elector.Lease().Token != token {
+		t.Fatalf("leader lost lease during slow reconcile: active=%v token=%d want=%d", c.Active(), c.elector.Lease().Token, token)
+	}
+	if s.reconcile.Load() == 0 {
+		t.Fatal("slow reconcile path was not exercised")
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("shutdown: %v", err)
+	}
+}

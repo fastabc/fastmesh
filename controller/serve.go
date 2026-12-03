@@ -109,17 +109,21 @@ func (c *Controller) Run(ctx context.Context) error {
 				slog.Warn("controller: lease acquisition failed", "error", err)
 			}
 		}
+		electionCtx, stopElection := context.WithCancel(ctx)
+		electionDone := make(chan struct{})
+		go func() {
+			defer close(electionDone)
+			c.runElection(electionCtx)
+		}()
 		defer func() {
+			stopElection()
+			<-electionDone
 			releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			_ = c.elector.Release(releaseCtx)
 		}()
 	}
-	interval := c.cfg.ReconcileInterval
-	if c.ownsElection {
-		interval = min(interval, c.cfg.LeaseTTL/3)
-	}
-	tick := time.NewTicker(interval)
+	tick := time.NewTicker(c.cfg.ReconcileInterval)
 	defer tick.Stop()
 	reconcileBackoff := backoff.Jittered{Base: min(c.cfg.ReconcileInterval, 30*time.Second), Max: 30 * time.Second}
 	var retryAt time.Time
@@ -128,13 +132,6 @@ func (c *Controller) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
-		}
-		if c.ownsElection {
-			if c.Active() {
-				_, _ = c.elector.Renew(ctx)
-			} else {
-				_, _ = c.elector.TryAcquire(ctx)
-			}
 		}
 		if !c.Active() {
 			continue
@@ -150,5 +147,33 @@ func (c *Controller) Run(ctx context.Context) error {
 		}
 		reconcileBackoff.Reset()
 		retryAt = time.Time{}
+	}
+}
+
+func (c *Controller) runElection(ctx context.Context) {
+	period := max(c.cfg.LeaseTTL/3, time.Millisecond)
+	tick := time.NewTicker(period)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		callCtx, cancel := context.WithTimeout(ctx, period)
+		wasActive := c.Active()
+		var err error
+		if wasActive {
+			_, err = c.elector.Renew(callCtx)
+		} else {
+			_, err = c.elector.TryAcquire(callCtx)
+		}
+		cancel()
+		if err != nil {
+			slog.Warn("controller: lease operation failed", "active", wasActive, "error", err)
+		}
+		if now := c.Active(); now != wasActive {
+			slog.Info("controller: leadership changed", "active", now, "leader", c.elector.Lease().LeaderHint)
+		}
 	}
 }

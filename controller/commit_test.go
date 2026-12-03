@@ -1,0 +1,144 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/store"
+	"github.com/fastabc/fastmesh/store/memory"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
+)
+
+type boundedTxnStore struct {
+	*memory.Store
+	limit   int
+	batches int
+	onBatch func()
+}
+
+func (s *boundedTxnStore) MaxTransactionChanges() int { return s.limit }
+
+func (s *boundedTxnStore) ApplyObjects(ctx context.Context, changes []store.ObjectChange) error {
+	if len(changes) > s.limit {
+		return fmt.Errorf("%w: %d > %d", store.ErrTransactionTooLarge, len(changes), s.limit)
+	}
+	if err := s.Store.ApplyObjects(ctx, changes); err != nil {
+		return err
+	}
+	s.batches++
+	if s.onBatch != nil {
+		s.onBatch()
+	}
+	return nil
+}
+
+func (s *boundedTxnStore) ApplyObjectsFenced(ctx context.Context, changes []store.ObjectChange, token store.FenceToken) error {
+	if len(changes) > s.limit {
+		return fmt.Errorf("%w: %d > %d", store.ErrTransactionTooLarge, len(changes), s.limit)
+	}
+	if err := s.Store.ApplyObjectsFenced(ctx, changes, token); err != nil {
+		return err
+	}
+	s.batches++
+	if s.onBatch != nil {
+		s.onBatch()
+	}
+	return nil
+}
+
+func TestApplyLargeSpecSplitsSafelyOnBoundedBackend(t *testing.T) {
+	controllerID, _, _ := lifecycleIdentities(t)
+	backing := &boundedTxnStore{Store: memory.New(), limit: 10}
+	c, err := New(Config{
+		ID:          "apply-bounded",
+		Objects:     backing,
+		Leases:      backing.Store,
+		Identity:    controllerID,
+		TrustDomain: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	})
+	for !c.Active() {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	providerOld := spiffeid.RequireFromString("spiffe://test/workload/provider-old")
+	callerOld := spiffeid.RequireFromString("spiffe://test/workload/caller-old")
+	callerNew := spiffeid.RequireFromString("spiffe://test/workload/caller-new")
+
+	makeSpec := func(n int, caller spiffeid.ID) MeshSpec {
+		svcs := make([]ServiceSpec, 0, n)
+		for i := range n {
+			svcs = append(svcs, ServiceSpec{
+				Name:      fmt.Sprintf("svc-%02d", i),
+				Ports:     []model.ServicePort{{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP}},
+				Providers: []string{providerOld.String()},
+				Allow:     []AllowRule{{From: caller.String(), Port: "http"}},
+			})
+		}
+		return MeshSpec{Services: svcs}
+	}
+
+	if err := c.Apply(ctx, makeSpec(12, callerOld)); err != nil {
+		t.Fatalf("initial Apply: %v", err)
+	}
+	if backing.batches < 3 {
+		t.Fatalf("batches = %d, want split across multiple transactions", backing.batches)
+	}
+
+	// On update from callerOld -> callerNew, every intermediate state must only
+	// grant permissions within old ∪ new.
+	allowedSources := map[spiffeid.ID]bool{callerOld: true, callerNew: true}
+	backing.onBatch = func() {
+		view, err := backing.Store.View(ctx, catalog.Ranges(model.DefaultTenant))
+		if err != nil {
+			t.Errorf("intermediate View: %v", err)
+			return
+		}
+		cat, err := catalog.Decode(view, model.DefaultTenant)
+		if err != nil {
+			t.Errorf("intermediate Decode: %v", err)
+			return
+		}
+		plan, err := catalog.Compile(cat, view.Revision, model.NodeIdentity{
+			Tenant: model.DefaultTenant, NodeID: "p", Workload: providerOld,
+		}, time.Now().UTC(), time.Minute)
+		if err != nil {
+			t.Errorf("intermediate Compile: %v", err)
+			return
+		}
+		for _, in := range plan.Inbound {
+			for _, allow := range in.Allow {
+				if !allowedSources[allow.Source] {
+					t.Errorf("unexpected intermediate source %s", allow.Source)
+				}
+			}
+		}
+	}
+	if err := c.Apply(ctx, makeSpec(12, callerNew)); err != nil {
+		t.Fatalf("update Apply: %v", err)
+	}
+	svcs, err := backing.ListObjects(ctx, model.DefaultTenant, model.ServiceKind)
+	if err != nil || len(svcs) != 12 {
+		t.Fatalf("services = %d (%v), want 12", len(svcs), err)
+	}
+}

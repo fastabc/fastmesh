@@ -32,12 +32,14 @@ type Config struct {
 	KeyFile     string
 	Username    string
 	Password    string
+	MaxTxnOps   int // zero selects etcd's default of 128
 }
 
 // Store persists control-plane objects and leases in etcd.
 type Store struct {
-	client *clientv3.Client
-	prefix string
+	client    *clientv3.Client
+	prefix    string
+	maxTxnOps int
 }
 
 type fencedObjectStore struct {
@@ -52,6 +54,8 @@ var (
 	_ store.BulkObjectDeleter        = (*Store)(nil)
 	_ store.WatchableStore           = (*Store)(nil)
 	_ store.LeaseStore               = (*Store)(nil)
+	_ store.TransactionLimiter       = (*Store)(nil)
+	_ store.TransactionLimiter       = fencedObjectStore{}
 )
 
 type storedObject struct {
@@ -99,6 +103,13 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	default:
 	}
 	st := New(client, cfg.Prefix)
+	if cfg.MaxTxnOps > 0 {
+		if cfg.MaxTxnOps < 2 {
+			_ = client.Close()
+			return nil, errors.New("etcd store: MaxTxnOps must be at least 2")
+		}
+		st.maxTxnOps = cfg.MaxTxnOps
+	}
 	return st, nil
 }
 
@@ -136,7 +147,20 @@ func New(client *clientv3.Client, prefix string) *Store {
 	if prefix == "" {
 		prefix = defaultPrefix
 	}
-	return &Store{client: client, prefix: strings.TrimRight(prefix, "/")}
+	return &Store{client: client, prefix: strings.TrimRight(prefix, "/"), maxTxnOps: txnOpLimit}
+}
+
+// MaxTransactionChanges returns the maximum ObjectChange entries supported in
+// one atomic etcd transaction, reserving one compare slot for a lease fence.
+func (s *Store) MaxTransactionChanges() int {
+	if s.maxTxnOps < 2 {
+		return txnOpLimit - 1
+	}
+	return s.maxTxnOps - 1
+}
+
+func (s fencedObjectStore) MaxTransactionChanges() int {
+	return s.Store.MaxTransactionChanges()
 }
 
 // Client exposes the borrowed connection for additional host-owned key spaces.

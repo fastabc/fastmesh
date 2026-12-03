@@ -3,10 +3,13 @@ package dataplane
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -161,3 +164,64 @@ func (*handshakeObserver) PlanApplied(int64, time.Time, bool)                   
 func (*handshakeObserver) ConnRevoked(model.Direction, model.ServiceRef, spiffeid.ID) {}
 func (*handshakeObserver) DialFailed(model.ServiceRef, netip.AddrPort, error)         {}
 func (*handshakeObserver) ControlContact(string, error)                               {}
+
+type transientAcceptListener struct {
+	net.Listener
+	remaining atomic.Int32
+}
+
+func (l *transientAcceptListener) Accept() (net.Conn, error) {
+	if l.remaining.Add(-1) >= 0 {
+		return nil, fmt.Errorf("accept4: %w", syscall.EMFILE)
+	}
+	return l.Listener.Accept()
+}
+
+func TestListenerSurvivesTransientAcceptErrors(t *testing.T) {
+	clientIdentity, serverIdentity, _ := lifecycleIdentities(t)
+	clientID := spiffeid.RequireFromString(clientIdentity.svid.ID.String())
+	serverID := spiffeid.RequireFromString(serverIdentity.svid.ID.String())
+	_, plan := runtimePlans(clientID, serverID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runtime := New(testX509Source(serverIdentity), time.Second)
+	installPlan(t, runtime, plan)
+	defer runtime.Shutdown(context.Background())
+	lis, err := runtime.Listen(ctx, model.ServiceRef{Service: "payments", Port: "api"}, "127.0.0.1:0", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis.Close()
+	injected := &transientAcceptListener{Listener: lis.listener}
+	injected.remaining.Store(3)
+	lis.listener = injected
+
+	accepted := make(chan net.Conn, 1)
+	acceptErr := make(chan error, 1)
+	go func() {
+		c, err := lis.Accept()
+		if err != nil {
+			acceptErr <- err
+			return
+		}
+		accepted <- c
+	}()
+
+	native := spiffe.NewX509Source(ctx, clientIdentity)
+	dialer := tls.Dialer{Config: tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(serverID))}
+	clientConn, err := dialer.DialContext(ctx, "tcp", lis.Addr().String())
+	if err != nil {
+		t.Fatalf("dial after EMFILE: %v", err)
+	}
+	defer clientConn.Close()
+	select {
+	case serverConn := <-accepted:
+		defer serverConn.Close()
+		go func() { _, _ = io.Copy(serverConn, serverConn) }()
+		assertEcho(t, clientConn)
+	case err := <-acceptErr:
+		t.Fatalf("listener closed on transient EMFILE: %v", err)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for Accept after transient EMFILE")
+	}
+}

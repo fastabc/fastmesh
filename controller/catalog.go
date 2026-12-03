@@ -48,8 +48,10 @@ func (c *Controller) PutServiceAccess(ctx context.Context, access model.ServiceA
 	return putCatalogSpec(ctx, c.objects, access.Tenant, model.ServiceAccessKind, access.Name, access)
 }
 
-// DeleteService atomically removes the Service and all Endpoint records
-// belonging to it within a single fenced store transaction.
+// DeleteService removes the Service, its BindGrants, ServiceAccess rules, and
+// all Endpoint records belonging to it. Within backend transaction limits all
+// deletions commit atomically; beyond the limit they commit in safety order
+// (revoking grants/access before retiring the service and endpoints).
 func (c *Controller) DeleteService(ctx context.Context, tenant, name string) error {
 	if !model.ExactName(tenant) || !model.ExactName(name) {
 		return model.ErrInvalid
@@ -61,6 +63,8 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 	ranges := []store.Range{
 		{Tenant: tenant, Kind: model.ServiceKind},
 		{Tenant: tenant, Kind: model.EndpointKind},
+		{Tenant: tenant, Kind: model.BindGrantKind},
+		{Tenant: tenant, Kind: model.ServiceAccessKind},
 	}
 	targetKey := store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name}
 	for range 8 {
@@ -80,12 +84,18 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 		if !found {
 			return store.ErrNotFound
 		}
-		for _, obj := range view.Objects[ranges[1]] {
-			if belongsToService(obj, tenant, name) {
-				changes = append(changes, store.ObjectChange{Object: obj, Delete: true})
-			}
-		}
-		err = store.ApplyObjects(ctx, c.objects, changes)
+		changes = appendDeletes(changes, view.Objects[ranges[1]], func(o store.Object) bool {
+			return belongsToService(o, tenant, name)
+		})
+		changes = appendDeletes(changes, view.Objects[ranges[2]], func(o store.Object) bool {
+			g, err := catalog.DecodeBindGrant(o)
+			return err == nil && g.Service == name
+		})
+		changes = appendDeletes(changes, view.Objects[ranges[3]], func(o store.Object) bool {
+			var r storedSpec[model.ServiceAccess]
+			return json.Unmarshal(o.Data, &r) == nil && r.Spec.Service == name
+		})
+		err = c.commitChanges(ctx, changes)
 		if err == nil {
 			return nil
 		}
@@ -97,6 +107,15 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 		}
 	}
 	return store.ErrConflict
+}
+
+func appendDeletes(dst []store.ObjectChange, objs []store.Object, match func(store.Object) bool) []store.ObjectChange {
+	for _, o := range objs {
+		if match(o) {
+			dst = append(dst, store.ObjectChange{Object: o, Delete: true})
+		}
+	}
+	return dst
 }
 
 func belongsToService(obj store.Object, tenant, service string) bool {

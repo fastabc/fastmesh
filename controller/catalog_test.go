@@ -350,3 +350,68 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 		t.Fatalf("ExplainAccess (%+v) diverged from compiled Plan (%+v)", exp, plan.Outbound)
 	}
 }
+
+func TestDeleteServiceRevokesGrantsAndAccess(t *testing.T) {
+	c, s, session := endpointCatalogController(t)
+	ctx := context.Background()
+	consumer := spiffeid.RequireFromString("spiffe://test/orders")
+
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{
+		Tenant:  "acme",
+		Name:    "orders-to-payments",
+		Service: "payments",
+		Port:    "api",
+		Source:  model.Principal{ID: consumer},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "other", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "other-grant", Service: "other", Workload: model.Principal{ID: session.Workload}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "acme", Name: "other-access", Service: "other", Port: "api", Source: model.Principal{ID: consumer}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.DeleteService(ctx, "acme", "payments"); err != nil {
+		t.Fatalf("DeleteService: %v", err)
+	}
+
+	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
+	_, err := m.Register(ctx, session, endpoint.Registration{
+		Service: "payments", Port: "api", InstanceID: "reborn", Generation: 1,
+		Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true,
+	})
+	if !errors.Is(err, endpoint.ErrDenied) {
+		t.Fatalf("RegisterEndpoint after DeleteService + recreate err=%v, want endpoint.ErrDenied", err)
+	}
+
+	view, err := s.View(ctx, catalog.Ranges("acme"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Decode(view, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := catalog.Compile(cat, view.Revision, model.NodeIdentity{
+		Tenant: "acme", NodeID: "orders-node", Workload: consumer,
+	}, time.Now().UTC(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range plan.Outbound {
+		if out.Service == "payments" {
+			t.Fatalf("recreated payments resurrected outbound access: %+v", out)
+		}
+	}
+	if len(plan.Outbound) != 1 || plan.Outbound[0].Service != "other" {
+		t.Fatalf("unrelated service authorization lost: %+v", plan.Outbound)
+	}
+}
