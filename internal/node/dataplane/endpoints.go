@@ -65,7 +65,7 @@ func (r *Runtime) Circuit(e model.Endpoint) *breaker.Breaker {
 // breaker's own synchronized state without blocking admission/reconciliation.
 func (r *Runtime) DialableCounts(p *model.Plan, now time.Time) map[ServiceRef]int {
 	out := map[ServiceRef]int{}
-	if p == nil || !now.Before(p.NotAfter) || (!p.RestoreNotAfter.IsZero() && !now.Before(p.RestoreNotAfter)) {
+	if p == nil || !now.Before(p.NotAfter) {
 		return out
 	}
 	r.mu.Lock()

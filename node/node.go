@@ -87,7 +87,6 @@ func New(cfg Config, options ...Option) (*Node, error) {
 	}
 	r := dataplane.New(cfg.Identity, cfg.ConnectTimeout)
 	n := &Node{cfg: cfg, x509Source: spiffe.NewX509Source(context.Background(), cfg.Identity), runtime: r, initDone: make(chan struct{}), runDone: make(chan struct{}), bindings: map[ServiceRef]*Listener{}}
-	r.SetStoredPlanVerifier(n.verifyStoredPlan)
 	for _, option := range options {
 		if err := option(n); err != nil {
 			return nil, err

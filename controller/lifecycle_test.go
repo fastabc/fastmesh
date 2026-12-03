@@ -159,7 +159,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.IsCurrent() || len(plan.Outbound) != 1 || len(plan.Outbound[0].Owners) != 1 || plan.Outbound[0].Owners[0] != owner {
+	if len(plan.Outbound) != 1 || len(plan.Outbound[0].Owners) != 1 || plan.Outbound[0].Owners[0] != owner {
 		t.Fatalf("incomplete plan: %+v", plan)
 	}
 	endpoint.NodeId = "forged"

@@ -9,23 +9,23 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
-func sampleSnapshot() *snapshot.Snapshot {
-	return &snapshot.Snapshot{
-		Tenant:   "default",
-		NodeID:   "node-1",
-		Revision: "sha256:abc",
-		Resources: []snapshot.Resource{
-			{Ref: snapshot.ResourceRef{Tenant: "default", Type: snapshot.ResourceType("route"), Name: "home"}, Data: []byte(`{"path":"/"}`)},
-		},
+func sampleEnvelope(hash string) *snapshot.SignedEnvelope {
+	return &snapshot.SignedEnvelope{
+		Version:      snapshot.EnvelopeVersion,
+		TypeURL:      model.PlanTypeURL,
+		TopologyHash: hash,
+		Body:         []byte(`{"header":{"topology_hash":"` + hash + `"}}`),
+		Signature:    snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/controller/a", Value: []byte("sig")},
 	}
 }
 
-func commitLastGood(t *testing.T, s *Store, snap *snapshot.Snapshot) {
+func commitLastGood(t *testing.T, s *Store, env *snapshot.SignedEnvelope, rev int64) {
 	t.Helper()
-	if err := s.SaveApplyPending(snap); err != nil {
+	if err := s.SaveApplyPending(env, rev); err != nil {
 		t.Fatalf("SaveApplyPending: %v", err)
 	}
 	if err := s.CommitApply(); err != nil {
@@ -39,17 +39,14 @@ func commitLastGood(t *testing.T, s *Store, snap *snapshot.Snapshot) {
 func TestSaveLoadLastGoodRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	s := openState(t, dir)
-	want := sampleSnapshot()
-	commitLastGood(t, s, want)
+	want := sampleEnvelope("sha256:abc")
+	commitLastGood(t, s, want, 1)
 	got, err := s.LoadLastGood()
 	if err != nil {
 		t.Fatalf("LoadLastGood: %v", err)
 	}
-	if got.Revision != want.Revision || got.NodeID != want.NodeID {
-		t.Errorf("loaded = %+v, want revision %q node %q", got, want.Revision, want.NodeID)
-	}
-	if len(got.Resources) != 1 || got.Resources[0].Ref.Name != "home" {
-		t.Errorf("loaded resources = %+v, want one route 'home'", got.Resources)
+	if got.TopologyHash != want.TopologyHash || got.TypeURL != want.TypeURL || !bytes.Equal(got.Body, want.Body) {
+		t.Errorf("loaded = %+v, want %+v", got, want)
 	}
 	assertMode(t, filepath.Join(dir, stateFile), 0o600)
 	assertMode(t, filepath.Join(dir, "plan-1.json.gz"), 0o600)
@@ -66,28 +63,24 @@ func TestLoadLastGoodMissingReturnsNotFound(t *testing.T) {
 
 func TestCompleteApplyOverwritesLastGood(t *testing.T) {
 	s := openState(t, t.TempDir())
-	commitLastGood(t, s, sampleSnapshot())
-	second := sampleSnapshot()
-	second.Revision = "sha256:def"
-	commitLastGood(t, s, second)
+	commitLastGood(t, s, sampleEnvelope("sha256:abc"), 1)
+	commitLastGood(t, s, sampleEnvelope("sha256:def"), 2)
 	got, err := s.LoadLastGood()
 	if err != nil {
 		t.Fatalf("LoadLastGood: %v", err)
 	}
-	if got.Revision != "sha256:def" {
-		t.Errorf("revision = %q, want sha256:def", got.Revision)
+	if got.TopologyHash != "sha256:def" {
+		t.Errorf("topology hash = %q, want sha256:def", got.TopologyHash)
 	}
 }
 
 func TestApplyJournalSelectsOnlyCommittedTargetAsLastGood(t *testing.T) {
 	dir := t.TempDir()
 	s := openState(t, dir)
-	old := sampleSnapshot()
-	old.Revision = "sha256:old"
-	target := sampleSnapshot()
-	target.Revision = "sha256:target"
-	commitLastGood(t, s, old)
-	if err := s.SaveApplyPending(target); err != nil {
+	old := sampleEnvelope("sha256:old")
+	target := sampleEnvelope("sha256:target")
+	commitLastGood(t, s, old, 1)
+	if err := s.SaveApplyPending(target, 2); err != nil {
 		t.Fatalf("SaveApplyPending: %v", err)
 	}
 
@@ -95,15 +88,15 @@ func TestApplyJournalSelectsOnlyCommittedTargetAsLastGood(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadLastGood(pending): %v", err)
 	}
-	if got.Revision != old.Revision {
-		t.Fatalf("pending journal selected revision %q, want old last-good %q", got.Revision, old.Revision)
+	if got.TopologyHash != old.TopologyHash {
+		t.Fatalf("pending journal selected %q, want old last-good %q", got.TopologyHash, old.TopologyHash)
 	}
 	journal, err := s.LoadApplyJournal()
 	if err != nil {
 		t.Fatalf("LoadApplyJournal(pending): %v", err)
 	}
-	if journal.Decision != ApplyDecisionPending || journal.Snapshot.Revision != target.Revision {
-		t.Fatalf("pending journal = %+v, want target %q", journal, target.Revision)
+	if journal.Decision != ApplyDecisionPending || journal.Envelope.TopologyHash != target.TopologyHash {
+		t.Fatalf("pending journal = %+v, want target %q", journal, target.TopologyHash)
 	}
 
 	if err := s.CommitApply(); err != nil {
@@ -113,8 +106,8 @@ func TestApplyJournalSelectsOnlyCommittedTargetAsLastGood(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadLastGood(committed): %v", err)
 	}
-	if got.Revision != target.Revision {
-		t.Fatalf("committed journal selected revision %q, want target %q", got.Revision, target.Revision)
+	if got.TopologyHash != target.TopologyHash {
+		t.Fatalf("committed journal selected %q, want target %q", got.TopologyHash, target.TopologyHash)
 	}
 	journal, err = s.LoadApplyJournal()
 	if err != nil {
@@ -133,19 +126,17 @@ func TestApplyJournalSelectsOnlyCommittedTargetAsLastGood(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadLastGood(completed): %v", err)
 	}
-	if got.Revision != target.Revision {
-		t.Fatalf("completed last-good revision = %q, want %q", got.Revision, target.Revision)
+	if got.TopologyHash != target.TopologyHash {
+		t.Fatalf("completed last-good = %q, want %q", got.TopologyHash, target.TopologyHash)
 	}
 }
 
 func TestClearPendingApplyJournalPreservesOldLastGood(t *testing.T) {
 	s := openState(t, t.TempDir())
-	old := sampleSnapshot()
-	old.Revision = "sha256:old"
-	target := sampleSnapshot()
-	target.Revision = "sha256:target"
-	commitLastGood(t, s, old)
-	if err := s.SaveApplyPending(target); err != nil {
+	old := sampleEnvelope("sha256:old")
+	target := sampleEnvelope("sha256:target")
+	commitLastGood(t, s, old, 1)
+	if err := s.SaveApplyPending(target, 2); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ClearApplyJournal(); err != nil {
@@ -158,8 +149,8 @@ func TestClearPendingApplyJournalPreservesOldLastGood(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Revision != old.Revision {
-		t.Fatalf("last-good revision = %q, want %q", got.Revision, old.Revision)
+	if got.TopologyHash != old.TopologyHash {
+		t.Fatalf("last-good = %q, want %q", got.TopologyHash, old.TopologyHash)
 	}
 }
 
@@ -185,45 +176,70 @@ func TestLoadNodeIDMissingReturnsNotFound(t *testing.T) {
 	}
 }
 
-func TestLoadLastGoodRejectsUnversionedSnapshot(t *testing.T) {
+func TestLegacyLastGoodFileReturnsUnsupportedStateFormat(t *testing.T) {
 	dir := t.TempDir()
 	var compressed bytes.Buffer
 	gz := gzip.NewWriter(&compressed)
-	if err := json.NewEncoder(gz).Encode(sampleSnapshot()); err != nil {
+	if err := json.NewEncoder(gz).Encode(sampleEnvelope("sha256:legacy")); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, snapshotFile), compressed.Bytes(), 0o600); err != nil {
+	legacyPath := filepath.Join(dir, legacySnapshotFile)
+	if err := os.WriteFile(legacyPath, compressed.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openState(t, dir).LoadLastGood(); err == nil {
-		t.Fatal("accepted unversioned snapshot")
+	s := openState(t, dir)
+	if _, err := s.LoadLastGood(); !errors.Is(err, ErrUnsupportedStateFormat) {
+		t.Fatalf("LoadLastGood on legacy file = %v, want ErrUnsupportedStateFormat", err)
+	}
+	if _, err := s.LoadApplyJournal(); !errors.Is(err, ErrUnsupportedStateFormat) {
+		t.Fatalf("LoadApplyJournal on legacy file = %v, want ErrUnsupportedStateFormat", err)
+	}
+	if _, err := s.InputRevision(); !errors.Is(err, ErrUnsupportedStateFormat) {
+		t.Fatalf("InputRevision on legacy file = %v, want ErrUnsupportedStateFormat", err)
+	}
+	if _, err := os.Stat(legacyPath); err != nil {
+		t.Fatalf("legacy file must be preserved on disk: %v", err)
 	}
 }
 
-func TestSaveApplyPendingRejectsNilSnapshot(t *testing.T) {
-	if err := openState(t, t.TempDir()).SaveApplyPending(nil); err == nil {
+func TestUnknownStateVersionReturnsUnsupportedStateFormat(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(`{"version":99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := openState(t, dir)
+	if _, err := s.LoadLastGood(); !errors.Is(err, ErrUnsupportedStateFormat) {
+		t.Fatalf("LoadLastGood unknown version = %v, want ErrUnsupportedStateFormat", err)
+	}
+}
+
+func TestSaveApplyPendingRejectsNilEnvelope(t *testing.T) {
+	if err := openState(t, t.TempDir()).SaveApplyPending(nil, 1); err == nil {
 		t.Fatal("SaveApplyPending(nil) = nil, want error")
 	}
 }
 
-func TestLoadLastGoodRejectsEnvelopeWithoutSnapshot(t *testing.T) {
+func TestLoadLastGoodRejectsPayloadWithoutEnvelope(t *testing.T) {
 	dir := t.TempDir()
 	var compressed bytes.Buffer
 	gz := gzip.NewWriter(&compressed)
-	if _, err := gz.Write([]byte(`{"version":1,"snapshot":null}`)); err != nil {
+	if _, err := gz.Write([]byte(`{"version":2,"envelope":null}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, snapshotFile), compressed.Bytes(), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "plan-1.json.gz"), compressed.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(`{"version":2,"seq":1,"last_good_file":"plan-1.json.gz","last_good_input_revision":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := openState(t, dir).LoadLastGood(); err == nil {
-		t.Fatal("LoadLastGood malformed envelope = nil, want error")
+		t.Fatal("LoadLastGood malformed payload = nil, want error")
 	}
 }
 
@@ -239,7 +255,13 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 }
 
 func TestSentinelMessagesUsePackagePrefix(t *testing.T) {
-	for err, want := range map[error]string{ErrNotFound: "state: not found", ErrCommitDecisionUncertain: "state: commit decision durability is uncertain", ErrRevisionRegression: "state: mesh input revision regressed"} {
+	for err, want := range map[error]string{
+		ErrNotFound:                "state: not found",
+		ErrMissingPayload:          "state: referenced payload missing",
+		ErrUnsupportedStateFormat:  "state: unsupported state format",
+		ErrCommitDecisionUncertain: "state: commit decision durability is uncertain",
+		ErrRevisionRegression:      "state: mesh input revision regressed",
+	} {
 		if err.Error() != want {
 			t.Errorf("%q, want %q", err, want)
 		}

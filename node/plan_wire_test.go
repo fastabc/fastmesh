@@ -5,18 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/protocol/planwire"
-	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"testing"
-
-	"github.com/fastabc/fastmesh/test/fixture"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
+	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/verify"
+	"github.com/fastabc/fastmesh/test/fixture"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
@@ -25,7 +24,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	controllerID, identity, roots := lifecycleIdentities(t)
 	workload := controllerIDToID(identity)
 	_, p := runtimePlans(controllerIDToID(controllerID), workload)
-	p.TypeURL, p.TopologyHash = model.PlanTypeURL, "opaque-controller-topology"
+	p.TopologyHash = "opaque-controller-topology"
 	good := p.Inbound[0]
 	unknown := good
 	unknown.Service, unknown.Port.Protocol = "future", "future-protocol"
@@ -88,7 +87,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	serving := n.runtime.CurrentPlan()
-	if !serving.IsCurrent() || serving.TopologyHash != p.TopologyHash || len(serving.Outbound) != 1 || serving.Outbound[0].Service != "future-owner" || len(serving.Outbound[0].Owners) != 1 || serving.Outbound[0].Owners[0] != controllerIDToID(controllerID) || !dataplane.AllowedInbound(serving, ServiceRef{Service: good.Service, Port: good.Port.Name}, controllerIDToID(controllerID), false, nil) {
+	if serving.TopologyHash != p.TopologyHash || len(serving.Outbound) != 1 || serving.Outbound[0].Service != "future-owner" || len(serving.Outbound[0].Owners) != 1 || serving.Outbound[0].Owners[0] != controllerIDToID(controllerID) || !dataplane.AllowedInbound(serving, ServiceRef{Service: good.Service, Port: good.Port.Name}, controllerIDToID(controllerID), false, nil) {
 		t.Fatalf("valid sibling/opaque hash lost: %+v", serving)
 	}
 	if dataplane.AllowedInbound(serving, ServiceRef{Service: "future-l7", Port: "api"}, controllerIDToID(controllerID), true, nil) {
@@ -100,24 +99,24 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if dataplane.AllowedInbound(serving, ServiceRef{Service: "future-allow", Port: "api"}, controllerIDToID(controllerID), false, nil) {
 		t.Fatal("unknown allow attribute authorized")
 	}
-	stored := n.pipeline.Snapshot()
-	if !bytes.Equal(stored.MeshPlanEnvelope.Body, raw) {
+	stored := n.pipeline.Current()
+	if !bytes.Equal(stored.Envelope.Body, raw) {
 		t.Fatal("original unknown fields/whitespace not journaled")
 	}
 	r.SnapshotSignature.Value[0] ^= 1
 	r.SnapshotSignature.CertChain[0][0] ^= 1
-	if bytes.Equal(stored.MeshPlanEnvelope.Signature.Value, r.SnapshotSignature.Value) || bytes.Equal(stored.MeshPlanEnvelope.Signature.CertChain[0], r.SnapshotSignature.CertChain[0]) {
+	if bytes.Equal(stored.Envelope.Signature.Value, r.SnapshotSignature.Value) || bytes.Equal(stored.Envelope.Signature.CertChain[0], r.SnapshotSignature.CertChain[0]) {
 		t.Fatal("response mutation changed authenticated journal-holder signature")
 	}
 	r.Resources[0].Resource.Value[0] ^= 1
-	if bytes.Equal(stored.MeshPlanEnvelope.Body, r.Resources[0].Resource.Value) {
+	if bytes.Equal(stored.Envelope.Body, r.Resources[0].Resource.Value) {
 		t.Fatal("response mutation changed authenticated journal-holder body")
 	}
 	lastGood, err := n.state.LoadLastGood()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(lastGood.MeshPlanEnvelope.Body, stored.MeshPlanEnvelope.Body) || !bytes.Equal(lastGood.MeshPlanEnvelope.Signature.Value, stored.MeshPlanEnvelope.Signature.Value) || !bytes.Equal(lastGood.MeshPlanEnvelope.Signature.CertChain[0], stored.MeshPlanEnvelope.Signature.CertChain[0]) {
+	if !bytes.Equal(lastGood.Body, stored.Envelope.Body) || !bytes.Equal(lastGood.Signature.Value, stored.Envelope.Signature.Value) || !bytes.Equal(lastGood.Signature.CertChain[0], stored.Envelope.Signature.CertChain[0]) {
 		t.Fatal("response mutation changed persisted authenticated input")
 	}
 	r.Resources[0].Resource.Value[0] ^= 1
@@ -126,7 +125,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if err := a.AcceptFull(ctx, bad); !errors.Is(err, verify.ErrVerificationFailed) {
 		t.Fatalf("untrusted malformed JSON parsed before verification: %v", err)
 	}
-	if n.pipeline.Snapshot() != stored {
+	if n.pipeline.Current() != stored {
 		t.Fatal("untrusted input changed live state")
 	}
 	header := body["header"].(map[string]any)
@@ -138,49 +137,19 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if err := a.AcceptFull(ctx, response(invalidHeader)); err == nil {
 		t.Fatal("authenticated invalid header accepted")
 	}
-	if n.pipeline.Snapshot() != stored {
+	if n.pipeline.Current() != stored {
 		t.Fatal("invalid authenticated header changed live state")
-	}
-	for _, mutation := range []func(*snapshot.Snapshot){
-		func(s *snapshot.Snapshot) { s.MeshPlan.TopologyHash = "tampered-local-copy" },
-		func(s *snapshot.Snapshot) { s.MeshPlan = nil },
-	} {
-		record, err := n.state.LoadLastGood()
-		if err != nil {
-			t.Fatal(err)
-		}
-		mutation(record)
-		saveLastGood(t, n.state, record)
-		if err := n.state.Close(); err != nil {
-			t.Fatal(err)
-		}
-		restarted, err := newPlanTestNode(t, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := restarted.pipeline.Restore(); err != nil {
-			t.Fatal(err)
-		}
-		if restarted.runtime.CurrentPlan().TopologyHash != p.TopologyHash {
-			t.Fatal("restore trusted unauthenticated execution copy")
-		}
-		if err := restarted.state.Close(); err != nil {
-			t.Fatal(err)
-		}
-		n.state = fixture.OpenState(t, cfg.StateDir)
 	}
 	ownerT := t
 	for _, target := range []string{"last-good", "committed-journal"} {
 		t.Run(target, func(t *testing.T) {
-			record := *stored
-			envelope := *stored.MeshPlanEnvelope
+			envelope := *stored.Envelope
 			envelope.Body = append([]byte(nil), raw...)
 			envelope.Body[len(envelope.Body)-1] ^= 1
-			record.MeshPlanEnvelope = &envelope
 			if target == "last-good" {
-				saveLastGood(t, n.state, &record)
+				saveLastGood(t, n.state, &envelope, stored.InputRevision)
 			} else {
-				if err := n.state.SaveApplyPending(&record); err != nil {
+				if err := n.state.SaveApplyPending(&envelope, stored.InputRevision); err != nil {
 					t.Fatal(err)
 				}
 				if err := n.state.CommitApply(); err != nil {
@@ -194,10 +163,10 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := restarted.pipeline.Restore(); !errors.Is(err, verify.ErrVerificationFailed) {
+			if _, err := restarted.pipeline.Restore(ctx); !errors.Is(err, verify.ErrVerificationFailed) {
 				t.Fatalf("tampered raw recovered: %v", err)
 			}
-			if restarted.runtime.CurrentPlan() != nil || restarted.pipeline.Snapshot() != nil {
+			if restarted.runtime.CurrentPlan() != nil || restarted.pipeline.Current() != nil {
 				t.Fatal("failed verification published state")
 			}
 			if err := restarted.state.Close(); err != nil {

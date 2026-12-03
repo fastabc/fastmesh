@@ -14,7 +14,7 @@ import (
 	"github.com/fastabc/fastmesh/policy/verify"
 )
 
-// PlanApplierConfig connects the independent plan envelope to the existing
+// PlanApplierConfig connects the independent signed plan envelope to the
 // transactional pipeline. Verifier should read current identity roots on each
 // call; HighWater reads the durable journal watermark, including after restart.
 type PlanApplierConfig struct {
@@ -37,11 +37,11 @@ func NewPlanApplier(cfg PlanApplierConfig) (*PlanApplier, error) {
 }
 
 func (a *PlanApplier) CurrentTopologyHash() string {
-	s := a.cfg.Pipeline.Snapshot()
-	if s == nil || s.MeshPlan == nil {
+	cur := a.cfg.Pipeline.Current()
+	if cur == nil {
 		return ""
 	}
-	return s.MeshPlan.TopologyHash
+	return cur.TopologyHash
 }
 
 func (a *PlanApplier) AcceptFull(ctx context.Context, r *discoveryv1.DiscoveryResponse) error {
@@ -58,9 +58,9 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	if err != nil {
 		return err
 	}
-	current := a.cfg.Pipeline.Snapshot()
-	if current != nil && current.MeshPlan != nil {
-		highWater = max(highWater, current.MeshPlan.InputRevision)
+	current := a.cfg.Pipeline.Current()
+	if current != nil {
+		highWater = max(highWater, current.InputRevision)
 	}
 	v, err := a.cfg.Verifier(ctx)
 	if err != nil {
@@ -87,26 +87,19 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 		chain[i] = append([]byte(nil), cert...)
 	}
 	sig.CertChain = chain
-	envelope := &snapshot.SignedMeshPlan{TypeURL: typeURL, Body: append([]byte(nil), body...), Signature: sig}
-	if current != nil && current.MeshPlan != nil {
-		old := current.MeshPlan
-		if old.RestoreNotAfter.IsZero() && p.TypeURL == old.TypeURL && p.InputRevision == old.InputRevision && p.TopologyHash == old.TopologyHash && !p.NotAfter.After(old.NotAfter) {
+	envelope := &snapshot.SignedEnvelope{
+		Version:      snapshot.EnvelopeVersion,
+		TypeURL:      typeURL,
+		TopologyHash: p.TopologyHash,
+		Body:         append([]byte(nil), body...),
+		Signature:    sig,
+	}
+	if current != nil && current.Plan != nil {
+		old := current.Plan
+		if current.RestoreNotAfter.IsZero() && p.InputRevision == old.InputRevision && p.TopologyHash == old.TopologyHash && !p.NotAfter.After(old.NotAfter) {
 			// ACK a verified duplicate without extending its signed deadline.
 			return nil
 		}
 	}
-	// Composition stays local: the host resources retain their wire hash.
-	// Every accepted deadline/watermark update passes the durable pipeline;
-	// its projection can renew deadlines without rebuilding unchanged topology.
-	next := snapshot.Snapshot{Tenant: p.Tenant, NodeID: p.NodeID, Revision: snapshot.Revision(p.TopologyHash)}
-	if current != nil {
-		next = *current
-		next.Tenant = p.Tenant
-		next.NodeID = p.NodeID
-		next.Revision = snapshot.Revision(p.TopologyHash)
-	}
-	next.MeshPlan = &p
-	next.MeshPlanEnvelope = envelope
-	next.MarkLivePlanVerified(&p)
-	return a.cfg.Pipeline.Apply(ctx, &next)
+	return a.cfg.Pipeline.Commit(ctx, envelope, &p)
 }

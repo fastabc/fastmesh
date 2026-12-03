@@ -305,7 +305,7 @@ type canonicalPlanForHash struct {
 // excluding deadlines, endpoint lease expirations, and the input watermark.
 func ComputeTopologyHash(p model.Plan) string {
 	c := canonicalPlanForHash{
-		TypeURL:  p.TypeURL,
+		TypeURL:  model.PlanTypeURL,
 		Tenant:   p.Tenant,
 		Workload: p.Workload,
 		NodeID:   p.NodeID,

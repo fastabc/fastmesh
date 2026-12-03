@@ -16,7 +16,6 @@ func TestDecodePlanBodyIsolatesUnknownL7RuleAndRejectsDuplicateServicePort(t *te
 
 	now := time.Now().UTC()
 	p := model.Plan{
-		TypeURL:       model.PlanTypeURL,
 		Tenant:        "acme",
 		NodeID:        "node-1",
 		Workload:      spiffeid.RequireFromString("spiffe://test/payments"),
@@ -91,7 +90,6 @@ func TestDecodePlanBodyIsolatesMalformedAllowRuleJSONTypes(t *testing.T) {
 
 	now := time.Now().UTC()
 	base := model.Plan{
-		TypeURL:       model.PlanTypeURL,
 		Tenant:        "acme",
 		NodeID:        "node-1",
 		Workload:      spiffeid.RequireFromString("spiffe://test/payments"),

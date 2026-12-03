@@ -3,53 +3,40 @@ package dataplane
 import (
 	"context"
 	"net"
+	"time"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/breaker"
-	"github.com/fastabc/fastmesh/policy/apply"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
-func (r *Runtime) Prepare(ctx context.Context, snap *snapshot.Snapshot) (apply.PreparedChange, error) {
-	if snap == nil {
-		return nil, model.ErrInvalid
-	}
-	input := snap.MeshPlan
-	if r.verifyStoredPlan != nil && !snap.LivePlanVerified() {
-		var err error
-		input, err = r.verifyStoredPlan(ctx, snap)
-		if err != nil {
-			return nil, err
-		}
-	}
+// Publish atomically installs a verified plan into the live data plane and
+// reconciles active connections and endpoint breakers.
+func (r *Runtime) Publish(_ context.Context, _ *snapshot.SignedEnvelope, input *model.Plan, restoreNotAfter time.Time) error {
 	if input == nil || !input.InputValid() {
-		return nil, model.ErrInvalid
+		return model.ErrInvalid
 	}
-	snap.MeshPlan = input
 	recipient := r.Recipient()
 	if recipient.NodeID != "" && (input.NodeID != recipient.NodeID || input.Tenant != recipient.Tenant || input.Workload != recipient.Workload) {
-		return nil, model.ErrDenied
+		return model.ErrDenied
 	}
-	p := r.ExecutionPlan(input)
-	return apply.PreparedChangeFunc{CommitFunc: func(context.Context) error {
-		r.mu.Lock()
-		r.plan.Store(p)
-		r.inputPlan = input
-		r.mu.Unlock()
-		if err := r.Reconcile(); err != nil {
-			return err
-		}
-		r.Applied(p)
-		return nil
-	}}, nil
+	p := r.ExecutionPlan(input, restoreNotAfter)
+	r.mu.Lock()
+	r.plan.Store(p)
+	r.inputPlan = input
+	r.mu.Unlock()
+	if err := r.Reconcile(); err != nil {
+		return err
+	}
+	r.Applied(p)
+	return nil
 }
 
 func (r *Runtime) CurrentPlan() *model.Plan {
 	return r.plan.Load()
 }
 
-// Reconcile connections against the already-published tuple. This does not
-// publish policy: composed runtimes own that single atomic publication.
+// Reconcile connections against the already-published tuple.
 func (r *Runtime) Reconcile() error {
 	r.mu.Lock()
 	if r.closed {

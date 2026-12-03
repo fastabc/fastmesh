@@ -10,14 +10,14 @@ import (
 // component before publication. The journal and signature keep the original
 // plan; only the serving copy carries local time. On restart, persisted wall
 // deadlines are anchored again, without granting a new TTL.
-func (r *Runtime) ExecutionPlan(p *model.Plan) *model.Plan {
+func (r *Runtime) ExecutionPlan(p *model.Plan, restoreNotAfter time.Time) *model.Plan {
 	if p == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	old := r.CurrentPlan()
-	if p == r.inputPlan {
+	if p == r.inputPlan && restoreNotAfter.IsZero() {
 		return old // Credential reapplication must preserve pointer identity.
 	}
 	now := time.Now()
@@ -33,8 +33,8 @@ func (r *Runtime) ExecutionPlan(p *model.Plan) *model.Plan {
 		}
 	}
 	deadline := p.NotAfter
-	if !p.RestoreNotAfter.IsZero() && p.RestoreNotAfter.Before(deadline) {
-		deadline = p.RestoreNotAfter
+	if !restoreNotAfter.IsZero() && restoreNotAfter.Before(deadline) {
+		deadline = restoreNotAfter
 	}
 	copy.NotAfter = localDeadline(deadline, previous, now)
 	copy.Outbound = append([]model.OutboundService(nil), copy.Outbound...)

@@ -53,15 +53,14 @@ func newPlanTestNode(t testing.TB, cfg Config, options ...Option) (*Node, error)
 	n, err := New(cfg, options...)
 	if err == nil {
 		n.state = fixture.OpenState(t, cfg.StateDir)
-		n.pipeline = apply.NewPipeline(apply.NewHolder(), n.state)
-		n.pipeline.AddCommitHook(n.runtime)
+		n.pipeline = apply.NewPipeline(n.state, n.verifyStoredPlan, n.runtime.Publish)
 	}
 	return n, err
 }
 
-func saveLastGood(t testing.TB, st *state.Store, snap *snapshot.Snapshot) {
+func saveLastGood(t testing.TB, st *state.Store, env *snapshot.SignedEnvelope, rev int64) {
 	t.Helper()
-	if err := st.SaveApplyPending(snap); err != nil {
+	if err := st.SaveApplyPending(env, rev); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.CommitApply(); err != nil {
@@ -91,15 +90,15 @@ func installPlan(t testing.TB, r *dataplane.Runtime, p model.Plan) {
 		}
 	}
 	p.TopologyHash = catalog.ComputeTopologyHash(p)
-	pipeline := apply.NewPipeline(apply.NewHolder(), nil)
-	pipeline.AddCommitHook(r)
-	if err := pipeline.Apply(context.Background(), &snapshot.Snapshot{MeshPlan: &p}); err != nil {
+	pipeline := apply.NewPipeline(nil, nil, r.Publish)
+	env := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
+	if err := pipeline.Commit(context.Background(), env, &p); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func runtimePlans(clientID, serverID spiffeid.ID) (model.Plan, model.Plan) {
-	base := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
+	base := model.Plan{Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 	base.Inbound = []model.InboundService{{Service: "payments", Port: model.ServicePort{Name: "api", Number: 8443, Protocol: "tcp"}, Allow: []model.InboundAllow{{Source: clientID}}}}
 	client := base
 	client.NodeID, client.Workload, client.Inbound = "client", clientID, nil
@@ -191,8 +190,8 @@ func startNodePairWithObserver(t *testing.T, preEnrolled bool, observer controll
 			t.Fatalf("upgrade enrolled a new node: got=%s old=%s", n.nodeID, preEnrolledNodeID)
 		}
 		t.Cleanup(func() { _ = n.Close() })
-		if !n.runtime.CurrentPlan().IsCurrent() {
-			t.Fatalf("preEnrolled=%v selected TypeURL=%q", preEnrolled, n.runtime.CurrentPlan().TypeURL)
+		if n.runtime.CurrentPlan() == nil {
+			t.Fatalf("preEnrolled=%v did not install a plan", preEnrolled)
 		}
 		return n
 	}

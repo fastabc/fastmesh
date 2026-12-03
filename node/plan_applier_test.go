@@ -2,19 +2,18 @@ package node
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/test/fixture"
-
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
 	"github.com/fastabc/fastmesh/policy/apply"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/verify"
+	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
@@ -29,10 +28,25 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	controllerID, workloadID, roots := lifecycleIdentities(t)
 	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node-payments", Workload: spiffeid.RequireFromString(workloadID.svid.ID.String())}
 	st := fixture.OpenState(t, t.TempDir())
-	pipeline := apply.NewPipeline(apply.NewHolder(), st)
 	verifier := func(context.Context) (verify.PayloadVerifier, error) {
 		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}
+	restoreVerify := func(ctx context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+		v, err := verifier(ctx)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		restoreNotAfter, err := verify.StoredPlanBody(ctx, env.TypeURL, env.Body, env.Signature, v)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		decoded, err := planwire.DecodePlanBody(env.Body)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		return &decoded, restoreNotAfter, nil
+	}
+	pipeline := apply.NewPipeline(st, restoreVerify, nil)
 	newApplier := func(pipeline *apply.Pipeline) *control.PlanApplier {
 		t.Helper()
 		a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: recipient, Pipeline: pipeline, Verifier: verifier, HighWater: st.InputRevision})
@@ -45,10 +59,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if a.CurrentTopologyHash() != "" {
 		t.Fatal("unloaded plan reported topology hash")
 	}
-	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: 100, NotAfter: time.Now().Add(time.Minute)}
-	if typeURL == model.PlanTypeURL {
-		p.TypeURL = typeURL
-	}
+	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: 100, NotAfter: time.Now().Add(time.Minute)}
 	response := func(p model.Plan) *discoveryv1.DiscoveryResponse {
 		t.Helper()
 		p.TopologyHash = catalog.ComputeTopologyHash(p)
@@ -76,11 +87,11 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if got, err := st.InputRevision(); err != nil || got != 100 {
 		t.Fatalf("watermark=%d err=%v", got, err)
 	}
-	before := pipeline.Snapshot()
+	before := pipeline.Current()
 	if err := a.AcceptFull(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if pipeline.Snapshot() != before {
+	if pipeline.Current() != before {
 		t.Fatal("replay reapplied or extended deadline")
 	}
 	for name, mutate := range map[string]func(*model.Plan){
@@ -96,7 +107,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 			if err := a.AcceptFull(ctx, response(bad)); err == nil {
 				t.Fatal("invalid plan accepted")
 			}
-			if pipeline.Snapshot() != before {
+			if pipeline.Current() != before {
 				t.Fatal("invalid plan reached pipeline")
 			}
 		})
@@ -120,21 +131,21 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if err := a.AcceptFull(ctx, renewal); err != nil {
 		t.Fatal(err)
 	}
-	if !pipeline.Snapshot().MeshPlan.NotAfter.Equal(p.NotAfter) {
+	if !pipeline.Current().Plan.NotAfter.Equal(p.NotAfter) {
 		t.Fatal("signed renewal lost")
 	}
-	restarted := apply.NewPipeline(apply.NewHolder(), st)
-	if _, err := restarted.Restore(); err != nil {
+	restarted := apply.NewPipeline(st, restoreVerify, nil)
+	if _, err := restarted.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 	a = newApplier(restarted)
 	if err := a.AcceptFull(ctx, first); err == nil {
 		t.Fatal("restart forgot durable watermark")
 	}
-	if a.CurrentTopologyHash() == "" || restarted.Snapshot().MeshPlan.InputRevision != 101 {
+	if a.CurrentTopologyHash() == "" || restarted.Current().InputRevision != 101 {
 		t.Fatal("restart lost plan")
 	}
-	if !restarted.Snapshot().MeshPlan.NotAfter.Equal(p.NotAfter) {
+	if !restarted.Current().Plan.NotAfter.Equal(p.NotAfter) {
 		t.Fatal("restart changed signed expiry")
 	}
 }

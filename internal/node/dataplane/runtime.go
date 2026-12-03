@@ -9,7 +9,6 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/breaker"
-	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
 // ServiceRef names one port in the node's tenant-scoped service catalog.
@@ -21,10 +20,9 @@ type Runtime struct {
 	observedHash     string
 	identity         spiffe.Source
 	x509Source       *spiffe.X509Source
-	timeout          time.Duration
-	plan             planHolder
-	verifyStoredPlan func(context.Context, *snapshot.Snapshot) (*model.Plan, error)
-	mu               sync.Mutex
+	timeout     time.Duration
+	plan        planHolder
+	mu          sync.Mutex
 	inputPlan        *model.Plan // Last committed signed input; protected by mu.
 	closed           bool
 	listeners        map[*Listener]struct{}
@@ -81,11 +79,7 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	}
 }
 
-// SetStoredPlanVerifier configures stored-plan verification before the runtime
-// is started. Published plans and connection state remain owned by the runtime.
-func (r *Runtime) SetStoredPlanVerifier(verify func(context.Context, *snapshot.Snapshot) (*model.Plan, error)) {
-	r.verifyStoredPlan = verify
-}
+
 
 func (r *Runtime) SetRecipient(recipient model.NodeIdentity) {
 	r.mu.Lock()

@@ -14,6 +14,11 @@ var ErrNotFound = errors.New("state: not found")
 // payload filename that is missing on disk.
 var ErrMissingPayload = errors.New("state: referenced payload missing")
 
+// ErrUnsupportedStateFormat is returned when a state directory contains an
+// unsupported legacy format (such as last-good.json.gz) or an unknown state
+// version. Callers must preserve the directory rather than silently resetting.
+var ErrUnsupportedStateFormat = errors.New("state: unsupported state format")
+
 // ErrCommitDecisionUncertain means the committed state pointer was renamed into
 // place but its directory fsync failed. Callers must not treat the target
 // revision as rejected: after this point a restart may observe either the old
@@ -24,9 +29,9 @@ var ErrRevisionRegression = errors.New("state: mesh input revision regressed")
 
 const (
 	stateFile           = "state.json"
-	snapshotFile        = "last-good.json.gz"
+	legacySnapshotFile  = "last-good.json.gz"
 	nodeIDFile          = "node-id"
-	lastGoodVersion     = 1
+	payloadVersion      = 2
 	applyJournalVersion = 2
 )
 

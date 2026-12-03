@@ -16,7 +16,6 @@ func TestP2CBalancesActiveConnectionsAndFiltersCandidates(t *testing.T) {
 	clientIdentity, serverIdentity, _ := lifecycleIdentities(t)
 	clientID, serverID := spiffeid.RequireFromString(clientIdentity.svid.ID.String()), spiffeid.RequireFromString(serverIdentity.svid.ID.String())
 	cp, sp := runtimePlans(clientID, serverID)
-	cp.TypeURL, sp.TypeURL = model.PlanTypeURL, model.PlanTypeURL
 	client, server := New(clientIdentity, time.Second), New(serverIdentity, time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

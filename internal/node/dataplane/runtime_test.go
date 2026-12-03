@@ -42,15 +42,15 @@ func installPlan(t *testing.T, r *Runtime, p model.Plan) {
 		}
 	}
 	p.TopologyHash = catalog.ComputeTopologyHash(p)
-	pipeline := apply.NewPipeline(apply.NewHolder(), nil)
-	pipeline.AddCommitHook(r)
-	if err := pipeline.Apply(context.Background(), &snapshot.Snapshot{MeshPlan: &p}); err != nil {
+	pipeline := apply.NewPipeline(nil, nil, r.Publish)
+	env := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
+	if err := pipeline.Commit(context.Background(), env, &p); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func runtimePlans(clientID, serverID spiffeid.ID) (model.Plan, model.Plan) {
-	base := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
+	base := model.Plan{Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 	base.Inbound = []model.InboundService{{Service: "payments", Port: model.ServicePort{Name: "api", Number: 8443, Protocol: "tcp"}, Allow: []model.InboundAllow{{Source: clientID}}}}
 	client := base
 	client.NodeID, client.Workload, client.Inbound = "client", clientID, nil

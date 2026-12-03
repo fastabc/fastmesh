@@ -224,8 +224,7 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 
 	st := fixture.OpenState(t, t.TempDir())
 	rt := dataplane.New(identity, time.Second)
-	pipeline := apply.NewPipeline(apply.NewHolder(), st)
-	pipeline.AddCommitHook(rt)
+	pipeline := apply.NewPipeline(st, nil, rt.Publish)
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
 		Recipient: model.NodeIdentity{Tenant: p1.Tenant, NodeID: p1.NodeID, Workload: p1.Workload},
 		Pipeline:  pipeline,
@@ -245,13 +244,13 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	if err := applier.AcceptFull(context.Background(), signResponse(p1)); err != nil {
 		t.Fatalf("apply p1: %v", err)
 	}
-	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p1.TopologyHash) {
-		t.Fatalf("after p1 Revision=%q, want %q", got, p1.TopologyHash)
+	if got := pipeline.Current().TopologyHash; got != p1.TopologyHash {
+		t.Fatalf("after p1 TopologyHash=%q, want %q", got, p1.TopologyHash)
 	}
 	if err := applier.AcceptFull(context.Background(), signResponse(p2)); err != nil {
 		t.Fatalf("apply p2: %v", err)
 	}
-	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p2.TopologyHash) {
-		t.Fatalf("after p2 Revision=%q, want %q", got, p2.TopologyHash)
+	if got := pipeline.Current().TopologyHash; got != p2.TopologyHash {
+		t.Fatalf("after p2 TopologyHash=%q, want %q", got, p2.TopologyHash)
 	}
 }

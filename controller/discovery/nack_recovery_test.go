@@ -38,7 +38,6 @@ func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
 		Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
 		Builder: BuilderFunc(func(_ context.Context, r BuildRequest) (Artifact, error) {
 			p := model.Plan{
-				TypeURL:       model.PlanTypeURL,
 				Tenant:        "default",
 				NodeID:        r.Session.Identity.NodeID,
 				Workload:      r.Session.Identity.Workload,

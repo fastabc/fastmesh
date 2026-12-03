@@ -75,10 +75,10 @@ func historicalIdentities(t *testing.T) (lifecycleIdentity, lifecycleIdentity, l
 	return issue("controller", 2, now.Add(-time.Minute)), issue("controller", 3, ca.NotAfter), issue("orders", 4, ca.NotAfter)
 }
 
-func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, workload lifecycleIdentity) (*snapshot.Snapshot, *discoveryv1.DiscoveryResponse) {
+func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, workload lifecycleIdentity) (*snapshot.SignedEnvelope, model.Plan, *discoveryv1.DiscoveryResponse) {
 	t.Helper()
 	_, p := runtimePlans(controllerIDToID(workload), controllerIDToID(workload))
-	p.TypeURL, p.NodeID, p.TopologyHash = model.PlanTypeURL, nodeID, "historical-topology"
+	p.NodeID, p.TopologyHash = nodeID, "historical-topology"
 	p.NotAfter = time.Now().Add(time.Hour) // Even a future signed expiry cannot revive the expired signer.
 	body, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
@@ -89,10 +89,9 @@ func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, wo
 		t.Fatal(err)
 	}
 	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: expired.svid.ID.String(), CertChain: expired.svid.CertChain, Value: ed25519.Sign(expired.svid.Key.(ed25519.PrivateKey), payload)}
-	envelope := &snapshot.SignedMeshPlan{TypeURL: model.PlanTypeURL, Body: body, Signature: sig}
-	record := &snapshot.Snapshot{Tenant: p.Tenant, NodeID: nodeID, MeshPlan: &p, MeshPlanEnvelope: envelope}
+	envelope := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash, Body: body, Signature: sig}
 	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{{Name: nodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
-	return record, response
+	return envelope, p, response
 }
 
 func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) {
@@ -152,7 +151,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 			if err := st.SaveNodeID(registration.NodeId); err != nil {
 				t.Fatal(err)
 			}
-			record, response := historicalRecord(t, expired, registration.NodeId, workload)
+			envelope, origPlan, response := historicalRecord(t, expired, registration.NodeId, workload)
 			n.runtime.SetRecipient(model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
 			// The network receiver still rejects an expired signing credential.
 			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.PayloadVerifier, error) { return n.verifier(ctx) }})
@@ -163,24 +162,25 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				t.Fatalf("network accepted historical signer: %v", err)
 			}
 			if committed {
-				if err := st.SaveApplyPending(record); err != nil {
+				if err := st.SaveApplyPending(envelope, origPlan.InputRevision); err != nil {
 					t.Fatal(err)
 				}
 				if err := st.CommitApply(); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				saveLastGood(t, st, record)
+				saveLastGood(t, st, envelope, origPlan.InputRevision)
 			}
-			if _, err := n.pipeline.Restore(); err != nil {
+			if _, err := n.pipeline.Restore(ctx); err != nil {
 				t.Fatal(err)
 			}
 			p := n.runtime.CurrentPlan()
 			if dataplane.Fresh(p) || !p.NotAfter.Equal(expired.svid.NotAfter) {
 				t.Fatalf("historical signer revived: %v", p.NotAfter)
 			}
-			if !n.pipeline.Snapshot().MeshPlan.NotAfter.Equal(record.MeshPlan.NotAfter) || !bytes.Equal(n.pipeline.Snapshot().MeshPlanEnvelope.Body, record.MeshPlanEnvelope.Body) {
-				t.Fatal("recovery rewrote signed input")
+			cur := n.pipeline.Current()
+			if !cur.Plan.NotAfter.Equal(origPlan.NotAfter) || !bytes.Equal(cur.Envelope.Body, envelope.Body) || !cur.RestoreNotAfter.Equal(expired.svid.NotAfter) {
+				t.Fatal("recovery rewrote signed input or dropped historical deadline")
 			}
 			if _, err := n.runtime.Listen(ctx, ServiceRef{Service: "payments", Port: "api"}, "127.0.0.1:0", false); !errors.Is(err, ErrDenied) {
 				t.Fatalf("historical recovery admitted listener: %v", err)
@@ -188,11 +188,8 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 			if _, err := n.runtime.Dial(ctx, ServiceRef{Service: "payments", Port: "api"}); !errors.Is(err, ErrDenied) {
 				t.Fatalf("historical recovery admitted connection: %v", err)
 			}
-			if _, err := n.dialPlan(ctx, ServiceRef{Service: "payments", Port: "api"}, n.pipeline.Snapshot().MeshPlan); !errors.Is(err, ErrDenied) {
-				t.Fatalf("captured historical input admitted connection: %v", err)
-			}
-			if dataplane.Fresh(n.pipeline.Snapshot().MeshPlan) {
-				t.Fatal("historical signer reported a usable loaded plan")
+			if _, err := n.dialPlan(ctx, ServiceRef{Service: "payments", Port: "api"}, n.runtime.CurrentPlan()); !errors.Is(err, ErrDenied) {
+				t.Fatalf("captured historical execution plan admitted connection: %v", err)
 			}
 			if err := n.state.Close(); err != nil {
 				t.Fatal(err)
@@ -201,12 +198,12 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = n.Close() })
-			if !dataplane.Fresh(n.runtime.CurrentPlan()) || n.runtime.CurrentPlan().TopologyHash == record.MeshPlan.TopologyHash || n.nodeID != registration.NodeId {
+			if !dataplane.Fresh(n.runtime.CurrentPlan()) || n.runtime.CurrentPlan().TopologyHash == origPlan.TopologyHash || n.nodeID != registration.NodeId {
 				t.Fatal("fresh ADS failed to replace historical recovery")
 			}
 			// Start owns a newly opened state/pipeline; inspect that pipeline.
 			a, err = control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: n.verifier})
-			if err != nil || a.CurrentTopologyHash() == "" || !dataplane.Fresh(n.pipeline.Snapshot().MeshPlan) {
+			if err != nil || a.CurrentTopologyHash() == "" || !dataplane.Fresh(n.runtime.CurrentPlan()) {
 				t.Fatalf("fresh ADS did not report a usable loaded plan: %v", err)
 			}
 		})

@@ -30,8 +30,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		return openErr
 	}
 	n.state = st
-	n.pipeline = apply.NewPipeline(apply.NewHolder(), st)
-	n.pipeline.AddCommitHook(n.runtime)
+	n.pipeline = apply.NewPipeline(st, n.verifyStoredPlan, n.runtime.Publish)
 	n.started = true
 	n.controlState = "connecting"
 	n.ctx, n.cancel = context.WithCancel(ctx)
@@ -262,7 +261,7 @@ func (n *Node) prepareSession() (model.NodeIdentity, error) {
 	}
 	recipient := model.NodeIdentity{Tenant: n.cfg.Tenant, NodeID: n.nodeID, Workload: workload}
 	n.runtime.SetRecipient(recipient)
-	if _, err := n.pipeline.Restore(); err != nil {
+	if _, err := n.pipeline.Restore(n.ctx); err != nil {
 		return model.NodeIdentity{}, err
 	}
 

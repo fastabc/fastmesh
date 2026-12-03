@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/state"
 )
@@ -16,105 +19,75 @@ import (
 // target; startup Restore will complete the committed decision forward.
 var ErrRecoveryRequired = errors.New("apply: committed revision requires recovery")
 
-// Validator runs a pre-commit check. Validators run in order; the first error
-// aborts the apply and the agent reports a NACK upstream.
-type Validator interface {
-	Validate(ctx context.Context, snap *snapshot.Snapshot) error
+// PublishFunc atomically installs the verified plan into the live data plane.
+// A non-zero restoreNotAfter bounds execution recovered from a historical signer.
+type PublishFunc func(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan, restoreNotAfter time.Time) error
+
+// RestoreVerifier authenticates and decodes a persisted SignedEnvelope on startup.
+type RestoreVerifier func(ctx context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error)
+
+// CommittedState is the immutable live state published by the Pipeline.
+type CommittedState struct {
+	Envelope        *snapshot.SignedEnvelope
+	Plan            *model.Plan
+	InputRevision   int64
+	TopologyHash    string
+	RestoreNotAfter time.Time
 }
 
-// ValidatorFunc adapts a plain function to Validator.
-type ValidatorFunc func(ctx context.Context, snap *snapshot.Snapshot) error
-
-// Validate implements Validator.
-func (f ValidatorFunc) Validate(ctx context.Context, snap *snapshot.Snapshot) error {
-	return f(ctx, snap)
-}
-
-// CommitHook stages side effects that must track the live snapshot revision.
-type CommitHook interface {
-	Prepare(ctx context.Context, snap *snapshot.Snapshot) (PreparedChange, error)
-}
-
-// Applier commits a runtime snapshot and reports the live revision. The ADS
-// client depends on this narrow interface so it can be tested without a real
-// data plane.
+// Applier commits a verified signed plan envelope and exposes the live state.
 type Applier interface {
-	Apply(ctx context.Context, snap *snapshot.Snapshot) error
-	Current() snapshot.Revision
-	Snapshot() *snapshot.Snapshot
+	Commit(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan) error
+	Current() *CommittedState
 }
 
-// Pipeline is the concrete Applier backed by a data-plane holder and optional
-// last-good persistence.
+// Pipeline is the single transactional commit and recovery state machine backed
+// by optional durable state and a data-plane publisher.
 type Pipeline struct {
-	mu         sync.Mutex
-	holder     *Holder
-	state      *state.Store
-	validators []Validator
-	hooks      []CommitHook
+	mu            sync.Mutex
+	current       atomic.Pointer[CommittedState]
+	state         *state.Store
+	verifyRestore RestoreVerifier
+	publish       PublishFunc
 }
 
 var _ Applier = (*Pipeline)(nil)
 
-// NewPipeline returns a Pipeline that commits into holder. If st is non-nil,
-// each successful apply is persisted as last-good and Restore can reload it.
-func NewPipeline(holder *Holder, st *state.Store, validators ...Validator) *Pipeline {
-	return &Pipeline{holder: holder, state: st, validators: validators}
-}
-
-// AddCommitHook registers a hook that stages side effects for each successful
-// snapshot commit. Configure hooks before Apply, Update or Restore can run.
-func (p *Pipeline) AddCommitHook(h CommitHook) {
-	if h != nil {
-		p.hooks = append(p.hooks, h)
+// NewPipeline constructs a Pipeline backed by optional durable state, an
+// optional restore verifier, and an optional data-plane publish callback.
+func NewPipeline(st *state.Store, verifyRestore RestoreVerifier, publish PublishFunc) *Pipeline {
+	return &Pipeline{
+		state:         st,
+		verifyRestore: verifyRestore,
+		publish:       publish,
 	}
 }
 
-// Apply validates and prepares snap, records a durable commit decision, then
-// publishes every hook and the holder. Validation, prepare, or pending-journal
-// failures leave the old revision live and may be NACKed. Once the decision is
-// committed, any later failure is ErrRecoveryRequired and must be completed
-// forward rather than reported as a rejected revision.
-func (p *Pipeline) Apply(ctx context.Context, snap *snapshot.Snapshot) error {
+// Current returns the currently published state, or nil if nothing has been
+// committed or restored yet.
+func (p *Pipeline) Current() *CommittedState {
+	return p.current.Load()
+}
+
+// Commit durably persists a live-verified signed envelope and publishes it to
+// the data plane. Pre-commit failures leave the old state live and may be
+// NACKed. Once the durable commit decision is made, any later failure returns
+// ErrRecoveryRequired so the stream fails closed and restarts forward.
+func (p *Pipeline) Commit(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan) error {
+	if env == nil || plan == nil || !plan.InputValid() {
+		return model.ErrInvalid
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.apply(ctx, snap)
-}
-
-// Update merges an independently verified input with the current local record
-// under the same lock as persistence and publication. update must not call the
-// pipeline recursively. This prevents concurrent control streams losing fields.
-func (p *Pipeline) Update(ctx context.Context, update func(*snapshot.Snapshot) (*snapshot.Snapshot, error)) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	snap, err := update(p.holder.Load())
-	if err != nil {
-		return err
-	}
-	if snap == nil {
-		return nil
-	}
-	return p.apply(ctx, snap)
-}
-
-func (p *Pipeline) apply(ctx context.Context, snap *snapshot.Snapshot) error {
-	for _, v := range p.validators {
-		if err := v.Validate(ctx, snap); err != nil {
-			return err
-		}
-	}
-	changes, err := p.prepare(ctx, snap)
-	if err != nil {
-		return err
+	if cur := p.current.Load(); cur != nil && plan.InputRevision < cur.InputRevision {
+		return state.ErrRevisionRegression
 	}
 	decisionCommitted := false
 	if p.state != nil {
-		if err := p.state.SaveApplyPending(snap); err != nil {
-			rollback(ctx, changes)
+		if err := p.state.SaveApplyPending(env, plan.InputRevision); err != nil {
 			return err
 		}
 		if err := p.state.CommitApply(); err != nil {
-			rollback(ctx, changes)
 			if errors.Is(err, state.ErrCommitDecisionUncertain) {
 				return recoveryRequired(err)
 			}
@@ -122,13 +95,20 @@ func (p *Pipeline) apply(ctx context.Context, snap *snapshot.Snapshot) error {
 		}
 		decisionCommitted = true
 	}
-	if err := commit(ctx, changes); err != nil {
-		if decisionCommitted {
-			return recoveryRequired(err)
+	if p.publish != nil {
+		if err := p.publish(ctx, env, plan, time.Time{}); err != nil {
+			if decisionCommitted {
+				return recoveryRequired(err)
+			}
+			return err
 		}
-		return err
 	}
-	p.holder.Store(snap)
+	p.current.Store(&CommittedState{
+		Envelope:      env,
+		Plan:          plan,
+		InputRevision: plan.InputRevision,
+		TopologyHash:  plan.TopologyHash,
+	})
 	if decisionCommitted {
 		if err := p.state.CompleteApply(); err != nil {
 			return recoveryRequired(err)
@@ -137,114 +117,85 @@ func (p *Pipeline) apply(ctx context.Context, snap *snapshot.Snapshot) error {
 	return nil
 }
 
-// Current returns the live revision, or empty if nothing has been applied.
-func (p *Pipeline) Current() snapshot.Revision { return p.holder.Revision() }
-
-// Snapshot returns the current live snapshot, or nil if nothing has been
-// applied. The returned snapshot is treated as immutable by callers.
-func (p *Pipeline) Snapshot() *snapshot.Snapshot { return p.holder.Load() }
-
-// Wait blocks until any in-flight Apply or Restore has left the transactional
-// section. Process shutdown uses it before closing the live data plane so no
-// last-good writer can outlive the agent lifecycle.
+// Wait blocks until any in-flight Commit or Restore has left the transactional
+// section. Process shutdown uses it before closing the live data plane.
 func (p *Pipeline) Wait() {
 	p.mu.Lock()
 	//lint:ignore SA2001 Lock/unlock is an intentional barrier for an in-flight transaction.
 	p.mu.Unlock()
 }
 
-// Restore loads the persisted last-good snapshot into the holder so the data
-// plane can serve immediately at startup. It returns the restored revision, or
-// empty if no last-good snapshot exists.
-func (p *Pipeline) Restore() (snapshot.Revision, error) {
+// Restore loads and verifies the persisted signed envelope on startup, rolling
+// forward committed journals and discarding uncommitted pending journals.
+// Returns (nil, nil) on an empty state directory.
+func (p *Pipeline) Restore(ctx context.Context) (*CommittedState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.state == nil {
-		return "", nil
+		return nil, nil
 	}
 	var (
-		snap              *snapshot.Snapshot
+		env               *snapshot.SignedEnvelope
 		decisionCommitted bool
 	)
 	journal, err := p.state.LoadApplyJournal()
 	switch {
 	case err == nil && journal.Decision == state.ApplyDecisionCommitted:
-		snap = journal.Snapshot
+		env = journal.Envelope
 		decisionCommitted = true
-	case err == nil && journal.Decision == state.ApplyDecisionPending:
+	case (err == nil || errors.Is(err, state.ErrMissingPayload)) && journal.Decision == state.ApplyDecisionPending:
 		if err := p.state.ClearApplyJournal(); err != nil {
-			return "", err
+			return nil, err
 		}
-		snap, err = p.state.LoadLastGood()
-	case errors.Is(err, state.ErrMissingPayload) && journal.Decision == state.ApplyDecisionPending:
-		if err := p.state.ClearApplyJournal(); err != nil {
-			return "", err
-		}
-		snap, err = p.state.LoadLastGood()
+		env, err = p.state.LoadLastGood()
 	case errors.Is(err, state.ErrNotFound):
-		snap, err = p.state.LoadLastGood()
+		env, err = p.state.LoadLastGood()
 	default:
-		return "", err
+		return nil, err
 	}
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
-			return "", nil
+			return nil, nil
 		}
-		return "", err
+		return nil, err
 	}
-	ctx := context.Background()
-	changes, err := p.prepare(ctx, snap)
-	if err != nil {
-		return "", err
-	}
-	if err := commit(ctx, changes); err != nil {
-		if decisionCommitted {
-			return "", recoveryRequired(err)
+	var (
+		plan            *model.Plan
+		restoreNotAfter time.Time
+	)
+	if p.verifyRestore != nil {
+		plan, restoreNotAfter, err = p.verifyRestore(ctx, env)
+		if err != nil {
+			return nil, err
 		}
-		return "", err
 	}
-	p.holder.Store(snap)
+	if p.publish != nil {
+		if err := p.publish(ctx, env, plan, restoreNotAfter); err != nil {
+			if decisionCommitted {
+				return nil, recoveryRequired(err)
+			}
+			return nil, err
+		}
+	}
+	st := &CommittedState{
+		Envelope:        env,
+		Plan:            plan,
+		TopologyHash:    env.TopologyHash,
+		RestoreNotAfter: restoreNotAfter,
+	}
+	if plan != nil {
+		st.InputRevision = plan.InputRevision
+		st.TopologyHash = plan.TopologyHash
+	}
+	p.current.Store(st)
 	if decisionCommitted {
 		if err := p.state.CompleteApply(); err != nil {
-			return "", recoveryRequired(err)
+			return nil, recoveryRequired(err)
 		}
 	}
-	return snap.Revision, nil
+	return st, nil
 }
 
 func recoveryRequired(cause error) error {
 	return fmt.Errorf("%w: %v", ErrRecoveryRequired, cause)
-}
-
-func (p *Pipeline) prepare(ctx context.Context, snap *snapshot.Snapshot) ([]PreparedChange, error) {
-	changes := make([]PreparedChange, 0, len(p.hooks))
-	for _, h := range p.hooks {
-		change, err := h.Prepare(ctx, snap)
-		if err != nil {
-			rollback(ctx, changes)
-			return nil, err
-		}
-		if change != nil {
-			changes = append(changes, change)
-		}
-	}
-	return changes, nil
-}
-
-func commit(ctx context.Context, changes []PreparedChange) error {
-	for i, change := range changes {
-		if err := change.Commit(ctx); err != nil {
-			// The failed change did not publish. Release it and every change
-			// that is still only prepared; earlier changes have committed.
-			rollback(ctx, changes[i:])
-			return err
-		}
-	}
-	return nil
-}
-
-func rollback(ctx context.Context, changes []PreparedChange) {
-	for i := len(changes) - 1; i >= 0; i-- {
-		_ = changes[i].Rollback(ctx)
-	}
 }

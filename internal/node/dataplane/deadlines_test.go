@@ -9,7 +9,6 @@ import (
 
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
@@ -27,11 +26,7 @@ func TestExecutionDeadlinesPreserveSignedInputAndUnrenewedLeases(t *testing.T) {
 	r := New(nil, time.Second)
 	applyPlan := func(p *model.Plan) {
 		t.Helper()
-		change, err := r.Prepare(context.Background(), &snapshot.Snapshot{MeshPlan: p})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := change.Commit(context.Background()); err != nil {
+		if err := r.Publish(context.Background(), nil, p, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -30,8 +30,8 @@ type openLoadApplier struct {
 	metrics *measurementRecorder
 }
 
-func (p openLoadApplier) Apply(ctx context.Context, s *snapshot.Snapshot) error {
-	if err := p.Applier.Apply(ctx, s); err != nil {
+func (p openLoadApplier) Commit(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan) error {
+	if err := p.Applier.Commit(ctx, env, plan); err != nil {
 		return err
 	}
 	p.metrics.applies.Add(1)

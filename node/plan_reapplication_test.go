@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
@@ -13,80 +14,56 @@ import (
 	"github.com/fastabc/fastmesh/policy/verify"
 )
 
-func TestAuthenticatedStoredPlanReapplicationPreservesPointer(t *testing.T) {
+func TestVerifyStoredPlanRejectsTamperedEnvelopeBody(t *testing.T) {
 	_, signer, identity := historicalIdentities(t)
-	record, _ := historicalRecord(t, signer, "orders", identity)
-	n, err := newPlanTestNode(t, Config{Identity: identity, ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{signer.svid.ID.String()}, Tenant: record.Tenant, StateDir: t.TempDir()})
+	envelope, origPlan, _ := historicalRecord(t, signer, "orders", identity)
+	n, err := newPlanTestNode(t, Config{Identity: identity, ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{signer.svid.ID.String()}, Tenant: origPlan.Tenant, StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.state.SaveNodeID(record.NodeID); err != nil {
+	if err := n.state.SaveNodeID(origPlan.NodeID); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	record.MeshPlan, err = n.verifyStoredPlan(ctx, record)
+	p, restoreNotAfter, err := n.verifyStoredPlan(ctx, envelope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := n.verifyStoredPlan(ctx, record)
-	if err != nil {
-		t.Fatal(err)
+	if p.TopologyHash != "historical-topology" || !restoreNotAfter.IsZero() {
+		t.Fatalf("unexpected decoded plan: hash=%q restoreNotAfter=%v", p.TopologyHash, restoreNotAfter)
 	}
-	if p != record.MeshPlan {
-		t.Fatal("verified equal execution input replaced its pointer")
-	}
-	record.MeshPlan.TopologyHash = "tampered parsed state"
-	p, err = n.verifyStoredPlan(ctx, record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p == record.MeshPlan || p.TopologyHash != "historical-topology" {
-		t.Fatal("parsed tampering bypassed raw reconstruction")
-	}
-	record.MeshPlan = p
-	record.MeshPlan.RestoreNotAfter = p.NotAfter
-	p, err = n.verifyStoredPlan(ctx, record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p == record.MeshPlan || !p.RestoreNotAfter.IsZero() {
-		t.Fatal("parsed restoration deadline bypassed reconstruction")
-	}
-	record.MeshPlan = p
-	record.MeshPlanEnvelope.Body[0] ^= 1
-	if _, err := n.verifyStoredPlan(ctx, record); !errors.Is(err, verify.ErrVerificationFailed) {
-		t.Fatalf("pointer reuse bypassed raw signature verification: %v", err)
-	}
-	if record.MeshPlan.TypeURL != model.PlanTypeURL {
-		t.Fatal("reapplication changed contract")
+	envelope.Body[0] ^= 1
+	if _, _, err := n.verifyStoredPlan(ctx, envelope); !errors.Is(err, verify.ErrVerificationFailed) {
+		t.Fatalf("tampered body bypassed raw signature verification: %v", err)
 	}
 }
 
 func TestLivePlanApplierSkipsDuplicateVerifyWhileColdRestoreVerifies(t *testing.T) {
 	_, signer, identity := historicalIdentities(t)
-	record, response := historicalRecord(t, signer, "node-live", identity)
+	_, origPlan, response := historicalRecord(t, signer, "node-live", identity)
 	dir := t.TempDir()
 	n, err := newPlanTestNode(t, Config{
 		Identity:             identity,
 		ControllerAddrs:      []string{"unused"},
 		AllowedControllerIDs: []string{signer.svid.ID.String()},
-		Tenant:               record.Tenant,
+		Tenant:               origPlan.Tenant,
 		StateDir:             dir,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.state.SaveNodeID(record.NodeID); err != nil {
+	if err := n.state.SaveNodeID(origPlan.NodeID); err != nil {
 		t.Fatal(err)
 	}
-	recipient := model.NodeIdentity{Tenant: record.Tenant, NodeID: record.NodeID, Workload: identity.svid.ID}
+	recipient := model.NodeIdentity{Tenant: origPlan.Tenant, NodeID: origPlan.NodeID, Workload: identity.svid.ID}
 	n.runtime.SetRecipient(recipient)
 
 	var storedVerifyCalls atomic.Int32
-	n.runtime.SetStoredPlanVerifier(func(ctx context.Context, snap *snapshot.Snapshot) (*model.Plan, error) {
+	verifyWrap := func(ctx context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
 		storedVerifyCalls.Add(1)
-		return n.verifyStoredPlan(ctx, snap)
-	})
+		return n.verifyStoredPlan(ctx, env)
+	}
+	n.pipeline = apply.NewPipeline(n.state, verifyWrap, n.runtime.Publish)
 
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
 		Recipient: recipient,
@@ -105,9 +82,8 @@ func TestLivePlanApplierSkipsDuplicateVerifyWhileColdRestoreVerifies(t *testing.
 	}
 
 	// Simulate cold disk recovery with a fresh pipeline on the same state directory.
-	restored := apply.NewPipeline(apply.NewHolder(), n.state)
-	restored.AddCommitHook(n.runtime)
-	if _, err := restored.Restore(); err != nil {
+	restored := apply.NewPipeline(n.state, verifyWrap, n.runtime.Publish)
+	if _, err := restored.Restore(context.Background()); err != nil {
 		t.Fatalf("cold Restore: %v", err)
 	}
 	if got := storedVerifyCalls.Load(); got != 1 {

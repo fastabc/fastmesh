@@ -12,8 +12,7 @@ func Fresh(p *model.Plan) bool {
 	if p == nil {
 		return false
 	}
-	now := time.Now()
-	return now.Before(p.NotAfter) && (p.RestoreNotAfter.IsZero() || now.Before(p.RestoreNotAfter))
+	return time.Now().Before(p.NotAfter)
 }
 
 func Inbound(p *model.Plan, ref ServiceRef) *model.InboundService {

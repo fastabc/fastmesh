@@ -41,7 +41,7 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 		Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
 		Builder: BuilderFunc(func(_ context.Context, r BuildRequest) (Artifact, error) {
 			builds.Add(1)
-			p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: r.Session.Identity.NodeID, Workload: r.Session.Identity.Workload, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
+			p := model.Plan{Tenant: "default", NodeID: r.Session.Identity.NodeID, Workload: r.Session.Identity.Workload, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 			p.TopologyHash = catalog.ComputeTopologyHash(p)
 			res, err := planwire.PackPlan(p)
 			return Artifact{Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{res}}, err

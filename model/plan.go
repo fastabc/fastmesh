@@ -32,28 +32,20 @@ type OutboundService struct {
 }
 
 type Plan struct {
-	// TypeURL records the authenticated wire contract for local persistence.
-	// Only the current wire contract is accepted.
-	TypeURL string `json:"wire_type,omitempty"`
-	// RestoreNotAfter bounds execution recovered from a historical signer.
-	// The authenticated body and its original deadline remain unchanged.
-	RestoreNotAfter time.Time         `json:"-"`
-	Tenant          string            `json:"tenant"`
-	Workload        spiffeid.ID       `json:"workload"`
-	NodeID          string            `json:"node_id"`
-	InputRevision   int64             `json:"input_revision"`
-	NotAfter        time.Time         `json:"not_after"`
-	Inbound         []InboundService  `json:"inbound"`
-	Outbound        []OutboundService `json:"outbound"`
-	TopologyHash    string            `json:"topology_hash"`
+	Tenant        string            `json:"tenant"`
+	Workload      spiffeid.ID       `json:"workload"`
+	NodeID        string            `json:"node_id"`
+	InputRevision int64             `json:"input_revision"`
+	NotAfter      time.Time         `json:"not_after"`
+	Inbound       []InboundService  `json:"inbound"`
+	Outbound      []OutboundService `json:"outbound"`
+	TopologyHash  string            `json:"topology_hash"`
 }
-
-func (p Plan) IsCurrent() bool { return p.TypeURL == PlanTypeURL }
 
 // InputValid validates local signed input. Topology hashes are opaque declarations
 // authenticated with the original body and must never be reconstructed.
 func (p Plan) InputValid() bool {
-	return p.EnvelopeValid() && p.IsCurrent() && p.TopologyHash != ""
+	return p.EnvelopeValid() && p.TopologyHash != ""
 }
 
 // EnvelopeValid checks the authenticated plan header. Execution entries are

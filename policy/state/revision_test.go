@@ -3,16 +3,13 @@ package state
 import (
 	"errors"
 	"testing"
-
-	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
 func TestInputRevisionFollowsDurableDecisionAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	st := openState(t, dir)
-	snap := &snapshot.Snapshot{Tenant: "default", NodeID: "node", MeshPlan: &model.Plan{InputRevision: 100}}
-	if err := st.SaveApplyPending(snap); err != nil {
+	env := sampleEnvelope("sha256:rev100")
+	if err := st.SaveApplyPending(env, 100); err != nil {
 		t.Fatal(err)
 	}
 	st = reopenState(t, st, dir)
@@ -33,15 +30,7 @@ func TestInputRevisionFollowsDurableDecisionAcrossRestart(t *testing.T) {
 	if err := st.CompleteApply(); err != nil {
 		t.Fatal(err)
 	}
-	snap.MeshPlan = &model.Plan{InputRevision: 98}
-	if err := st.SaveApplyPending(snap); !errors.Is(err, ErrRevisionRegression) {
+	if err := st.SaveApplyPending(sampleEnvelope("sha256:rev98"), 98); !errors.Is(err, ErrRevisionRegression) {
 		t.Fatalf("rollback accepted: %v", err)
-	}
-	// A snapshot without a mesh plan cannot reset the independent mesh watermark.
-	snap.MeshPlan = nil
-	commitLastGood(t, st, snap)
-	st = reopenState(t, st, dir)
-	if got, err := st.InputRevision(); err != nil || got != 100 {
-		t.Fatalf("checkpoint erased watermark: %d %v", got, err)
 	}
 }

@@ -14,7 +14,6 @@ import (
 func TestPlanTopologyHashGolden(t *testing.T) {
 	baseTime := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	p := model.Plan{
-		TypeURL:       model.PlanTypeURL,
 		Tenant:        "default",
 		Workload:      spiffeid.RequireFromString("spiffe://example.org/workload/payments"),
 		NodeID:        "node-1",

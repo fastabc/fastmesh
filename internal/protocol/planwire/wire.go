@@ -55,7 +55,6 @@ func FromPlan(p model.Plan) WirePlan {
 // Plan converts a WirePlan into its execution model.
 func (w WirePlan) Plan() model.Plan {
 	return model.Plan{
-		TypeURL:       model.PlanTypeURL,
 		Tenant:        w.Header.Tenant,
 		NodeID:        w.Header.NodeID,
 		Workload:      w.Header.Workload,
@@ -101,7 +100,6 @@ func PackCachedBody(p model.Plan, topologyJSON []byte) ([]byte, error) {
 }
 
 func PackPlan(p model.Plan) (*discoveryv1.Resource, error) {
-	p.TypeURL = model.PlanTypeURL
 	if !p.Valid() || p.TopologyHash == "" {
 		return nil, model.ErrInvalid
 	}

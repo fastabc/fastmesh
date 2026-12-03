@@ -1,10 +1,6 @@
 package state
 
-import (
-	"errors"
-	"os"
-	"path/filepath"
-)
+import "errors"
 
 // InputRevision reads the durable high-water mark. A committed journal wins
 // even when the process crashed before publishing or checkpointing its target;
@@ -30,26 +26,8 @@ func (s *Store) loadInputRevision() (int64, error) {
 		}
 		return st.LastGoodInputRevision, nil
 	}
-	if !errors.Is(err, ErrNotFound) {
-		return 0, err
-	}
-	return s.loadLegacyInputRevision()
-}
-
-func (s *Store) loadLegacyInputRevision() (int64, error) {
-	f, err := os.Open(filepath.Join(s.dir, snapshotFile))
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrNotFound) {
 		return 0, nil
 	}
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	var metadata struct {
-		InputRevision int64 `json:"input_revision"`
-	}
-	if err := readGzipJSON(f, &metadata); err != nil {
-		return 0, err
-	}
-	return metadata.InputRevision, nil
+	return 0, err
 }

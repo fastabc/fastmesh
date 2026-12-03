@@ -152,12 +152,12 @@ type measurementPipeline struct {
 	done    chan<- measuredApplied
 }
 
-func (p measurementPipeline) Apply(ctx context.Context, s *snapshot.Snapshot) error {
-	if err := p.Applier.Apply(ctx, s); err != nil {
+func (p measurementPipeline) Commit(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan) error {
+	if err := p.Applier.Commit(ctx, env, plan); err != nil {
 		return err
 	}
 	p.metrics.applies.Add(1)
-	p.done <- measuredApplied{s.MeshPlan.NodeID, s.MeshPlan.InputRevision, time.Now()}
+	p.done <- measuredApplied{plan.NodeID, plan.InputRevision, time.Now()}
 	return nil
 }
 

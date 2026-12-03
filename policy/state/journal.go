@@ -10,7 +10,7 @@ import (
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
-// ApplyDecision records whether a prepared snapshot is still safe to reject
+// ApplyDecision records whether a prepared envelope is still safe to reject
 // or has crossed the durable commit decision and must be completed forward.
 type ApplyDecision string
 
@@ -18,12 +18,12 @@ type ApplyDecision string
 type ApplyJournal struct {
 	InputRevision int64
 	Decision      ApplyDecision
-	Snapshot      *snapshot.Snapshot
+	Envelope      *snapshot.SignedEnvelope
 }
 
-// SaveApplyPending writes the immutable compressed payload once and records a
-// lightweight pending state pointer before any hook is allowed to publish it.
-func (s *Store) SaveApplyPending(snap *snapshot.Snapshot) error {
+// SaveApplyPending writes the immutable compressed signed envelope once and
+// records a lightweight pending state pointer before publication.
+func (s *Store) SaveApplyPending(env *snapshot.SignedEnvelope, inputRevision int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -37,13 +37,7 @@ func (s *Store) SaveApplyPending(snap *snapshot.Snapshot) error {
 		return errors.New("state: apply journal already exists")
 	}
 	highWater := st.LastGoodInputRevision
-	if !exists {
-		highWater, err = s.loadLegacyInputRevision()
-		if err != nil {
-			return err
-		}
-	}
-	target, err := s.makeLastGoodEnvelopeWithWatermark(snap, highWater)
+	target, err := makePersistedEnvelope(env, inputRevision, highWater)
 	if err != nil {
 		return err
 	}
@@ -58,9 +52,6 @@ func (s *Store) SaveApplyPending(snap *snapshot.Snapshot) error {
 		LastGoodInputRevision: st.LastGoodInputRevision,
 		Decision:              ApplyDecisionPending,
 		PendingInputRevision:  target.InputRevision,
-	}
-	if !exists {
-		next.LastGoodInputRevision = highWater
 	}
 	next.PendingFile = fmt.Sprintf("plan-%d.json.gz", next.Seq)
 	if err := s.writeFileSynced(next.PendingFile, payloadData); err != nil {
@@ -217,7 +208,7 @@ func (s *Store) LoadApplyJournal() (ApplyJournal, error) {
 	if !isSafePayloadName(st.PendingFile) {
 		return ApplyJournal{}, errors.New("state: invalid apply journal payload path")
 	}
-	snap, err := s.loadReferencedPayload("pending_file", st.PendingFile)
+	env, err := s.loadReferencedPayload("pending_file", st.PendingFile)
 	if err != nil {
 		return ApplyJournal{
 			Decision:      st.Decision,
@@ -226,7 +217,7 @@ func (s *Store) LoadApplyJournal() (ApplyJournal, error) {
 	}
 	return ApplyJournal{
 		Decision:      st.Decision,
-		Snapshot:      snap,
+		Envelope:      env,
 		InputRevision: st.PendingInputRevision,
 	}, nil
 }
@@ -250,6 +241,11 @@ func (s *Store) loadPersistedState() (persistedState, error) {
 	data, err := os.ReadFile(filepath.Join(s.dir, stateFile))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if _, statErr := os.Stat(filepath.Join(s.dir, legacySnapshotFile)); statErr == nil {
+				return persistedState{}, fmt.Errorf("%w: legacy %s found; clean reset required", ErrUnsupportedStateFormat, legacySnapshotFile)
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return persistedState{}, statErr
+			}
 			return persistedState{}, ErrNotFound
 		}
 		return persistedState{}, err
@@ -259,7 +255,7 @@ func (s *Store) loadPersistedState() (persistedState, error) {
 		return persistedState{}, err
 	}
 	if st.Version != applyJournalVersion {
-		return persistedState{}, fmt.Errorf("state: unsupported state pointer version %d", st.Version)
+		return persistedState{}, fmt.Errorf("%w: state pointer version %d", ErrUnsupportedStateFormat, st.Version)
 	}
 	if st.Decision != "" && st.Decision != ApplyDecisionPending && st.Decision != ApplyDecisionCommitted {
 		return persistedState{}, fmt.Errorf("state: invalid apply decision %q", st.Decision)

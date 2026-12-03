@@ -9,52 +9,48 @@ import (
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
-func (s *Store) makeLastGoodEnvelopeWithWatermark(snap *snapshot.Snapshot, highWater int64) (lastGoodEnvelope, error) {
-	if snap == nil {
-		return lastGoodEnvelope{}, errors.New("state: last-good snapshot is nil")
+func makePersistedEnvelope(env *snapshot.SignedEnvelope, inputRevision, highWater int64) (persistedEnvelope, error) {
+	if env == nil {
+		return persistedEnvelope{}, errors.New("state: signed envelope is nil")
 	}
-	envelope := lastGoodEnvelope{Version: lastGoodVersion, Snapshot: snap}
-	if snap.MeshPlan != nil {
-		if snap.MeshPlan.InputRevision < highWater {
-			return lastGoodEnvelope{}, ErrRevisionRegression
-		}
-		highWater = snap.MeshPlan.InputRevision
+	if inputRevision < highWater {
+		return persistedEnvelope{}, ErrRevisionRegression
 	}
-	envelope.InputRevision = highWater
-	return envelope, nil
+	return persistedEnvelope{
+		Version:       payloadVersion,
+		InputRevision: inputRevision,
+		Envelope:      env,
+	}, nil
 }
 
-// LoadLastGood returns the persisted snapshot, or ErrNotFound if none exists.
-// Only versioned last-good envelopes are accepted.
-func (s *Store) LoadLastGood() (*snapshot.Snapshot, error) {
+// LoadLastGood returns the persisted signed envelope, or ErrNotFound if none
+// exists. Only current versioned envelopes referenced by state.json are accepted.
+func (s *Store) LoadLastGood() (*snapshot.SignedEnvelope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.loadPersistedState()
-	if err == nil {
-		s.persisted = &st
-		if st.Decision == ApplyDecisionCommitted {
-			return s.loadReferencedPayload("pending_file", st.PendingFile)
-		}
-		if st.LastGoodFile != "" {
-			return s.loadReferencedPayload("last_good_file", st.LastGoodFile)
-		}
-		return nil, ErrNotFound
-	}
-	if !errors.Is(err, ErrNotFound) {
+	if err != nil {
 		return nil, err
 	}
-	return s.loadEnvelopeFile(snapshotFile)
+	s.persisted = &st
+	if st.Decision == ApplyDecisionCommitted {
+		return s.loadReferencedPayload("pending_file", st.PendingFile)
+	}
+	if st.LastGoodFile != "" {
+		return s.loadReferencedPayload("last_good_file", st.LastGoodFile)
+	}
+	return nil, ErrNotFound
 }
 
-func (s *Store) loadReferencedPayload(field, name string) (*snapshot.Snapshot, error) {
-	snap, err := s.loadEnvelopeFile(name)
+func (s *Store) loadReferencedPayload(field, name string) (*snapshot.SignedEnvelope, error) {
+	env, err := s.loadEnvelopeFile(name)
 	if errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("%w: %s=%q", ErrMissingPayload, field, name)
 	}
-	return snap, err
+	return env, err
 }
 
-func (s *Store) loadEnvelopeFile(name string) (*snapshot.Snapshot, error) {
+func (s *Store) loadEnvelopeFile(name string) (*snapshot.SignedEnvelope, error) {
 	if !isSafePayloadName(name) {
 		return nil, errors.New("state: invalid payload path")
 	}
@@ -66,25 +62,25 @@ func (s *Store) loadEnvelopeFile(name string) (*snapshot.Snapshot, error) {
 		return nil, err
 	}
 	defer f.Close()
-	var envelope lastGoodEnvelope
-	if err := readGzipJSON(f, &envelope); err != nil {
+	var record persistedEnvelope
+	if err := readGzipJSON(f, &record); err != nil {
 		return nil, err
 	}
-	return s.decodeLastGoodEnvelope(envelope)
+	return decodePersistedEnvelope(record)
 }
 
-func (s *Store) decodeLastGoodEnvelope(envelope lastGoodEnvelope) (*snapshot.Snapshot, error) {
-	if envelope.Version != lastGoodVersion {
-		return nil, fmt.Errorf("state: unsupported last-good version %d", envelope.Version)
+func decodePersistedEnvelope(record persistedEnvelope) (*snapshot.SignedEnvelope, error) {
+	if record.Version != payloadVersion {
+		return nil, fmt.Errorf("%w: payload version %d", ErrUnsupportedStateFormat, record.Version)
 	}
-	if envelope.Snapshot == nil {
-		return nil, errors.New("state: last-good envelope missing snapshot")
+	if record.Envelope == nil {
+		return nil, errors.New("state: persisted payload missing signed envelope")
 	}
-	return envelope.Snapshot, nil
+	return record.Envelope, nil
 }
 
-type lastGoodEnvelope struct {
-	InputRevision int64              `json:"input_revision,omitempty"`
-	Version       int                `json:"version"`
-	Snapshot      *snapshot.Snapshot `json:"snapshot"`
+type persistedEnvelope struct {
+	InputRevision int64                    `json:"input_revision,omitempty"`
+	Version       int                      `json:"version"`
+	Envelope      *snapshot.SignedEnvelope `json:"envelope"`
 }

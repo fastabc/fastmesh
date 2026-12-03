@@ -16,7 +16,7 @@ func TestPlanRoundTripAndEnvelopeBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := DecodePlan(resource)
-	if err != nil || got.TopologyHash != p.TopologyHash || got.NodeID != p.NodeID || !got.IsCurrent() || len(got.Inbound) != 1 {
+	if err != nil || got.TopologyHash != p.TopologyHash || got.NodeID != p.NodeID || len(got.Inbound) != 1 {
 		t.Fatalf("round trip: %+v %v", got, err)
 	}
 	for _, field := range []string{"name", "version", "type"} {

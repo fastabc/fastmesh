@@ -16,7 +16,6 @@ func TestPlanConnectionsFollowOwnersRatherThanEndpointTopology(t *testing.T) {
 	clientIdentity, serverIdentity, _ := lifecycleIdentities(t)
 	clientID, serverID := spiffeid.RequireFromString(clientIdentity.svid.ID.String()), spiffeid.RequireFromString(serverIdentity.svid.ID.String())
 	cp, sp := runtimePlans(clientID, serverID)
-	cp.TypeURL, sp.TypeURL = model.PlanTypeURL, model.PlanTypeURL
 	server, client := New(serverIdentity, time.Second), New(clientIdentity, time.Second)
 	ctx := context.Background()
 	t.Cleanup(func() {

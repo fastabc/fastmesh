@@ -57,7 +57,7 @@ func TestConcurrentColdRecipientsShareEachProjection(t *testing.T) {
 			s := snapshots[i%2]
 			typeURL := model.PlanTypeURL
 			_, p, err := cache.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: fmt.Sprintf("node-%d", i%4), Workload: f.owner}, typeURL, f.now, time.Minute, func(time.Duration, error) { compiles.Add(1) })
-			if err == nil && (!p.Valid() || len(p.Outbound) != 100 || !p.IsCurrent()) {
+			if err == nil && (!p.Valid() || len(p.Outbound) != 100) {
 				err = model.ErrInvalid
 			}
 			errs <- err

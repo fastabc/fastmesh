@@ -15,7 +15,7 @@ import (
 
 func fuzzPlan() model.Plan {
 	id := spiffeid.RequireFromString("spiffe://test/orders")
-	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: "default", NodeID: "orders", Workload: id, InputRevision: 1,
+	p := model.Plan{Tenant: "default", NodeID: "orders", Workload: id, InputRevision: 1,
 		NotAfter: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 		Inbound: []model.InboundService{{Service: "orders", Port: model.ServicePort{Name: "http", Protocol: "http"},
 			RequiresL7: true, Allow: []model.InboundAllow{{Source: id, L7: &model.HTTPMatch{Method: "GET", Path: "/ok"}}}}}}
@@ -43,7 +43,7 @@ func FuzzDecodePlan(f *testing.F) {
 		before := bytes.Clone(body)
 		p, err := DecodePlanBody(body)
 		if err == nil {
-			if !p.InputValid() || !p.IsCurrent() {
+			if !p.InputValid() {
 				t.Fatal("accepted invalid header")
 			}
 			resource := &discoveryv1.Resource{Name: p.NodeID + "-wrong", Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}
