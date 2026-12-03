@@ -128,3 +128,132 @@ func TestApplyDeclarativeReconcileAndPrune(t *testing.T) {
 		t.Fatalf("after prune: svcs=%d grants=%d access=%d groups=%d, want 1/1/1/0", len(svcs), len(grants), len(access), len(groups))
 	}
 }
+
+func TestApplyStableDeterministicNamesAndZeroChurnOnReorder(t *testing.T) {
+	c, backing, ctx := startTestController(t, "apply-stable")
+	pA := "spiffe://test/workload/provider-a"
+	pB := "spiffe://test/workload/provider-b"
+	caller1 := "spiffe://test/workload/caller-1"
+	caller2 := "spiffe://test/workload/caller-2"
+
+	spec1 := MeshSpec{
+		Services: []ServiceSpec{{
+			Name:      "payments",
+			Ports:     []model.ServicePort{{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP}},
+			Providers: []string{pA, pB},
+			Allow: []AllowRule{
+				{From: caller1, Port: "http"},
+				{From: caller2, Port: "http"},
+			},
+		}},
+	}
+	if err := c.Apply(ctx, spec1); err != nil {
+		t.Fatalf("Apply(spec1): %v", err)
+	}
+	grants1, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindGrantKind)
+	if err != nil || len(grants1) != 2 {
+		t.Fatalf("grants1 = %d (%v), want 2", len(grants1), err)
+	}
+	byName1 := map[string]int64{}
+	for _, g := range grants1 {
+		byName1[g.Key.Name] = g.ResourceVersion
+	}
+
+	// Reorder Providers and Allow: zero objects should be recreated or modified.
+	specReordered := MeshSpec{
+		Services: []ServiceSpec{{
+			Name:      "payments",
+			Ports:     []model.ServicePort{{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP}},
+			Providers: []string{pB, pA},
+			Allow: []AllowRule{
+				{From: caller2, Port: "http"},
+				{From: caller1, Port: "http"},
+			},
+		}},
+	}
+	if err := c.Apply(ctx, specReordered); err != nil {
+		t.Fatalf("Apply(specReordered): %v", err)
+	}
+	grants2, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindGrantKind)
+	if err != nil || len(grants2) != 2 {
+		t.Fatalf("grants2 = %d (%v), want 2", len(grants2), err)
+	}
+	for _, g := range grants2 {
+		if got, want := g.ResourceVersion, byName1[g.Key.Name]; got != want {
+			t.Fatalf("grant %q ResourceVersion changed on reorder: %d -> %d", g.Key.Name, want, got)
+		}
+	}
+
+	// Removing pA keeps pB's BindGrant name and ResourceVersion untouched.
+	specTrimmed := MeshSpec{
+		Services: []ServiceSpec{{
+			Name:      "payments",
+			Ports:     []model.ServicePort{{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP}},
+			Providers: []string{pB},
+			Allow:     []AllowRule{{From: caller2, Port: "http"}},
+		}},
+	}
+	if err := c.Apply(ctx, specTrimmed); err != nil {
+		t.Fatalf("Apply(specTrimmed): %v", err)
+	}
+	grants3, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindGrantKind)
+	if err != nil || len(grants3) != 1 {
+		t.Fatalf("grants3 = %d (%v), want 1", len(grants3), err)
+	}
+	if got, want := grants3[0].ResourceVersion, byName1[grants3[0].Key.Name]; got != want {
+		t.Fatalf("surviving grant %q ResourceVersion changed on sibling removal: %d -> %d", grants3[0].Key.Name, want, got)
+	}
+}
+
+func TestApplyRequiresLeaderEvenForEmptySpec(t *testing.T) {
+	controllerID, _, _ := lifecycleIdentities(t)
+	backing := memory.New()
+	standby, err := New(Config{
+		ID:          "standby-apply",
+		Objects:     backing,
+		Leases:      backing,
+		Identity:    controllerID,
+		TrustDomain: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Standby has not acquired leadership; even an empty MeshSpec must fail.
+	if err := standby.Apply(context.Background(), MeshSpec{}); err == nil {
+		t.Fatal("standby Apply(empty) = nil, want non-leader error")
+	}
+}
+
+func TestApplySupportsProviderGroupsAndGroupPrefix(t *testing.T) {
+	c, _, ctx := startTestController(t, "apply-provider-groups")
+	provider1 := spiffeid.RequireFromString("spiffe://test/workload/pay-1")
+	provider2 := spiffeid.RequireFromString("spiffe://test/workload/pay-2")
+	caller := spiffeid.RequireFromString("spiffe://test/workload/orders")
+
+	if err := c.Apply(ctx, MeshSpec{
+		Groups: []model.WorkloadGroup{
+			{Name: "pay-backends", Members: []spiffeid.ID{provider1}},
+			{Name: "pay-canary", Members: []spiffeid.ID{provider2}},
+		},
+		Services: []ServiceSpec{{
+			Name:           "payments",
+			Ports:          []model.ServicePort{{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP}},
+			Providers:      []string{"group:pay-canary"},
+			ProviderGroups: []string{"pay-backends"},
+			Allow:          []AllowRule{{From: caller.String(), Port: "http"}},
+		}},
+	}); err != nil {
+		t.Fatalf("Apply with provider groups: %v", err)
+	}
+
+	exp, err := c.ExplainAccess(ctx, ExplainRequest{Source: caller, Service: "payments", Port: "http"})
+	if err != nil {
+		t.Fatalf("ExplainAccess: %v", err)
+	}
+	if len(exp.BindOwners) != 2 {
+		t.Fatalf("BindOwners = %v, want 2 group members", exp.BindOwners)
+	}
+	if exp.Reason != "no_healthy_endpoints" {
+		t.Fatalf("Reason = %q, want no_healthy_endpoints", exp.Reason)
+	}
+}

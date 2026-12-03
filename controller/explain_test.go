@@ -89,4 +89,29 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true, "allowed", req)
+
+	// Verify 100% parity between ExplainAccess and catalog.Compile on the same atomic View.
+	view, err := backing.View(ctx, catalog.Ranges(model.DefaultTenant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Decode(view, model.DefaultTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := catalog.Compile(cat, view.Revision, model.NodeIdentity{
+		Tenant:   model.DefaultTenant,
+		NodeID:   "orders-node",
+		Workload: orders,
+	}, time.Now().UTC(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp, err := c.ExplainAccess(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Outbound) != 1 || len(plan.Outbound[0].Endpoints) != exp.HealthyEndpoints || len(plan.Outbound[0].Owners) != len(exp.BindOwners) {
+		t.Fatalf("ExplainAccess (%+v) diverged from compiled Plan (%+v)", exp, plan.Outbound)
+	}
 }

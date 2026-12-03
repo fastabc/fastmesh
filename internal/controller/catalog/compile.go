@@ -62,10 +62,8 @@ func CompileWithDeadlines(c Catalog, revision int64, recipient model.NodeIdentit
 						e.LeaseExpiresAt = updated
 					}
 				}
-				if e.Tenant == recipient.Tenant && e.Service == name && e.Port == port.Name && e.Serving && now.Before(e.LeaseExpiresAt) {
-					if _, ok := ownerSet[e.Owner]; ok {
-						out.Endpoints = append(out.Endpoints, e)
-					}
+				if isEndpointActive(e, recipient.Tenant, name, port.Name, ownerSet, now) {
+					out.Endpoints = append(out.Endpoints, e)
 				}
 			}
 			p.Outbound = append(p.Outbound, out)
