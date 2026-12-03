@@ -3,7 +3,6 @@ package catalog_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"reflect"
 	"testing"
 	"time"
@@ -24,10 +23,10 @@ func TestGroupAndExactRulesCompileEquivalent(t *testing.T) {
 	if _, err := manager.Register(ctx, publisher, req); err != nil {
 		t.Fatal(err)
 	}
-	consumer := nodesession.Session{Tenant: "acme", NodeID: "orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
+	consumer := model.NodeIdentity{Tenant: "acme", NodeID: "orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 	access := model.ServiceAccess{Tenant: "acme", Service: "payments", Source: model.Principal{ID: consumer.Workload}, L7: &model.HTTPMatch{Methods: []string{"GET", "POST"}, PathPrefix: "/pay/"}}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "orders"}, map[string]any{"spec": access})
-	capture := func(recipient nodesession.Session) model.Plan {
+	capture := func(recipient model.NodeIdentity) model.Plan {
 		v, err := s.View(ctx, catalog.Ranges("acme"))
 		if err != nil {
 			t.Fatal(err)

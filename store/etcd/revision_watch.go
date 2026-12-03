@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/store"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -29,7 +28,7 @@ func (s *Store) WatchRevisions(ctx context.Context, tenant string, kinds ...stri
 	watch := s.client.Watch(watchCtx, prefix, clientv3.WithPrefix(), clientv3.WithRev(resp.Header.Revision+1))
 	go func() {
 		defer cancel()
-		streamRevisionBatches(watchCtx, watch, out, resp.Header.Revision, storeutil.DefaultTenantFilter(tenant), store.NewKindFilter(kinds))
+		streamRevisionBatches(watchCtx, watch, out, resp.Header.Revision, tenant, store.NewKindFilter(kinds))
 	}()
 	return out, nil
 }

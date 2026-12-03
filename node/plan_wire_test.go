@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"testing"
@@ -26,7 +25,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	controllerID, identity, roots := lifecycleIdentities(t)
 	workload := controllerIDToID(identity)
 	_, p := runtimePlans(controllerIDToID(controllerID), workload)
-	p.TypeURL, p.Hash = model.PlanTypeURL, "opaque-controller-topology"
+	p.TypeURL, p.TopologyHash = model.PlanTypeURL, "opaque-controller-topology"
 	good := p.Inbound[0]
 	unknown := good
 	unknown.Service, unknown.Port.Protocol = "future", "future-protocol"
@@ -68,7 +67,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.Hash, Resources: []*discoveryv1.Resource{{Name: p.NodeID, Version: p.Hash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: raw}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
+		return &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{{Name: p.NodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: raw}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	}
 	cfg := Config{Identity: identity, Tenant: p.Tenant, ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{controllerID.svid.ID.String()}, StateDir: t.TempDir()}
 	n, err := newPlanTestNode(t, cfg)
@@ -78,8 +77,8 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if err := n.state.SaveNodeID(p.NodeID); err != nil {
 		t.Fatal(err)
 	}
-	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: nodesession.Session{Tenant: p.Tenant, NodeID: p.NodeID, Workload: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
-		return verify.SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: cfg.AllowedControllerIDs}, nil
+	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, Workload: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (verify.PayloadVerifier, error) {
+		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: cfg.AllowedControllerIDs}, nil
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +88,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	serving := n.runtime.CurrentPlan()
-	if !serving.IsCurrent() || serving.Hash != p.Hash || len(serving.Outbound) != 1 || serving.Outbound[0].Service != "future-owner" || len(serving.Outbound[0].Owners) != 1 || serving.Outbound[0].Owners[0] != controllerIDToID(controllerID) || !dataplane.AllowedInbound(serving, ServiceRef{Service: good.Service, Port: good.Port.Name}, controllerIDToID(controllerID), false, nil) {
+	if !serving.IsCurrent() || serving.TopologyHash != p.TopologyHash || len(serving.Outbound) != 1 || serving.Outbound[0].Service != "future-owner" || len(serving.Outbound[0].Owners) != 1 || serving.Outbound[0].Owners[0] != controllerIDToID(controllerID) || !dataplane.AllowedInbound(serving, ServiceRef{Service: good.Service, Port: good.Port.Name}, controllerIDToID(controllerID), false, nil) {
 		t.Fatalf("valid sibling/opaque hash lost: %+v", serving)
 	}
 	if dataplane.AllowedInbound(serving, ServiceRef{Service: "future-l7", Port: "api"}, controllerIDToID(controllerID), true, nil) {
@@ -143,7 +142,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		t.Fatal("invalid authenticated header changed live state")
 	}
 	for _, mutation := range []func(*snapshot.Snapshot){
-		func(s *snapshot.Snapshot) { s.MeshPlan.Hash = "tampered-local-copy" },
+		func(s *snapshot.Snapshot) { s.MeshPlan.TopologyHash = "tampered-local-copy" },
 		func(s *snapshot.Snapshot) { s.MeshPlan = nil },
 	} {
 		record, err := n.state.LoadLastGood()
@@ -162,7 +161,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 		if _, err := restarted.pipeline.Restore(); err != nil {
 			t.Fatal(err)
 		}
-		if restarted.runtime.CurrentPlan().Hash != p.Hash {
+		if restarted.runtime.CurrentPlan().TopologyHash != p.TopologyHash {
 			t.Fatal("restore trusted unauthenticated execution copy")
 		}
 		if err := restarted.state.Close(); err != nil {

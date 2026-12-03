@@ -34,9 +34,9 @@ type Observer interface {
 
 type Config struct {
 	Cache                                                  CacheConfig
-	CellLabel                                              string
+	CellLabelKey                                           string
 	Observer                                               Observer
-	ID, Region, TrustDomain                                string
+	ID, Cell, TrustDomain                                  string
 	EphemeralTTL                                           time.Duration
 	Objects                                                store.ObjectStore
 	Leases                                                 store.LeaseStore
@@ -131,12 +131,12 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 		if cfg.ID == "" {
 			return nil, errors.New("mesh controller: controller ID required")
 		}
-		c.elector = election.New(cfg.Leases, election.Config{Holder: cfg.ID, LeaseName: election.LeaseNameFor(cfg.Region), TTL: cfg.LeaseTTL})
+		c.elector = election.New(cfg.Leases, election.Config{Holder: cfg.ID, LeaseName: election.LeaseNameFor(cfg.Cell), TTL: cfg.LeaseTTL})
 	}
 	c.objects = store.FencedFunc(cfg.Objects, cfg.Leases, func() store.FenceToken {
 		return store.FenceToken{Name: c.elector.LeaseName(), Holder: c.elector.Holder(), Token: c.elector.Lease().Token}
 	})
-	c.admission = &admission.Admission{Objects: c.objects, DevInsecure: cfg.DevInsecure, Region: cfg.Region, CellLabel: cfg.CellLabel, ContactInterval: min(time.Second, cfg.EphemeralTTL/3)}
+	c.admission = &admission.Admission{Objects: c.objects, DevInsecure: cfg.DevInsecure, Cell: cfg.Cell, CellLabelKey: cfg.CellLabelKey, ContactInterval: min(time.Second, cfg.EphemeralTTL/3)}
 	c.enrollment = enrollment.New(c.objects)
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL

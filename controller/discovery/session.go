@@ -88,12 +88,12 @@ func runSession[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[Req, R
 	if err != nil {
 		return err
 	}
-	releaseNode, err := s.reserveNode(initial.Principal)
+	releaseNode, err := s.reserveNode(initial.Identity)
 	if err != nil {
 		return err
 	}
 	defer releaseNode()
-	tenant := initial.Principal.Tenant
+	tenant := initial.Identity.Tenant
 	requests, recvErr := make(chan *Req, 8), make(chan error, 1)
 	go recvLoop(stream, requests, recvErr)
 	changes, err := s.cfg.Watch(ctx, initial, typeURL)

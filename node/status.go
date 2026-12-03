@@ -57,7 +57,7 @@ func (n *Node) Status() Status {
 	if p == nil {
 		return s
 	}
-	s.Workload, s.InputRevision, s.TopologyHash, s.NotAfter = p.Workload, p.InputRevision, p.Hash, p.NotAfter
+	s.Workload, s.InputRevision, s.TopologyHash, s.NotAfter = p.Workload, p.InputRevision, p.TopologyHash, p.NotAfter
 	if !dataplane.Fresh(p) {
 		return s
 	}

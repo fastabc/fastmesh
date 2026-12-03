@@ -10,6 +10,7 @@ import (
 	"errors"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	gospiffex509bundle "github.com/spiffe/go-spiffe/v2/bundle/x509bundle"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	gospiffex509svid "github.com/spiffe/go-spiffe/v2/svid/x509svid"
 )
 
@@ -17,7 +18,7 @@ var ErrInvalidKeyPEM = errors.New("workloadapi: invalid key pem")
 
 // SVIDFromGoSpiffe converts a go-spiffe X.509 SVID into the fastmesh
 // SVID shape.
-func SVIDFromGoSpiffe(in *gospiffex509svid.SVID, trustDomain spiffe.TrustDomain) (spiffe.SVID, error) {
+func SVIDFromGoSpiffe(in *gospiffex509svid.SVID, trustDomain spiffeid.TrustDomain) (spiffe.SVID, error) {
 	if in == nil || len(in.Certificates) == 0 || in.ID.IsZero() {
 		return spiffe.SVID{}, spiffe.ErrInvalidSVID
 	}
@@ -39,7 +40,7 @@ func SVIDFromGoSpiffe(in *gospiffex509svid.SVID, trustDomain spiffe.TrustDomain)
 
 // SVIDFromGoSpiffeWithBundle converts a go-spiffe SVID and bundle set into
 // fastmesh SVID representation.
-func SVIDFromGoSpiffeWithBundle(in *gospiffex509svid.SVID, bundles *gospiffex509bundle.Set, trustDomain spiffe.TrustDomain) (spiffe.SVID, error) {
+func SVIDFromGoSpiffeWithBundle(in *gospiffex509svid.SVID, bundles *gospiffex509bundle.Set, trustDomain spiffeid.TrustDomain) (spiffe.SVID, error) {
 	svid, err := SVIDFromGoSpiffe(in, trustDomain)
 	if err != nil {
 		return spiffe.SVID{}, err
@@ -58,7 +59,7 @@ func SVIDFromGoSpiffeWithBundle(in *gospiffex509svid.SVID, bundles *gospiffex509
 }
 
 // SVIDFromMaterial validates Workload API material and returns an SVID.
-func SVIDFromMaterial(material X509SVIDMaterial, trustDomain spiffe.TrustDomain) (spiffe.SVID, error) {
+func SVIDFromMaterial(material X509SVIDMaterial, trustDomain spiffeid.TrustDomain) (spiffe.SVID, error) {
 	key, err := ParsePrivateKeyPEM(material.KeyPEM)
 	if err != nil {
 		return spiffe.SVID{}, err

@@ -11,6 +11,7 @@ import (
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
 
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
@@ -42,7 +43,7 @@ func TestEphemeralGCAndNodeEndpointOwnership(t *testing.T) {
 		{ID: "durable", Tenant: "default", Status: model.NodeStatus{LastContact: time.Now().Add(-2 * time.Second)}},
 	} {
 		put(storekeys.Node(n.ID), n)
-		put(storekeys.Endpoint(n.Tenant, "api", owner, n.ID), model.EndpointRecord{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
+		put(storekeys.Endpoint(n.Tenant, "api", owner, n.ID), catalog.EndpointRecord{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
 	}
 	objects, err := s.ListObjects(ctx, model.SystemTenant, model.NodeKind)
 	if err != nil {

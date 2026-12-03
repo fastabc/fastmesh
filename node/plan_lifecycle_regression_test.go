@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"net"
 	"net/http"
@@ -179,7 +179,7 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	controllerID, identity, roots := lifecycleIdentities(t)
 	workload := spiffeid.RequireFromString(identity.svid.ID.String())
 	_, p1 := runtimePlans(spiffeid.RequireFromString(controllerID.svid.ID.String()), workload)
-	p1.Hash = p1.ContentHash()
+	p1.TopologyHash = catalog.ComputeTopologyHash(p1)
 
 	p2 := p1
 	p2.InputRevision = p1.InputRevision + 1
@@ -187,8 +187,8 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	extra := p1.Inbound[0]
 	extra.Service = "billing"
 	p2.Inbound = append(p2.Inbound, extra)
-	p2.Hash = p2.ContentHash()
-	if p1.Hash == p2.Hash {
+	p2.TopologyHash = catalog.ComputeTopologyHash(p2)
+	if p1.TopologyHash == p2.TopologyHash {
 		t.Fatal("expected distinct plan hashes")
 	}
 
@@ -207,10 +207,10 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 		}
 		return &discoveryv1.DiscoveryResponse{
 			TypeUrl:     model.PlanTypeURL,
-			VersionInfo: p.Hash,
+			VersionInfo: p.TopologyHash,
 			Resources: []*discoveryv1.Resource{{
 				Name:     p.NodeID,
-				Version:  p.Hash,
+				Version:  p.TopologyHash,
 				Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body},
 			}},
 			SnapshotSignature: &discoveryv1.SnapshotSignature{
@@ -227,11 +227,11 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	pipeline := apply.NewPipeline(apply.NewHolder(), st)
 	pipeline.AddCommitHook(rt)
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
-		Recipient: nodesession.Session{Tenant: p1.Tenant, NodeID: p1.NodeID, Workload: p1.Workload},
+		Recipient: model.NodeIdentity{Tenant: p1.Tenant, NodeID: p1.NodeID, Workload: p1.Workload},
 		Pipeline:  pipeline,
 		HighWater: st.InputRevision,
-		Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
-			return verify.SnapshotVerifier{
+		Verifier: func(context.Context) (verify.PayloadVerifier, error) {
+			return verify.PayloadVerifier{
 				Roots:                roots,
 				TrustDomain:          spiffeid.RequireTrustDomainFromString("test"),
 				AllowedControllerIDs: []string{controllerID.svid.ID.String()},
@@ -245,13 +245,13 @@ func TestPlanApplierUpdatesSnapshotRevisionAcrossPlans(t *testing.T) {
 	if err := applier.Full(context.Background(), signResponse(p1)); err != nil {
 		t.Fatalf("apply p1: %v", err)
 	}
-	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p1.Hash) {
-		t.Fatalf("after p1 Revision=%q, want %q", got, p1.Hash)
+	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p1.TopologyHash) {
+		t.Fatalf("after p1 Revision=%q, want %q", got, p1.TopologyHash)
 	}
 	if err := applier.Full(context.Background(), signResponse(p2)); err != nil {
 		t.Fatalf("apply p2: %v", err)
 	}
-	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p2.Hash) {
-		t.Fatalf("after p2 Revision=%q, want %q", got, p2.Hash)
+	if got := pipeline.Snapshot().Revision; got != snapshot.Revision(p2.TopologyHash) {
+		t.Fatalf("after p2 Revision=%q, want %q", got, p2.TopologyHash)
 	}
 }

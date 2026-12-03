@@ -2,7 +2,7 @@ package node
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"testing"
 	"time"
 
@@ -27,11 +27,11 @@ func TestPlanApplierPersistsWatermarkAndRejectsInvalidEnvelopes(t *testing.T) {
 func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	ctx := context.Background()
 	controllerID, workloadID, roots := lifecycleIdentities(t)
-	recipient := nodesession.Session{Tenant: "default", NodeID: "node-payments", Workload: spiffeid.RequireFromString(workloadID.svid.ID.String())}
+	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node-payments", Workload: spiffeid.RequireFromString(workloadID.svid.ID.String())}
 	st := fixture.OpenState(t, t.TempDir())
 	pipeline := apply.NewPipeline(apply.NewHolder(), st)
-	verifier := func(context.Context) (verify.SnapshotVerifier, error) {
-		return verify.SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
+	verifier := func(context.Context) (verify.PayloadVerifier, error) {
+		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}
 	newApplier := func(pipeline *apply.Pipeline) *control.PlanApplier {
 		t.Helper()
@@ -51,7 +51,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	}
 	response := func(p model.Plan) *discoveryv1.DiscoveryResponse {
 		t.Helper()
-		p.Hash = p.ContentHash()
+		p.TopologyHash = catalog.ComputeTopologyHash(p)
 		resource, err := planwire.PackPlan(p)
 		if err != nil {
 			t.Fatal(err)
@@ -64,13 +64,13 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &discoveryv1.DiscoveryResponse{TypeUrl: typeURL, VersionInfo: p.Hash, Resources: []*discoveryv1.Resource{resource}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
+		return &discoveryv1.DiscoveryResponse{TypeUrl: typeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{resource}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	}
 	first := response(p)
 	if err := a.Full(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Loaded() || a.Current() != p.ContentHash() {
+	if !a.Loaded() || a.Current() != catalog.ComputeTopologyHash(p) {
 		t.Fatal("loaded-empty plan lost")
 	}
 	if got, err := st.InputRevision(); err != nil || got != 100 {

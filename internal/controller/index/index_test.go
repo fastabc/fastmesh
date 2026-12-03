@@ -3,7 +3,6 @@ package index
 import (
 	"context"
 	"encoding/json"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
 	"sync/atomic"
@@ -57,7 +56,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	// must see the whole revision, never an intermediate union of authorities.
 	replacement := object(t, model.BindGrantKind, "new", model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{ID: caller}})
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "new", Owner: owner, Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(time.Minute)}
-	data, err := json.Marshal(model.EndpointRecord{Endpoint: e})
+	data, err := json.Marshal(catalog.EndpointRecord{Endpoint: e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +85,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsOldSnapshot(t *testing.T)
 	if next.CanBind("api", owner.String()) || !next.CanBind("api", caller.String()) || !old.CanBind("api", owner.String()) {
 		t.Fatal("lease admission index mixed grant revisions")
 	}
-	p, err := catalog.Compile(nextCat, next.Revision, nodesession.Session{Tenant: "default", NodeID: "node", Workload: caller}, time.Now(), time.Minute)
+	p, err := catalog.Compile(nextCat, next.Revision, model.NodeIdentity{Tenant: "default", NodeID: "node", Workload: caller}, time.Now(), time.Minute)
 	if err != nil || len(p.Outbound) != 1 || len(p.Outbound[0].Endpoints) != 0 || len(p.Outbound[0].Owners) != 1 || p.Outbound[0].Owners[0] != caller {
 		t.Fatalf("new endpoint combined with revoked grant: %+v %v", p, err)
 	}

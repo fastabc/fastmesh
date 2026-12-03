@@ -7,6 +7,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -18,7 +19,7 @@ func fuzzPlan() model.Plan {
 		NotAfter: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 		Inbound: []model.InboundService{{Service: "orders", Port: model.ServicePort{Name: "http", Protocol: "http"},
 			RequiresL7: true, Allow: []model.InboundAllow{{Source: id, L7: &model.HTTPMatch{Method: "GET", Path: "/ok"}}}}}}
-	p.Hash = p.ContentHash()
+	p.TopologyHash = catalog.ComputeTopologyHash(p)
 	return p
 }
 
@@ -45,11 +46,11 @@ func FuzzDecodePlan(f *testing.F) {
 			if !p.InputValid() || !p.IsCurrent() {
 				t.Fatal("accepted invalid header")
 			}
-			resource := &discoveryv1.Resource{Name: p.NodeID + "-wrong", Version: p.Hash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}
+			resource := &discoveryv1.Resource{Name: p.NodeID + "-wrong", Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}
 			if _, err := DecodePlan(resource); err == nil {
 				t.Fatal("envelope name did not bind recipient")
 			}
-			resource.Name, resource.Version = p.NodeID, p.Hash+"-wrong"
+			resource.Name, resource.Version = p.NodeID, p.TopologyHash+"-wrong"
 			if _, err := DecodePlan(resource); err == nil {
 				t.Fatal("envelope version did not bind topology")
 			}

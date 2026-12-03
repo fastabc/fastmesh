@@ -22,8 +22,8 @@ type Bootstrap struct {
 	discoveryv1.UnimplementedBootstrapServer
 	Tokens              *enrollment.Manager
 	DevInsecure         bool
-	Region, TrustDomain string
-	CellLabel           string
+	Cell, TrustDomain   string
+	CellLabelKey        string
 	ControllerAddrs     []string
 	ControllerAddresses func() []string
 	Now                 func() time.Time
@@ -55,7 +55,7 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	label := s.CellLabel
+	label := s.CellLabelKey
 	if label == "" {
 		label = model.CellLabel
 	}
@@ -69,10 +69,10 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 		}
 		// A node belongs to the cell that enrolled it. Nothing else here knows
 		// where it is - the labels it reported are its own claim about itself -
-		// but the address it dialed to get here is a control plane in one region,
-		// and that is the answer. An unregioned control plane claims nothing.
-		if s.Region != "" {
-			node.ManagedLabels = map[string]string{label: s.Region}
+		// but the address it dialed to get here is a control plane in one cell,
+		// and that is the answer. An uncelled control plane claims nothing.
+		if s.Cell != "" {
+			node.ManagedLabels = map[string]string{label: s.Cell}
 		}
 		capabilities := slices.Clone(req.GetCapabilities())
 		if !slices.Contains(capabilities, model.PlanCapability) {
@@ -91,8 +91,8 @@ func (s *Bootstrap) Register(ctx context.Context, req *discoveryv1.RegisterReque
 		return nil, grpcerr.FromError(err)
 	}
 	// A retry on another cell must not redirect the already-enrolled Node to
-	// addresses that cannot serve its committed region binding.
-	if node.ManagedLabels[label] != s.Region {
+	// addresses that cannot serve its committed cell binding.
+	if node.ManagedLabels[label] != s.Cell {
 		return nil, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller region")
 	}
 	addrs := s.ControllerAddrs

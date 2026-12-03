@@ -92,7 +92,7 @@ func TestDevInsecureHonorsRequestedTenantAndRegion(t *testing.T) {
 	a := &admission.Admission{
 		Objects:     memory.New(),
 		DevInsecure: true,
-		Region:      "us-west",
+		Cell:        "us-west",
 	}
 	node, err := a.AuthorizeSession(context.Background(), "dev-node", "acme")
 	if err != nil {

@@ -15,24 +15,25 @@ import (
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 var ErrVerificationFailed = errors.New("verify: snapshot verification failed")
 
-// SnapshotVerifier verifies structured controller snapshot signatures.
-type SnapshotVerifier struct {
-	TrustDomain          spiffe.TrustDomain
+// PayloadVerifier verifies detached controller payload signatures.
+type PayloadVerifier struct {
+	TrustDomain          spiffeid.TrustDomain
 	Roots                *x509.CertPool
 	AllowedControllerIDs []string
 }
 
 // VerifyPayload checks a detached asymmetric signature against trusted roots
 // and allowed controller IDs. Callers supply a domain-separated payload.
-func (v SnapshotVerifier) VerifyPayload(ctx context.Context, payload []byte, sig snapshot.Signature) error {
+func (v PayloadVerifier) VerifyPayload(ctx context.Context, payload []byte, sig snapshot.Signature) error {
 	return v.verifyPayloadAt(ctx, payload, sig, time.Time{})
 }
 
-func (v SnapshotVerifier) verifyPayloadAt(ctx context.Context, payload []byte, sig snapshot.Signature, at time.Time) error {
+func (v PayloadVerifier) verifyPayloadAt(ctx context.Context, payload []byte, sig snapshot.Signature, at time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

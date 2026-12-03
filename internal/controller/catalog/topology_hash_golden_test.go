@@ -1,41 +1,41 @@
-package model
+package catalog
 
 import (
 	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 // TestPlanTopologyHashGolden freezes the canonical topology digest of a rich
-// Plan so later refactors (such as moving ComputeTopologyHash to catalog)
-// preserve bit-for-bit identical digests.
+// Plan so later refactors preserve bit-for-bit identical digests.
 func TestPlanTopologyHashGolden(t *testing.T) {
 	baseTime := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	p := Plan{
-		TypeURL:       PlanTypeURL,
+	p := model.Plan{
+		TypeURL:       model.PlanTypeURL,
 		Tenant:        "default",
 		Workload:      spiffeid.RequireFromString("spiffe://example.org/workload/payments"),
 		NodeID:        "node-1",
 		InputRevision: 42,
 		NotAfter:      baseTime.Add(5 * time.Minute),
-		Inbound: []InboundService{
+		Inbound: []model.InboundService{
 			{
 				Service:    "payments",
-				Port:       ServicePort{Name: "http", Number: 8080, Protocol: ProtocolHTTP},
+				Port:       model.ServicePort{Name: "http", Number: 8080, Protocol: model.ProtocolHTTP},
 				RequiresL7: true,
-				Allow: []InboundAllow{
+				Allow: []model.InboundAllow{
 					{
 						Source: spiffeid.RequireFromString("spiffe://example.org/workload/orders"),
-						L7: &HTTPMatch{
+						L7: &model.HTTPMatch{
 							Methods:    []string{"GET", "POST"},
 							PathPrefix: "/pay",
 						},
 					},
 					{
 						Source: spiffeid.RequireFromString("spiffe://example.org/workload/admin"),
-						L7: &HTTPMatch{
+						L7: &model.HTTPMatch{
 							Method: "GET",
 							Path:   "/healthz",
 						},
@@ -43,15 +43,15 @@ func TestPlanTopologyHashGolden(t *testing.T) {
 				},
 			},
 		},
-		Outbound: []OutboundService{
+		Outbound: []model.OutboundService{
 			{
 				Service: "ledger",
-				Port:    ServicePort{Name: "grpc", Number: 9090, Protocol: ProtocolGRPC},
+				Port:    model.ServicePort{Name: "grpc", Number: 9090, Protocol: model.ProtocolGRPC},
 				Owners: []spiffeid.ID{
 					spiffeid.RequireFromString("spiffe://example.org/workload/ledger-b"),
 					spiffeid.RequireFromString("spiffe://example.org/workload/ledger-a"),
 				},
-				Endpoints: []Endpoint{
+				Endpoints: []model.Endpoint{
 					{
 						Tenant:         "default",
 						Service:        "ledger",
@@ -81,7 +81,7 @@ func TestPlanTopologyHashGolden(t *testing.T) {
 		},
 	}
 
-	got := p.ContentHash()
+	got := ComputeTopologyHash(p)
 	const want = "sha256:a82361758653b436b9d9a037fe90012be56538aa01af5c845bae5ee1a3cc5397"
 	if got != want {
 		t.Fatalf("topology hash = %q, want %q", got, want)
@@ -94,7 +94,7 @@ func TestPlanTopologyHashGolden(t *testing.T) {
 	p.Outbound[0].Owners[0], p.Outbound[0].Owners[1] = p.Outbound[0].Owners[1], p.Outbound[0].Owners[0]
 	p.Outbound[0].Endpoints[0], p.Outbound[0].Endpoints[1] = p.Outbound[0].Endpoints[1], p.Outbound[0].Endpoints[0]
 	p.Inbound[0].Allow[0], p.Inbound[0].Allow[1] = p.Inbound[0].Allow[1], p.Inbound[0].Allow[0]
-	if reordered := p.ContentHash(); reordered != want {
+	if reordered := ComputeTopologyHash(p); reordered != want {
 		t.Fatalf("reordered topology hash = %q, want %q", reordered, want)
 	}
 }

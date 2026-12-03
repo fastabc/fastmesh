@@ -1,10 +1,6 @@
 package model
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"sort"
 	"time"
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -49,7 +45,7 @@ type Plan struct {
 	NotAfter        time.Time         `json:"not_after"`
 	Inbound         []InboundService  `json:"inbound"`
 	Outbound        []OutboundService `json:"outbound"`
-	Hash            string            `json:"hash"`
+	TopologyHash    string            `json:"topology_hash"`
 }
 
 func (p Plan) IsCurrent() bool { return p.TypeURL == PlanTypeURL }
@@ -57,7 +53,7 @@ func (p Plan) IsCurrent() bool { return p.TypeURL == PlanTypeURL }
 // InputValid validates local signed input. Topology hashes are opaque declarations
 // authenticated with the original body and must never be reconstructed.
 func (p Plan) InputValid() bool {
-	return p.EnvelopeValid() && p.IsCurrent() && p.Hash != ""
+	return p.EnvelopeValid() && p.IsCurrent() && p.TopologyHash != ""
 }
 
 // EnvelopeValid checks the authenticated plan header. Execution entries are
@@ -66,90 +62,77 @@ func (p Plan) EnvelopeValid() bool {
 	return ExactName(p.Tenant) && p.NodeID != "" && !p.Workload.IsZero() && p.InputRevision >= 0 && !p.NotAfter.IsZero()
 }
 
-func (p Plan) Valid() bool {
-	if !p.EnvelopeValid() {
+// ValidPort validates the service and port header of an inbound entry.
+func (in InboundService) ValidPort(tenant string) bool {
+	return (Service{
+		Tenant:     tenant,
+		Name:       in.Service,
+		Ports:      []ServicePort{in.Port},
+		RequiresL7: in.RequiresL7,
+	}).Validate() == nil
+}
+
+// ValidFor validates a single inbound allow rule for the given tenant and inbound service.
+func (a InboundAllow) ValidFor(tenant string, in InboundService) bool {
+	return (ServiceAccess{
+		Tenant:  tenant,
+		Service: in.Service,
+		Port:    in.Port.Name,
+		Source:  Principal{ID: a.Source},
+		L7:      a.L7,
+	}).Validate() == nil
+}
+
+// ValidFor validates an outbound service entry, its owners, and its endpoints.
+func (out OutboundService) ValidFor(tenant string) bool {
+	if (Service{
+		Tenant:     tenant,
+		Name:       out.Service,
+		Ports:      []ServicePort{out.Port},
+		RequiresL7: out.RequiresL7,
+	}).Validate() != nil {
 		return false
 	}
-	seen := map[string]bool{}
-	for _, in := range p.Inbound {
-		key := in.Service + "/" + in.Port.Name
-		if seen[key] || (Service{Tenant: p.Tenant, Name: in.Service, Ports: []ServicePort{in.Port}, RequiresL7: in.RequiresL7}).Validate() != nil {
+	for _, owner := range out.Owners {
+		if owner.IsZero() {
 			return false
-		}
-		seen[key] = true
-		for _, a := range in.Allow {
-			if (ServiceAccess{Tenant: p.Tenant, Service: in.Service, Port: in.Port.Name, Source: Principal{ID: a.Source}, L7: a.L7}).Validate() != nil {
-				return false
-			}
 		}
 	}
-	seen = map[string]bool{}
-	for _, out := range p.Outbound {
-		key := out.Service + "/" + out.Port.Name
-		if seen[key] || (Service{Tenant: p.Tenant, Name: out.Service, Ports: []ServicePort{out.Port}, RequiresL7: out.RequiresL7}).Validate() != nil {
+	instances := make(map[string]bool, len(out.Endpoints))
+	for _, e := range out.Endpoints {
+		instance := e.Owner.String() + "/" + e.InstanceID
+		if instances[instance] || e.Tenant != tenant || e.Service != out.Service || e.Port != out.Port.Name || e.Owner.IsZero() || !ExactName(e.InstanceID) || e.Generation == 0 || !(e.Ready || e.Serving) || !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() || e.Address.Addr().IsMulticast() || e.LeaseExpiresAt.IsZero() {
 			return false
 		}
-		seen[key] = true
-		for _, owner := range out.Owners {
-			if owner.IsZero() {
-				return false
-			}
-		}
-		instances := map[string]bool{}
-		for _, e := range out.Endpoints {
-			instance := e.Owner.String() + "/" + e.InstanceID
-			if instances[instance] || e.Tenant != p.Tenant || e.Service != out.Service || e.Port != out.Port.Name || e.Owner.IsZero() || !ExactName(e.InstanceID) || e.Generation == 0 || !(e.Ready || e.Serving) || !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() || e.Address.Addr().IsMulticast() || e.LeaseExpiresAt.IsZero() {
-				return false
-			}
-			instances[instance] = true
-		}
+		instances[instance] = true
 	}
 	return true
 }
 
-// ContentHash excludes deadlines and the input watermark. These still belong
-// to the signed payload. Renewing validity does not change runtime topology.
-func (p Plan) ContentHash() string {
-	p.Hash = ""
-	p.NotAfter = time.Time{}
-	p.InputRevision = 0
-	p.Inbound = append([]InboundService{}, p.Inbound...)
-	p.Outbound = append([]OutboundService{}, p.Outbound...)
-	for i := range p.Inbound {
-		p.Inbound[i].Allow = append([]InboundAllow{}, p.Inbound[i].Allow...)
-		sort.Slice(p.Inbound[i].Allow, func(a, b int) bool { return allowKey(p.Inbound[i].Allow[a]) < allowKey(p.Inbound[i].Allow[b]) })
+func (p Plan) Valid() bool {
+	if !p.EnvelopeValid() {
+		return false
 	}
-	for i := range p.Outbound {
-		p.Outbound[i].Owners = append([]spiffeid.ID(nil), p.Outbound[i].Owners...)
-		sort.Slice(p.Outbound[i].Owners, func(a, b int) bool { return p.Outbound[i].Owners[a].String() < p.Outbound[i].Owners[b].String() })
-		p.Outbound[i].Endpoints = append([]Endpoint{}, p.Outbound[i].Endpoints...)
-		for j := range p.Outbound[i].Endpoints {
-			p.Outbound[i].Endpoints[j].LeaseExpiresAt = time.Time{}
+	seen := make(map[string]bool, len(p.Inbound))
+	for _, in := range p.Inbound {
+		key := in.Service + "/" + in.Port.Name
+		if seen[key] || !in.ValidPort(p.Tenant) {
+			return false
 		}
-		sort.Slice(p.Outbound[i].Endpoints, func(a, b int) bool {
-			x, y := p.Outbound[i].Endpoints[a], p.Outbound[i].Endpoints[b]
-			return x.Owner.String()+"/"+x.InstanceID < y.Owner.String()+"/"+y.InstanceID
-		})
+		seen[key] = true
+		for _, a := range in.Allow {
+			if !a.ValidFor(p.Tenant, in) {
+				return false
+			}
+		}
 	}
-	sort.Slice(p.Inbound, func(i, j int) bool {
-		return p.Inbound[i].Service+"/"+p.Inbound[i].Port.Name < p.Inbound[j].Service+"/"+p.Inbound[j].Port.Name
-	})
-	sort.Slice(p.Outbound, func(i, j int) bool {
-		return p.Outbound[i].Service+"/"+p.Outbound[i].Port.Name < p.Outbound[j].Service+"/"+p.Outbound[j].Port.Name
-	})
-	data, _ := json.Marshal(p)
-	sum := sha256.Sum256(data)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func allowKey(a InboundAllow) string {
-	if a.L7 == nil {
-		return a.Source.String()
+	seen = make(map[string]bool, len(p.Outbound))
+	for _, out := range p.Outbound {
+		key := out.Service + "/" + out.Port.Name
+		if seen[key] || !out.ValidFor(p.Tenant) {
+			return false
+		}
+		seen[key] = true
 	}
-	key := a.Source.String() + "\n" + a.L7.Method + "\n" + a.L7.Path
-	if len(a.L7.Methods) > 0 || a.L7.PathPrefix != "" {
-		b, _ := json.Marshal(a.L7)
-		key += "\n" + string(b)
-	}
-	return key
+	return true
 }

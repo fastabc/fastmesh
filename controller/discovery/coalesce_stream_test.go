@@ -3,7 +3,7 @@ package discovery
 import (
 	"context"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/model"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -68,7 +68,7 @@ func checkCoalesceStream[Req, Resp any](t *testing.T, codec streamCodec[Req, Res
 		var revision atomic.Int64
 		s := New(Config{HeartbeatInterval: time.Hour, CoalesceWindow: 50 * time.Millisecond,
 			Authorize: func(context.Context, string, string) (Session, error) {
-				return Session{Principal: nodesession.Session{Tenant: "default", NodeID: "n"}, Node: &dv.Node{Id: "n"}}, nil
+				return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: "n"}, Node: &dv.Node{Id: "n"}}, nil
 			},
 			Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return changes, nil },
 			Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {

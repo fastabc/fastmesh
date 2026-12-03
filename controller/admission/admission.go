@@ -40,8 +40,8 @@ type Admission struct {
 	Objects         store.ObjectStore
 	ContactInterval time.Duration
 	DevInsecure     bool
-	Region          string
-	CellLabel       string
+	Cell            string
+	CellLabelKey    string
 }
 
 // AuthorizeSession binds discovery to the enrolled peer, never to a claimed
@@ -155,8 +155,8 @@ func (s *Admission) readDevNode(ctx context.Context, nodeID, requestedTenant str
 				tenant = model.DefaultTenant
 			}
 			var labels map[string]string
-			if s.Region != "" {
-				labels = map[string]string{s.cellLabel(): s.Region}
+			if s.Cell != "" {
+				labels = map[string]string{s.cellLabel(): s.Cell}
 			}
 			return model.Node{ID: nodeID, Tenant: tenant, ManagedLabels: labels, Intent: model.IntentActive}, nil
 		}
@@ -176,18 +176,18 @@ func (s *Admission) readDevNode(ctx context.Context, nodeID, requestedTenant str
 }
 
 func (s *Admission) verifyRegion(node model.Node) error {
-	nodeRegion := node.ManagedLabels[s.cellLabel()]
-	if nodeRegion != s.Region {
+	nodeCell := node.ManagedLabels[s.cellLabel()]
+	if nodeCell != s.Cell {
 		return status.Errorf(codes.FailedPrecondition,
-			"node %s belongs to region %q; this control plane is the cell for %q",
-			node.ID, nodeRegion, s.Region)
+			"node %s belongs to cell %q; this control plane is the cell for %q",
+			node.ID, nodeCell, s.Cell)
 	}
 	return nil
 }
 
 func (s *Admission) cellLabel() string {
-	if s.CellLabel != "" {
-		return s.CellLabel
+	if s.CellLabelKey != "" {
+		return s.CellLabelKey
 	}
 	return model.CellLabel
 }

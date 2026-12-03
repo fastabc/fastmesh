@@ -21,15 +21,6 @@ func DefaultTenant(name string) string {
 	return name
 }
 
-// DefaultTenantFilter preserves an empty wildcard filter and normalizes
-// non-empty tenant names.
-func DefaultTenantFilter(name string) string {
-	if name == "" {
-		return ""
-	}
-	return DefaultTenant(name)
-}
-
 // RequestNow returns req.Now in UTC, or the current UTC time when unset.
 func RequestNow(req store.LeaseRequest) time.Time {
 	if req.Now.IsZero() {

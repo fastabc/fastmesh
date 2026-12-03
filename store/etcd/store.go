@@ -268,7 +268,6 @@ func (s *Store) objectKey(key store.ObjectKey) string {
 }
 
 func (s *Store) objectListPrefix(tenantName, kind string) string {
-	tenantName = storeutil.DefaultTenantFilter(tenantName)
 	switch {
 	case tenantName != "" && kind != "":
 		return path.Join(s.prefix, "objects", escape(tenantName), escape(kind)) + "/"

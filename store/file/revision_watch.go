@@ -34,7 +34,7 @@ func (s *Store) WatchRevisions(ctx context.Context, tenant string, kinds ...stri
 	if s.revisionWatchers == nil {
 		s.revisionWatchers = make(map[uint64]revisionWatcher)
 	}
-	watcher := revisionWatcher{tenant: storeutil.DefaultTenantFilter(tenant), kinds: store.NewKindFilter(kinds), ch: ch, done: make(chan struct{})}
+	watcher := revisionWatcher{tenant: tenant, kinds: store.NewKindFilter(kinds), ch: ch, done: make(chan struct{})}
 	s.revisionWatchers[id] = watcher
 	s.mu.Unlock()
 	go func() {

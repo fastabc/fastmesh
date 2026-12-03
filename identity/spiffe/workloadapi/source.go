@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 var (
@@ -29,7 +30,7 @@ type Fetcher interface {
 // Source implements spiffe.Source from Workload API material.
 type Source struct {
 	Fetcher     Fetcher
-	TrustDomain spiffe.TrustDomain
+	TrustDomain spiffeid.TrustDomain
 }
 
 // GetSVID satisfies spiffe.Source.

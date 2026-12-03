@@ -11,12 +11,6 @@ func TestKeyAndTimeHelpers(t *testing.T) {
 	if got := NormalizeObjectKey(store.ObjectKey{Kind: "k", Name: "n"}); got.Tenant != store.DefaultTenant {
 		t.Fatalf("NormalizeObjectKey tenant = %q, want %q", got.Tenant, store.DefaultTenant)
 	}
-	if got := DefaultTenantFilter(""); got != "" {
-		t.Fatalf("DefaultTenantFilter empty = %q", got)
-	}
-	if got := DefaultTenantFilter("prod"); got != "prod" {
-		t.Fatalf("DefaultTenantFilter prod = %q", got)
-	}
 	fixed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.FixedZone("PST", -8*3600))
 	if got := RequestNow(store.LeaseRequest{Now: fixed}); !got.Equal(fixed) || got.Location() != time.UTC {
 		t.Fatalf("RequestNow = %v", got)

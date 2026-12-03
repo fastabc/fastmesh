@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,7 +27,7 @@ func TestCacheCanceledWaiterDoesNotCancelOtherWaiters(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	s := snapshots[0]
 	c := &Cache{Parallelism: 1}
-	recipient := nodesession.Session{Tenant: s.Tenant, NodeID: "warm", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "warm", Workload: f.owner}
 	if _, _, err := c.Resource(context.Background(), s, recipient, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +77,7 @@ func TestCacheAdmissionCancellationAndChurn(t *testing.T) {
 	c := &Cache{MaxEntries: 3, MaxPending: 1, Parallelism: 1}
 	call := func(ctx context.Context, tenant int, id string) error {
 		s := snapshots[tenant]
-		_, _, err := c.Resource(ctx, s, nodesession.Session{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
+		_, _, err := c.Resource(ctx, s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
 		return err
 	}
 	if err := call(context.Background(), 0, "warm"); err != nil {
@@ -129,7 +128,7 @@ func TestCacheTopologyByteBudget(t *testing.T) {
 	call := func(c *Cache, tenant int, id string) {
 		t.Helper()
 		s := snapshots[tenant]
-		if _, _, err := c.Resource(context.Background(), s, nodesession.Session{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
+		if _, _, err := c.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

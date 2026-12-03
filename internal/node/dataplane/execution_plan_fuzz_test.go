@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -12,7 +13,7 @@ import (
 
 func FuzzExecutablePlanFiltersDecodedPlans(f *testing.F) {
 	_, seed := runtimePlans(spiffeid.RequireFromString("spiffe://test/client"), spiffeid.RequireFromString("spiffe://test/server"))
-	seed.Hash = seed.ContentHash()
+	seed.TopologyHash = catalog.ComputeTopologyHash(seed)
 	v1, err := planwire.PackPlan(seed)
 	if err != nil {
 		f.Fatal(err)

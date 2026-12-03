@@ -27,7 +27,7 @@ func (s *Store) WatchObjects(ctx context.Context, tenantName string, kinds ...st
 		s.watchers = make(map[uint64]objectWatcher)
 	}
 	s.watchers[id] = objectWatcher{
-		tenant: storeutil.DefaultTenantFilter(tenantName),
+		tenant: tenantName,
 		kinds:  store.NewKindFilter(kinds),
 		ch:     ch,
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"slices"
 	"strconv"
 	"sync"
@@ -22,8 +21,8 @@ import (
 const defaultCoalesceWindow = 50 * time.Millisecond
 
 type Session struct {
-	Principal nodesession.Session
-	Node      *discoveryv1.Node
+	Identity model.NodeIdentity
+	Node     *discoveryv1.Node
 }
 type BuildRequest struct {
 	Session      Session
@@ -84,7 +83,7 @@ type Server struct {
 	applied  planObserver
 	mu       sync.Mutex
 	streams  int
-	nodes    map[nodesession.Session]int
+	nodes    map[model.NodeIdentity]int
 }
 
 func New(cfg Config) *Server {
@@ -106,7 +105,7 @@ func New(cfg Config) *Server {
 	if cfg.MaxStreamsPerNode <= 0 {
 		cfg.MaxStreamsPerNode = 4
 	}
-	s := &Server{cfg: cfg, nodes: make(map[nodesession.Session]int)}
+	s := &Server{cfg: cfg, nodes: make(map[model.NodeIdentity]int)}
 	s.observer, _ = cfg.Metrics.(StreamObserver)
 	s.applied, _ = cfg.Metrics.(planObserver)
 	return s
@@ -142,7 +141,7 @@ func (s *Server) authorize(ctx context.Context, id, tenant, typeURL string) (Ses
 	case model.PlanTypeURL:
 		capability = model.PlanCapability
 	}
-	if capability != "" && (session.Principal.Workload.IsZero() || !slices.Contains(session.Node.GetCapabilities(), capability)) {
+	if capability != "" && (session.Identity.Workload.IsZero() || !slices.Contains(session.Node.GetCapabilities(), capability)) {
 		return session, status.Error(codes.PermissionDenied, "node has not enrolled "+capability+" capability")
 	}
 	return session, nil
@@ -174,7 +173,7 @@ func (s *Server) FetchSnapshot(ctx context.Context, req *discoveryv1.FetchSnapsh
 	if err := built.sign(ctx); err != nil {
 		return nil, err
 	}
-	response := &discoveryv1.FetchSnapshotResponse{Tenant: session.Principal.Tenant, Revision: built.Revision, Snapshot: built.FetchPayload, SnapshotSignature: built.Signature, Node: session.Node, TypeUrl: typeURL}
+	response := &discoveryv1.FetchSnapshotResponse{Tenant: session.Identity.Tenant, Revision: built.Revision, Snapshot: built.FetchPayload, SnapshotSignature: built.Signature, Node: session.Node, TypeUrl: typeURL}
 	if typeURL == model.PlanTypeURL && proto.Size(response) > model.MaxPlanEnvelopeBytes {
 		return nil, status.Error(codes.ResourceExhausted, model.ErrPlanTooLarge.Error())
 	}

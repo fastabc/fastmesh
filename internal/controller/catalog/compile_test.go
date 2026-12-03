@@ -1,7 +1,6 @@
 package catalog_test
 
 import (
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net/netip"
 	"testing"
 	"time"
@@ -17,7 +16,7 @@ import (
 func TestCompileRecipientScopeAndCoherentRevocation(t *testing.T) {
 	s := memory.New()
 	publisher, req := seed(t, s)
-	consumer := nodesession.Session{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
+	consumer := model.NodeIdentity{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 	key := store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "orders-payments"}
 	put(t, s, key, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Source: model.Principal{ID: consumer.Workload}, Service: "payments", Port: "api"}})
 	m := endpoint.Manager{Objects: s, Viewer: s}
@@ -101,7 +100,7 @@ finished:
 func TestCompileLeaseRenewalAndRevokedBind(t *testing.T) {
 	s := memory.New()
 	publisher, req := seed(t, s)
-	consumer := nodesession.Session{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
+	consumer := model.NodeIdentity{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "allow"}, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Service: "payments", Source: model.Principal{ID: consumer.Workload}}})
 	now := time.Now().UTC()
 	m := endpoint.Manager{Objects: s, Viewer: s, TTL: time.Minute, Now: func() time.Time { return now }}
@@ -126,7 +125,7 @@ func TestCompileLeaseRenewalAndRevokedBind(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := compile()
-	if a.Hash != b.Hash || a.InputRevision >= b.InputRevision || !b.Outbound[0].Endpoints[0].LeaseExpiresAt.After(a.Outbound[0].Endpoints[0].LeaseExpiresAt) {
+	if a.TopologyHash != b.TopologyHash || a.InputRevision >= b.InputRevision || !b.Outbound[0].Endpoints[0].LeaseExpiresAt.After(a.Outbound[0].Endpoints[0].LeaseExpiresAt) {
 		t.Fatal("renewal lost deadline or changed topology")
 	}
 	if err := s.DeleteObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.BindGrantKind, Name: "payments"}); err != nil {

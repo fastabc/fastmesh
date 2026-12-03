@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -65,7 +66,7 @@ func (m *Manager) service(ctx context.Context, tenant, name string) (store.Objec
 	if err != nil {
 		return obj, record.Spec, err
 	}
-	if err = catalog.DecodeObject(obj.Data, &record); err != nil {
+	if err = json.Unmarshal(obj.Data, &record); err != nil {
 		return obj, record.Spec, err
 	}
 	if record.Spec.Validate() != nil || record.Spec.Tenant != tenant || record.Spec.Name != name {
@@ -85,6 +86,6 @@ func (m *Manager) allowed(ctx context.Context, tenant, service, workload string)
 	return c.CanBind(tenant, service, workload), nil
 }
 
-func (m *Manager) tombstone(nodeID string, e model.Endpoint, now time.Time) model.EndpointRecord {
-	return model.EndpointRecord{NodeID: nodeID, Endpoint: e, RemovedAt: now, RetainUntil: now.Add(2*m.ttl() + m.rpcDeadline())}
+func (m *Manager) tombstone(nodeID string, e model.Endpoint, now time.Time) catalog.EndpointRecord {
+	return catalog.EndpointRecord{NodeID: nodeID, Endpoint: e, RemovedAt: now, RetainUntil: now.Add(2*m.ttl() + m.rpcDeadline())}
 }

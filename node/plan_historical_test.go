@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"math/big"
@@ -79,7 +78,7 @@ func historicalIdentities(t *testing.T) (lifecycleIdentity, lifecycleIdentity, l
 func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, workload lifecycleIdentity) (*snapshot.Snapshot, *discoveryv1.DiscoveryResponse) {
 	t.Helper()
 	_, p := runtimePlans(controllerIDToID(workload), controllerIDToID(workload))
-	p.TypeURL, p.NodeID, p.Hash = model.PlanTypeURL, nodeID, "historical-topology"
+	p.TypeURL, p.NodeID, p.TopologyHash = model.PlanTypeURL, nodeID, "historical-topology"
 	p.NotAfter = time.Now().Add(time.Hour) // Even a future signed expiry cannot revive the expired signer.
 	body, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
@@ -92,7 +91,7 @@ func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, wo
 	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: expired.svid.ID.String(), CertChain: expired.svid.CertChain, Value: ed25519.Sign(expired.svid.Key.(ed25519.PrivateKey), payload)}
 	envelope := &snapshot.SignedMeshPlan{TypeURL: model.PlanTypeURL, Body: body, Signature: sig}
 	record := &snapshot.Snapshot{Tenant: p.Tenant, NodeID: nodeID, MeshPlan: &p, MeshPlanEnvelope: envelope}
-	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.Hash, Resources: []*discoveryv1.Resource{{Name: nodeID, Version: p.Hash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
+	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{{Name: nodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	return record, response
 }
 
@@ -154,9 +153,9 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				t.Fatal(err)
 			}
 			record, response := historicalRecord(t, expired, registration.NodeId, workload)
-			n.runtime.SetRecipient(nodesession.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
+			n.runtime.SetRecipient(model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
 			// The network receiver still rejects an expired signing credential.
-			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: nodesession.Session{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.SnapshotVerifier, error) { return n.verifier(ctx) }})
+			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.PayloadVerifier, error) { return n.verifier(ctx) }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +201,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = n.Close() })
-			if !dataplane.Fresh(n.runtime.CurrentPlan()) || n.runtime.CurrentPlan().Hash == record.MeshPlan.Hash || n.nodeID != registration.NodeId {
+			if !dataplane.Fresh(n.runtime.CurrentPlan()) || n.runtime.CurrentPlan().TopologyHash == record.MeshPlan.TopologyHash || n.nodeID != registration.NodeId {
 				t.Fatal("fresh ADS failed to replace historical recovery")
 			}
 			// Start owns a newly opened state/pipeline; inspect that pipeline.

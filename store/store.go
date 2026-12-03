@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/fastabc/fastmesh/store/key"
 )
 
 var (
@@ -30,8 +28,12 @@ var (
 	ErrAtomicCreateUnsupported = errors.New("store: atomic create unsupported")
 )
 
-// ObjectKey identifies one control-plane object.
-type ObjectKey = key.Key
+// ObjectKey identifies one control-plane object within a tenant and resource kind.
+type ObjectKey struct {
+	Tenant string
+	Kind   string
+	Name   string
+}
 
 // Object is an opaque stored control-plane object.
 type Object struct {

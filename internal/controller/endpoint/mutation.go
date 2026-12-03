@@ -4,17 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/nodesession"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/catalog"
-
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
 
-func (m *Manager) updateEndpoint(ctx context.Context, session nodesession.Session, service, instance string, change func(*model.EndpointRecord, model.Service, time.Time) error) (model.Endpoint, error) {
+func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity, service, instance string, change func(*catalog.EndpointRecord, model.Service, time.Time) error) (model.Endpoint, error) {
 	if !model.ExactName(session.Tenant) || !model.ExactName(service) || !model.ExactName(instance) || session.NodeID == "" || session.Workload.IsZero() {
 		return model.Endpoint{}, ErrDenied
 	}
@@ -41,7 +39,7 @@ func (m *Manager) updateEndpoint(ctx context.Context, session nodesession.Sessio
 		if err != nil && !missing {
 			return model.Endpoint{}, err
 		}
-		var record model.EndpointRecord
+		var record catalog.EndpointRecord
 		if !missing {
 			record, err = catalog.DecodeEndpoint(obj)
 			if err != nil {

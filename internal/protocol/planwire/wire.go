@@ -43,7 +43,7 @@ func FromPlan(p model.Plan) WirePlan {
 			Workload:      p.Workload,
 			InputRevision: p.InputRevision,
 			NotAfter:      p.NotAfter,
-			TopologyHash:  p.Hash,
+			TopologyHash:  p.TopologyHash,
 		},
 		Topology: Topology{
 			Inbound:  p.Inbound,
@@ -61,7 +61,7 @@ func (w WirePlan) Plan() model.Plan {
 		Workload:      w.Header.Workload,
 		InputRevision: w.Header.InputRevision,
 		NotAfter:      w.Header.NotAfter,
-		Hash:          w.Header.TopologyHash,
+		TopologyHash:  w.Header.TopologyHash,
 		Inbound:       w.Topology.Inbound,
 		Outbound:      w.Topology.Outbound,
 	}
@@ -102,7 +102,7 @@ func PackCachedBody(p model.Plan, topologyJSON []byte) ([]byte, error) {
 
 func PackPlan(p model.Plan) (*discoveryv1.Resource, error) {
 	p.TypeURL = model.PlanTypeURL
-	if !p.Valid() || p.Hash == "" {
+	if !p.Valid() || p.TopologyHash == "" {
 		return nil, model.ErrInvalid
 	}
 	body, err := json.Marshal(FromPlan(p))
@@ -112,7 +112,7 @@ func PackPlan(p model.Plan) (*discoveryv1.Resource, error) {
 	if len(body) > model.MaxPlanBodyBytes {
 		return nil, model.ErrPlanTooLarge
 	}
-	return &discoveryv1.Resource{Name: p.NodeID, Version: p.Hash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}, nil
+	return &discoveryv1.Resource{Name: p.NodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}, nil
 }
 
 // DecodePlanBody must only receive bytes already authenticated by the caller.
@@ -159,17 +159,14 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 			continue
 		}
 		seenInbound[ref] = true
-		headerCheck := p
-		headerCheck.Inbound = []model.InboundService{in}
-		headerCheck.Outbound = nil
-		if !headerCheck.Valid() {
+		if !in.ValidPort(p.Tenant) {
 			continue
 		}
 		var rawRules []json.RawMessage
 		if len(item.Allow) > 0 && json.Unmarshal(item.Allow, &rawRules) == nil {
 			filtered := make([]model.InboundAllow, 0, len(rawRules))
 			for _, rawAllow := range rawRules {
-				if rule, ok := decodeValidInboundAllow(p, in, rawAllow); ok {
+				if rule, ok := decodeValidInboundAllow(p.Tenant, in, rawAllow); ok {
 					filtered = append(filtered, rule)
 				}
 			}
@@ -191,17 +188,14 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 			continue
 		}
 		seenOutbound[ref] = true
-		single := p
-		single.Inbound = nil
-		single.Outbound = []model.OutboundService{out}
-		if single.Valid() {
+		if out.ValidFor(p.Tenant) {
 			p.Outbound = append(p.Outbound, out)
 		}
 	}
 	return p, nil
 }
 
-func decodeValidInboundAllow(base model.Plan, in model.InboundService, raw json.RawMessage) (model.InboundAllow, bool) {
+func decodeValidInboundAllow(tenant string, in model.InboundService, raw json.RawMessage) (model.InboundAllow, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return model.InboundAllow{}, false
@@ -226,15 +220,7 @@ func decodeValidInboundAllow(base model.Plan, in model.InboundService, raw json.
 	if json.Unmarshal(raw, &rule) != nil {
 		return model.InboundAllow{}, false
 	}
-	single := base
-	single.Inbound = []model.InboundService{{
-		Service:    in.Service,
-		Port:       in.Port,
-		RequiresL7: in.RequiresL7,
-		Allow:      []model.InboundAllow{rule},
-	}}
-	single.Outbound = nil
-	if !single.Valid() {
+	if !rule.ValidFor(tenant, in) {
 		return model.InboundAllow{}, false
 	}
 	return rule, true
@@ -248,7 +234,7 @@ func DecodePlan(r *discoveryv1.Resource) (model.Plan, error) {
 	if err != nil {
 		return p, err
 	}
-	if r.GetName() != p.NodeID || r.GetVersion() != p.Hash {
+	if r.GetName() != p.NodeID || r.GetVersion() != p.TopologyHash {
 		return p, model.ErrInvalid
 	}
 	return p, nil

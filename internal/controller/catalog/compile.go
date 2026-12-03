@@ -1,10 +1,10 @@
 package catalog
 
 import (
-	"github.com/fastabc/fastmesh/internal/nodesession"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"sort"
 	"time"
+
+	"github.com/fastabc/fastmesh/internal/storekeys"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -12,13 +12,13 @@ import (
 )
 
 // Compile projects an already decoded immutable tenant catalog.
-func Compile(c Catalog, revision int64, recipient nodesession.Session, now time.Time, validity time.Duration) (model.Plan, error) {
+func Compile(c Catalog, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration) (model.Plan, error) {
 	return CompileWithDeadlines(c, revision, recipient, now, validity, nil)
 }
 
 // CompileWithDeadlines projects an immutable tenant catalog while overriding
 // endpoint lease deadlines from an optional lightweight deadline view.
-func CompileWithDeadlines(c Catalog, revision int64, recipient nodesession.Session, now time.Time, validity time.Duration, deadline func(store.ObjectKey) (time.Time, bool)) (model.Plan, error) {
+func CompileWithDeadlines(c Catalog, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration, deadline func(store.ObjectKey) (time.Time, bool)) (model.Plan, error) {
 	p := model.Plan{TypeURL: model.PlanTypeURL, Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
 	if recipient.Workload.IsZero() || recipient.NodeID == "" || validity <= 0 {
 		return p, model.ErrInvalid
@@ -74,7 +74,7 @@ func CompileWithDeadlines(c Catalog, revision int64, recipient nodesession.Sessi
 	if !p.Valid() {
 		return p, model.ErrInvalid
 	}
-	p.Hash = p.ContentHash()
+	p.TopologyHash = ComputeTopologyHash(p)
 	return p, nil
 }
 

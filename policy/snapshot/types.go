@@ -6,8 +6,6 @@ import (
 	"github.com/fastabc/fastmesh/model"
 )
 
-const SchemaVersion = "1.0"
-
 // Revision identifies a desired runtime state produced by the controller.
 type Revision string
 

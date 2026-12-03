@@ -85,7 +85,7 @@ func TestStoredPlanVerificationOnlyRecoversExpiredLeaf(t *testing.T) {
 				t.Fatal(err)
 			}
 			sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: uri.String(), CertChain: append([][]byte{der}, intermediates...), Value: ed25519.Sign(key, payload)}
-			v := SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{uri.String()}}
+			v := PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{uri.String()}}
 			ctx := context.Background()
 			switch kind {
 			case "wrong-roots":

@@ -14,6 +14,7 @@ import (
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -145,7 +146,7 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 		}
 		var live []model.Endpoint
 		for _, obj := range objects {
-			var record model.EndpointRecord
+			var record catalog.EndpointRecord
 			if err := json.Unmarshal(obj.Data, &record); err != nil {
 				t.Fatal(err)
 			}

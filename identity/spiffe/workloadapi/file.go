@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 type fileStamp struct {
@@ -40,7 +41,7 @@ type FileSource struct {
 	CertPath    string
 	KeyPath     string
 	BundlePath  string
-	TrustDomain spiffe.TrustDomain
+	TrustDomain spiffeid.TrustDomain
 
 	mu          sync.RWMutex
 	valid       bool

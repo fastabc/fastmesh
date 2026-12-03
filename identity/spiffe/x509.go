@@ -21,7 +21,7 @@ var (
 
 // VerifyOptions controls X.509 SVID validation.
 type VerifyOptions struct {
-	TrustDomain TrustDomain
+	TrustDomain spiffeid.TrustDomain
 	Roots       *x509.CertPool
 	CurrentTime time.Time
 	// RequiredKeyUsages, when non-empty, requires the leaf chain to verify for

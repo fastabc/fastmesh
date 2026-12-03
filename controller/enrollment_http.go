@@ -86,7 +86,7 @@ func (c *Controller) CreateEnrollmentToken(ctx context.Context, req enrollment.M
 	if _, err := enrollmentWorkload(req.WorkloadID, svid, ids); err != nil {
 		return enrollment.CreateResponse{}, err
 	}
-	return c.enrollment.CreateManaged(ctx, req, c.cfg.Region)
+	return c.enrollment.CreateManaged(ctx, req, c.cfg.Cell)
 }
 
 // RevokeEnrollmentToken invalidates a token and prevents retrieval of a prior
@@ -204,7 +204,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A committed result remains bound to its original workload and cell.
-	if _, err := enrollmentWorkload(node.Workload.String(), svid, ids); err != nil || node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Region {
+	if _, err := enrollmentWorkload(node.Workload.String(), svid, ids); err != nil || node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
 		http.Error(w, "enrollment failed", http.StatusForbidden)
 		return
 	}
@@ -223,7 +223,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Request, csr *x509.CertificateRequest,
 	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error),
 ) (model.Node, [][]byte, error) {
-	return c.enrollment.RegisterManaged(ctx, req.Token, c.cfg.Region, csr, func(tok enrollment.Token, identity enrollment.ManagedIdentity) (model.Node, error) {
+	return c.enrollment.RegisterManaged(ctx, req.Token, c.cfg.Cell, csr, func(tok enrollment.Token, identity enrollment.ManagedIdentity) (model.Node, error) {
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return model.Node{}, err
@@ -243,8 +243,8 @@ func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Reque
 			Status: model.NodeStatus{JoinedAt: now, LastContact: now, ReportedCapabilities: capabilities,
 				ReportedLabels: req.Labels, AgentVersion: req.AgentVersion, Runtime: req.Runtime},
 		}
-		if c.cfg.Region != "" {
-			node.ManagedLabels = map[string]string{c.enrollmentCellLabel(): c.cfg.Region}
+		if c.cfg.Cell != "" {
+			node.ManagedLabels = map[string]string{c.enrollmentCellLabel(): c.cfg.Cell}
 		}
 		return node, nil
 	}, issue)
@@ -276,7 +276,7 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 	}
 	if node.ID != nodeID || node.Intent != model.IntentActive || node.Workload != id ||
 		node.EnrollmentKey != bootstrap.KeyID(leaf.RawSubjectPublicKeyInfo) ||
-		node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Region {
+		node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
 		return model.Node{}, nil, model.ErrDenied
 	}
 	chain, err = issue(ctx, node.Workload.String(), csr.PublicKey)
@@ -293,15 +293,15 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 	}
 	if current.ID != node.ID || current.Intent != model.IntentActive || current.Workload != node.Workload ||
 		current.Tenant != node.Tenant || current.EnrollmentKey != node.EnrollmentKey ||
-		current.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Region {
+		current.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
 		return model.Node{}, nil, model.ErrDenied
 	}
 	return current, chain, nil
 }
 
 func (c *Controller) enrollmentCellLabel() string {
-	if c.cfg.CellLabel == "" {
+	if c.cfg.CellLabelKey == "" {
 		return model.CellLabel
 	}
-	return c.cfg.CellLabel
+	return c.cfg.CellLabelKey
 }

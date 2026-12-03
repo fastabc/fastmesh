@@ -28,7 +28,7 @@ LeaseStore. Built-in backends are `store/memory`, `store/file` and `store/etcd`.
 The object backend must provide coherent View, complete revision watches, and
 atomic fenced object transactions for registration;
 use the shared store conformance helpers for custom backends. Run `Serve(ctx, listener)`.
-Use shared etcd for multiple Controllers and assign Region/CellLabel consistently.
+Use shared etcd for multiple Controllers and assign Cell/CellLabelKey consistently.
 Use the same backend for objects and leases. The etcd writer checks the leader lease
 in its write transaction, including when the object store is wrapped with `store.NewMetered`.
 Memory and file target a single Controller owner. Their generic single-object write

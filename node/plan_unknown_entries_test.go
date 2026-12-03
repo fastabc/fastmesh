@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"testing"
 	"time"
@@ -34,7 +34,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	malformed.Allow = []model.InboundAllow{{Source: controllerIDToID(controllerID), L7: &model.HTTPMatch{Path: "no-leading-slash"}}}
 	p.Inbound = append(p.Inbound, unknown, malformed)
 	p.Outbound = []model.OutboundService{{Service: "future", Port: unknown.Port}}
-	p.Hash = p.ContentHash()
+	p.TopologyHash = catalog.ComputeTopologyHash(p)
 	body, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
 		t.Fatal(err)
@@ -47,13 +47,13 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.Hash, Resources: []*discoveryv1.Resource{{Name: p.NodeID, Version: p.Hash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
+	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{{Name: p.NodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	st := fixture.OpenState(t, t.TempDir())
 	runtime := dataplane.New(identity, time.Second)
 	pipeline := apply.NewPipeline(apply.NewHolder(), st)
 	pipeline.AddCommitHook(runtime)
-	config := control.PlanApplierConfig{Recipient: nodesession.Session{Tenant: p.Tenant, NodeID: p.NodeID, Workload: p.Workload}, Pipeline: pipeline, HighWater: st.InputRevision, Verifier: func(context.Context) (verify.SnapshotVerifier, error) {
-		return verify.SnapshotVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
+	config := control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, Workload: p.Workload}, Pipeline: pipeline, HighWater: st.InputRevision, Verifier: func(context.Context) (verify.PayloadVerifier, error) {
+		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}}
 	applier, err := control.NewPlanApplier(config)
 	if err != nil {
@@ -72,7 +72,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	if !dataplane.AllowedInbound(serving, ServiceRef{Service: "payments", Port: "api"}, controllerIDToID(controllerID), false, nil) {
 		t.Fatal("valid sibling denied")
 	}
-	if len(pipeline.Snapshot().MeshPlan.Inbound) != 2 || pipeline.Snapshot().MeshPlan.Hash != p.Hash || string(pipeline.Snapshot().MeshPlanEnvelope.Body) != string(body) {
+	if len(pipeline.Snapshot().MeshPlan.Inbound) != 2 || pipeline.Snapshot().MeshPlan.TopologyHash != p.TopologyHash || string(pipeline.Snapshot().MeshPlanEnvelope.Body) != string(body) {
 		t.Fatal("signed journal envelope was altered or unknown protocol was not filtered")
 	}
 	restoredRuntime := dataplane.New(identity, time.Second)

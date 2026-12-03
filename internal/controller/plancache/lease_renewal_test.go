@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"math/rand/v2"
@@ -34,9 +33,9 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 	var cache Cache
 	var compiles int
 	record := func(time.Duration, error) { compiles++ }
-	sessions := make([]nodesession.Session, recipients)
+	sessions := make([]model.NodeIdentity, recipients)
 	for i := range sessions {
-		sessions[i] = nodesession.Session{Tenant: tenant, NodeID: fmt.Sprintf("node-%d", i), Workload: f.owner}
+		sessions[i] = model.NodeIdentity{Tenant: tenant, NodeID: fmt.Sprintf("node-%d", i), Workload: f.owner}
 	}
 
 	// Round 0: warm up cache for all recipients.
@@ -58,7 +57,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}
@@ -112,7 +111,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 	f, views := newCacheFixture(t, 1, 8)
 	tenant := views[0].Tenant
-	recipient := nodesession.Session{Tenant: tenant, NodeID: "node-prop", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: tenant, NodeID: "node-prop", Workload: f.owner}
 	var cache Cache
 	rng := rand.New(rand.NewPCG(42, 99))
 
@@ -142,7 +141,7 @@ func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 		if !bytes.Equal(res.Resource.Value, wantBody) {
 			t.Fatalf("step %d: wire body mismatch\ngot:  %s\nwant: %s", step, res.Resource.Value, wantBody)
 		}
-		if gotPlan.Hash != wantPlan.Hash || gotPlan.InputRevision != wantPlan.InputRevision {
+		if gotPlan.TopologyHash != wantPlan.TopologyHash || gotPlan.InputRevision != wantPlan.InputRevision {
 			t.Fatalf("step %d: plan metadata mismatch got=%+v want=%+v", step, gotPlan, wantPlan)
 		}
 	}
@@ -169,14 +168,14 @@ func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 			e.Serving = serving[idx]
 			e.Ready = serving[idx]
 			e.LeaseExpiresAt = deadlines[idx]
-			lastRev = f.put(tenant, model.EndpointKind, keyName, model.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, keyName, catalog.EndpointRecord{Endpoint: e})
 		case 2: // Serving state toggle (topology change)
 			serving[idx] = !serving[idx]
 			e := f.endpoint(tenant, svc)
 			e.Serving = serving[idx]
 			e.Ready = serving[idx]
 			e.LeaseExpiresAt = deadlines[idx]
-			lastRev = f.put(tenant, model.EndpointKind, keyName, model.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, keyName, catalog.EndpointRecord{Endpoint: e})
 		case 3: // ServiceAccess toggle (topology change)
 			accessKey := store.ObjectKey{Tenant: tenant, Kind: model.ServiceAccessKind, Name: svc}
 			if _, err := f.objects.GetObject(context.Background(), accessKey); err == nil {
@@ -199,7 +198,7 @@ func BenchmarkLeaseRenewal100Endpoints50Rounds(b *testing.B) {
 	)
 	f, views := newCacheFixture(b, 1, endpointsCount)
 	tenant := views[0].Tenant
-	recipient := nodesession.Session{Tenant: tenant, NodeID: "bench-node", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: tenant, NodeID: "bench-node", Workload: f.owner}
 
 	roundViews := make([]*index.TenantView, rounds)
 	for r := range rounds {
@@ -209,7 +208,7 @@ func BenchmarkLeaseRenewal100Endpoints50Rounds(b *testing.B) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}

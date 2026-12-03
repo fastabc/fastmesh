@@ -2,17 +2,29 @@ package catalog
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"log/slog"
 	"reflect"
 	"sort"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
+
+// EndpointRecord owns one instance's lease and generation fence. A tombstone
+// retains a generation fence until its retention expires.
+type EndpointRecord struct {
+	NodeID      string         `json:"node_id,omitempty"`
+	Endpoint    model.Endpoint `json:"endpoint"`
+	RemovedAt   time.Time      `json:"removed_at,omitempty"`
+	RetainUntil time.Time      `json:"retain_until,omitempty"`
+}
 
 func Ranges(tenant string) []store.Range {
 	return []store.Range{{Tenant: tenant, Kind: model.ServiceKind}, {Tenant: tenant, Kind: model.BindGrantKind}, {Tenant: tenant, Kind: model.ServiceAccessKind}, {Tenant: tenant, Kind: model.EndpointKind}, {Tenant: tenant, Kind: model.WorkloadGroupKind}}
@@ -73,7 +85,7 @@ func Decode(view store.View, tenant string) (Catalog, error) {
 				var record struct {
 					Spec model.Service `json:"spec"`
 				}
-				if err := DecodeObject(obj.Data, &record); err != nil {
+				if err := json.Unmarshal(obj.Data, &record); err != nil {
 					slog.Warn("catalog: ignoring malformed service", "key", obj.Key, "error", err)
 					continue
 				}
@@ -97,7 +109,7 @@ func Decode(view store.View, tenant string) (Catalog, error) {
 				var record struct {
 					Spec model.ServiceAccess `json:"spec"`
 				}
-				if err := DecodeObject(obj.Data, &record); err != nil {
+				if err := json.Unmarshal(obj.Data, &record); err != nil {
 					slog.Warn("catalog: ignoring malformed service access", "key", obj.Key, "error", err)
 					continue
 				}
@@ -175,7 +187,7 @@ func DecodeBindGrant(obj store.Object) (model.BindGrant, error) {
 	var record struct {
 		Spec model.BindGrant `json:"spec"`
 	}
-	if err := DecodeObject(obj.Data, &record); err != nil {
+	if err := json.Unmarshal(obj.Data, &record); err != nil {
 		return record.Spec, err
 	}
 	if obj.Key.Kind != model.BindGrantKind || record.Spec.Tenant != obj.Key.Tenant || record.Spec.Validate() != nil {
@@ -184,9 +196,9 @@ func DecodeBindGrant(obj store.Object) (model.BindGrant, error) {
 	return record.Spec, nil
 }
 
-func DecodeEndpoint(obj store.Object) (model.EndpointRecord, error) {
-	var record model.EndpointRecord
-	if err := DecodeObject(obj.Data, &record); err != nil {
+func DecodeEndpoint(obj store.Object) (EndpointRecord, error) {
+	var record EndpointRecord
+	if err := json.Unmarshal(obj.Data, &record); err != nil {
 		return record, err
 	}
 	e := record.Endpoint
@@ -245,7 +257,7 @@ func DecodeWorkloadGroup(obj store.Object) (model.WorkloadGroup, error) {
 	var r struct {
 		Spec model.WorkloadGroup `json:"spec"`
 	}
-	if err := DecodeObject(obj.Data, &r); err != nil {
+	if err := json.Unmarshal(obj.Data, &r); err != nil {
 		return r.Spec, err
 	}
 	if r.Spec.Tenant != obj.Key.Tenant || r.Spec.Name != obj.Key.Name || r.Spec.Validate() != nil {
@@ -266,4 +278,82 @@ func (c Catalog) matches(p model.Principal, workload string) bool {
 		}
 	}
 	return false
+}
+
+type canonicalPlanForHash struct {
+	TypeURL       string                  `json:"wire_type,omitempty"`
+	Tenant        string                  `json:"tenant"`
+	Workload      spiffeid.ID             `json:"workload"`
+	NodeID        string                  `json:"node_id"`
+	InputRevision int64                   `json:"input_revision"`
+	NotAfter      time.Time               `json:"not_after"`
+	Inbound       []model.InboundService  `json:"inbound"`
+	Outbound      []model.OutboundService `json:"outbound"`
+	Hash          string                  `json:"hash"`
+}
+
+// ComputeTopologyHash computes the canonical SHA-256 topology digest of p,
+// excluding deadlines, endpoint lease expirations, and the input watermark.
+func ComputeTopologyHash(p model.Plan) string {
+	c := canonicalPlanForHash{
+		TypeURL:  p.TypeURL,
+		Tenant:   p.Tenant,
+		Workload: p.Workload,
+		NodeID:   p.NodeID,
+		Inbound:  append([]model.InboundService(nil), p.Inbound...),
+		Outbound: append([]model.OutboundService(nil), p.Outbound...),
+	}
+	if p.Inbound != nil && len(p.Inbound) == 0 {
+		c.Inbound = []model.InboundService{}
+	}
+	if p.Outbound != nil && len(p.Outbound) == 0 {
+		c.Outbound = []model.OutboundService{}
+	}
+	for i := range c.Inbound {
+		c.Inbound[i].Allow = append([]model.InboundAllow(nil), c.Inbound[i].Allow...)
+		if p.Inbound[i].Allow != nil && len(p.Inbound[i].Allow) == 0 {
+			c.Inbound[i].Allow = []model.InboundAllow{}
+		}
+		sort.Slice(c.Inbound[i].Allow, func(a, b int) bool {
+			return allowKey(c.Inbound[i].Allow[a]) < allowKey(c.Inbound[i].Allow[b])
+		})
+	}
+	for i := range c.Outbound {
+		c.Outbound[i].Owners = append([]spiffeid.ID(nil), c.Outbound[i].Owners...)
+		sort.Slice(c.Outbound[i].Owners, func(a, b int) bool {
+			return c.Outbound[i].Owners[a].String() < c.Outbound[i].Owners[b].String()
+		})
+		c.Outbound[i].Endpoints = append([]model.Endpoint(nil), c.Outbound[i].Endpoints...)
+		if p.Outbound[i].Endpoints != nil && len(p.Outbound[i].Endpoints) == 0 {
+			c.Outbound[i].Endpoints = []model.Endpoint{}
+		}
+		for j := range c.Outbound[i].Endpoints {
+			c.Outbound[i].Endpoints[j].LeaseExpiresAt = time.Time{}
+		}
+		sort.Slice(c.Outbound[i].Endpoints, func(a, b int) bool {
+			x, y := c.Outbound[i].Endpoints[a], c.Outbound[i].Endpoints[b]
+			return x.Owner.String()+"/"+x.InstanceID < y.Owner.String()+"/"+y.InstanceID
+		})
+	}
+	sort.Slice(c.Inbound, func(i, j int) bool {
+		return c.Inbound[i].Service+"/"+c.Inbound[i].Port.Name < c.Inbound[j].Service+"/"+c.Inbound[j].Port.Name
+	})
+	sort.Slice(c.Outbound, func(i, j int) bool {
+		return c.Outbound[i].Service+"/"+c.Outbound[i].Port.Name < c.Outbound[j].Service+"/"+c.Outbound[j].Port.Name
+	})
+	data, _ := json.Marshal(c)
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func allowKey(a model.InboundAllow) string {
+	if a.L7 == nil {
+		return a.Source.String()
+	}
+	key := a.Source.String() + "\n" + a.L7.Method + "\n" + a.L7.Path
+	if len(a.L7.Methods) > 0 || a.L7.PathPrefix != "" {
+		b, _ := json.Marshal(a.L7)
+		key += "\n" + string(b)
+	}
+	return key
 }

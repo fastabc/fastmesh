@@ -37,7 +37,7 @@ func resource(p projection, view *index.TenantView, typeURL string, now time.Tim
 	if err != nil {
 		return nil, plan, err
 	}
-	return &discoveryv1.Resource{Name: plan.NodeID, Version: plan.Hash, Resource: &anypb.Any{TypeUrl: typeURL, Value: body}}, plan, nil
+	return &discoveryv1.Resource{Name: plan.NodeID, Version: plan.TopologyHash, Resource: &anypb.Any{TypeUrl: typeURL, Value: body}}, plan, nil
 }
 
 func refreshEndpointDeadlines(outbound []model.OutboundService, view *index.TenantView) ([]model.OutboundService, bool) {

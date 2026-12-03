@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
@@ -76,7 +77,7 @@ func (c *Controller) removeNodeEndpoints(ctx context.Context, n model.Node) erro
 		return err
 	}
 	for _, obj := range objects {
-		var r model.EndpointRecord
+		var r catalog.EndpointRecord
 		if json.Unmarshal(obj.Data, &r) != nil || r.NodeID != n.ID {
 			continue
 		}
@@ -103,7 +104,7 @@ func (c *Controller) deleteNodeEndpoint(ctx context.Context, key store.ObjectKey
 		if getErr != nil {
 			return getErr
 		}
-		var r model.EndpointRecord
+		var r catalog.EndpointRecord
 		if json.Unmarshal(latest.Data, &r) != nil || r.NodeID != nodeID {
 			return nil
 		}

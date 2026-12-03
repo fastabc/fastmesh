@@ -77,15 +77,6 @@ type Endpoint struct {
 	Generation     uint64         `json:"generation"`
 }
 
-// EndpointRecord owns one instance's lease and generation fence. A tombstone
-// retains a generation fence until its retention expires.
-type EndpointRecord struct {
-	NodeID      string    `json:"node_id,omitempty"`
-	Endpoint    Endpoint  `json:"endpoint"`
-	RemovedAt   time.Time `json:"removed_at,omitempty"`
-	RetainUntil time.Time `json:"retain_until,omitempty"`
-}
-
 func ExactName(s string) bool {
 	return s != "" && !strings.ContainsAny(s, "*? /\\\t\r\n")
 }

@@ -2,7 +2,7 @@ package discovery
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"net"
 	"testing"
 	"time"
@@ -27,7 +27,7 @@ func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
 		AckTimeout:        2 * time.Second,
 		Authorize: func(_ context.Context, id, _ string) (Session, error) {
 			return Session{
-				Principal: nodesession.Session{
+				Identity: model.NodeIdentity{
 					Tenant:   "default",
 					NodeID:   id,
 					Workload: spiffeid.RequireFromString("spiffe://test/orders"),
@@ -40,14 +40,14 @@ func TestTransientNACKRecoveredByHeartbeatForcePush(t *testing.T) {
 			p := model.Plan{
 				TypeURL:       model.PlanTypeURL,
 				Tenant:        "default",
-				NodeID:        r.Session.Principal.NodeID,
-				Workload:      r.Session.Principal.Workload,
+				NodeID:        r.Session.Identity.NodeID,
+				Workload:      r.Session.Identity.Workload,
 				InputRevision: 1,
 				NotAfter:      time.Now().Add(time.Minute),
 			}
-			p.Hash = p.ContentHash()
+			p.TopologyHash = catalog.ComputeTopologyHash(p)
 			res, err := planwire.PackPlan(p)
-			return Artifact{Revision: p.Hash, Resources: []*discoveryv1.Resource{res}}, err
+			return Artifact{Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{res}}, err
 		}),
 	})
 

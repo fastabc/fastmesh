@@ -8,12 +8,6 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-// ID is the standard SPIFFE workload identity.
-type ID = spiffeid.ID
-
-// TrustDomain is the standard SPIFFE trust domain.
-type TrustDomain = spiffeid.TrustDomain
-
 // SVID is the current workload credential material delivered by SPIRE.
 type SVID struct {
 	ID        spiffeid.ID

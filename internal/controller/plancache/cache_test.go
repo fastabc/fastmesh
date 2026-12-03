@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"net/netip"
@@ -40,7 +40,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	put(model.ServiceKind, "api", map[string]any{"spec": model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}}})
 	put(model.BindGrantKind, "grant", map[string]any{"spec": model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{ID: owner}}})
 	put(model.ServiceAccessKind, "access", map[string]any{"spec": model.ServiceAccess{Tenant: "default", Service: "api", Source: model.Principal{ID: owner}}})
-	endpoint := put(model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+	endpoint := put(model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
 	idx := index.New(s, s)
 	done := make(chan error, 1)
 	go func() { done <- idx.Run(ctx) }()
@@ -52,7 +52,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	var cache Cache
 	compiles := 0
 	record := func(time.Duration, error) { compiles++ }
-	recipient := nodesession.Session{Tenant: "default", NodeID: "node", Workload: owner}
+	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node", Workload: owner}
 	initial, plan, err := cache.Resource(context.Background(), snap, recipient, model.PlanTypeURL, now, time.Minute, record)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 		if err := json.Unmarshal(resource.Resource.Value, &renewed); err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(body.Topology, renewed.Topology) || !renewed.Header.NotAfter.After(body.Header.NotAfter) || p.Hash != plan.Hash || !p.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt) {
+		if !bytes.Equal(body.Topology, renewed.Topology) || !renewed.Header.NotAfter.After(body.Header.NotAfter) || p.TopologyHash != plan.TopologyHash || !p.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt) {
 			t.Fatal("heartbeat changed topology or extended unrenewed lease")
 		}
 	}
@@ -86,7 +86,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	// Actual lease renewal has a new revision and must refresh signed endpoint
 	// deadlines, even though its authorization/topology hash is unchanged.
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	endpoint.Data, _ = json.Marshal(model.EndpointRecord{Endpoint: e})
+	endpoint.Data, _ = json.Marshal(catalog.EndpointRecord{Endpoint: e})
 	saved, err := s.PutObject(ctx, endpoint)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if compiles != 1 || updated.Hash != plan.Hash || !updated.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt) || !plan.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt.Add(-time.Minute)) {
+	if compiles != 1 || updated.TopologyHash != plan.TopologyHash || !updated.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt) || !plan.Outbound[0].Endpoints[0].LeaseExpiresAt.Equal(e.LeaseExpiresAt.Add(-time.Minute)) {
 		t.Fatalf("renewal stale, recompiled (%d) or cached plan mutated", compiles)
 	}
 }

@@ -2,7 +2,6 @@ package dataplane
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,7 +16,7 @@ import (
 type ServiceRef = model.ServiceRef
 
 type Runtime struct {
-	recipient        nodesession.Session
+	recipient        model.NodeIdentity
 	observer         atomic.Pointer[Observer]
 	observedHash     string
 	identity         spiffe.Source
@@ -88,13 +87,13 @@ func (r *Runtime) SetStoredPlanVerifier(verify func(context.Context, *snapshot.S
 	r.verifyStoredPlan = verify
 }
 
-func (r *Runtime) SetRecipient(recipient nodesession.Session) {
+func (r *Runtime) SetRecipient(recipient model.NodeIdentity) {
 	r.mu.Lock()
 	r.recipient = recipient
 	r.mu.Unlock()
 }
 
-func (r *Runtime) Recipient() nodesession.Session {
+func (r *Runtime) Recipient() model.NodeIdentity {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.recipient

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -31,7 +32,7 @@ func TestDecodePlanBodyIsolatesUnknownL7RuleAndRejectsDuplicateServicePort(t *te
 			},
 		},
 	}
-	p.Hash = p.ContentHash()
+	p.TopologyHash = catalog.ComputeTopologyHash(p)
 
 	// Inject a second allow rule with an unknown future L7 field ("headers") on the same port.
 	rawWire, err := json.Marshal(planwire.FromPlan(p))
@@ -106,7 +107,7 @@ func TestDecodePlanBodyIsolatesMalformedAllowRuleJSONTypes(t *testing.T) {
 			},
 		},
 	}
-	base.Hash = base.ContentHash()
+	base.TopologyHash = catalog.ComputeTopologyHash(base)
 
 	cases := []struct {
 		name      string

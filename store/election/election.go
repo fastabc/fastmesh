@@ -14,22 +14,22 @@ import (
 // running against a store it is about to modify.
 const DefaultLeaseName = "controller"
 
-// LeaseNameFor is the lease a controller in region takes leadership on.
+// LeaseNameFor is the lease a controller in cell takes leadership on.
 //
-// Each region owns a separate controller lease:
-// two regions contending for one lease would elect a single leader across
-// them, rather than one independent leader per region.
+// Each cell owns a separate controller lease:
+// two cells contending for one lease would elect a single leader across
+// them, rather than one independent leader per cell.
 //
-// An empty region keeps DefaultLeaseName, and that is not cosmetic. A
+// An empty cell keeps DefaultLeaseName, and that is not cosmetic. A
 // deployment upgrading into this must not look leaderless to the offline
 // tooling that reads the lease, nor have two processes each believe they are
 // active while the changeover is half done.
-func LeaseNameFor(region string) string {
-	region = strings.TrimSpace(region)
-	if region == "" {
+func LeaseNameFor(cell string) string {
+	cell = strings.TrimSpace(cell)
+	if cell == "" {
 		return DefaultLeaseName
 	}
-	return DefaultLeaseName + "/" + region
+	return DefaultLeaseName + "/" + cell
 }
 
 const defaultTTL = 15 * time.Second

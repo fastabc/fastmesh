@@ -16,7 +16,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-func TestSnapshotVerifierAcceptsSVIDSignature(t *testing.T) {
+func TestPayloadVerifierAcceptsSVIDSignature(t *testing.T) {
 	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
 	sig := snapshot.Signature{
@@ -27,7 +27,7 @@ func TestSnapshotVerifierAcceptsSVIDSignature(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	verifier := SnapshotVerifier{
+	verifier := PayloadVerifier{
 		TrustDomain:          spiffeid.RequireTrustDomainFromString("example.org"),
 		Roots:                roots,
 		AllowedControllerIDs: []string{"spiffe://example.org/example/controller/a"},
@@ -37,26 +37,26 @@ func TestSnapshotVerifierAcceptsSVIDSignature(t *testing.T) {
 	}
 }
 
-func TestSnapshotVerifierRejectsTamperedSVIDPayload(t *testing.T) {
+func TestPayloadVerifierRejectsTamperedSVIDPayload(t *testing.T) {
 	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
 	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
 
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	err := (SnapshotVerifier{TrustDomain: spiffeid.RequireTrustDomainFromString("example.org"), Roots: roots}).VerifyPayload(context.Background(), []byte("DSSEv1 tampered"), sig)
+	err := (PayloadVerifier{TrustDomain: spiffeid.RequireTrustDomainFromString("example.org"), Roots: roots}).VerifyPayload(context.Background(), []byte("DSSEv1 tampered"), sig)
 	if !strings.Contains(errString(err), ErrVerificationFailed.Error()) {
 		t.Fatalf("VerifyPayload tampered err=%v want ErrVerificationFailed", err)
 	}
 }
 
-func TestSnapshotVerifierRejectsUntrustedController(t *testing.T) {
+func TestPayloadVerifierRejectsUntrustedController(t *testing.T) {
 	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
 	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
-	err := (SnapshotVerifier{
+	err := (PayloadVerifier{
 		TrustDomain:          spiffeid.RequireTrustDomainFromString("example.org"),
 		Roots:                roots,
 		AllowedControllerIDs: []string{"spiffe://example.org/example/controller/b"},
@@ -124,10 +124,10 @@ func errString(err error) string {
 	return err.Error()
 }
 
-func TestSnapshotVerifierRejectsDigestSignatures(t *testing.T) {
+func TestPayloadVerifierRejectsDigestSignatures(t *testing.T) {
 	payload := []byte("DSSEv1 test payload")
 	for _, algorithm := range []string{"", "sha256-content", "unknown"} {
-		if err := (SnapshotVerifier{}).VerifyPayload(context.Background(), payload, snapshot.Signature{Algorithm: algorithm, Value: []byte("digest")}); err == nil {
+		if err := (PayloadVerifier{}).VerifyPayload(context.Background(), payload, snapshot.Signature{Algorithm: algorithm, Value: []byte("digest")}); err == nil {
 			t.Fatalf("accepted %q", algorithm)
 		}
 	}

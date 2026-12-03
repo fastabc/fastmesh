@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net"
 	"strings"
 	"testing"
@@ -23,7 +22,7 @@ func TestOversizedEnvelopeRejectedOnAllEntrances(t *testing.T) {
 	payload := make([]byte, model.MaxPlanBodyBytes)
 	s := New(Config{DefaultTypeURL: model.PlanTypeURL,
 		Authorize: func(context.Context, string, string) (Session, error) {
-			return Session{Principal: nodesession.Session{Tenant: "default", NodeID: "node", Workload: spiffeid.RequireFromString("spiffe://test/app")}, Node: &dv.Node{Id: "node", Capabilities: []string{model.PlanCapability}}}, nil
+			return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: "node", Workload: spiffeid.RequireFromString("spiffe://test/app")}, Node: &dv.Node{Id: "node", Capabilities: []string{model.PlanCapability}}}, nil
 		},
 		Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
 		Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {

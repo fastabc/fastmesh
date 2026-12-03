@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"net/netip"
 	"testing"
 
@@ -16,7 +16,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, nodesession.Session) {
+func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, model.NodeIdentity) {
 	t.Helper()
 	ctx := context.Background()
 	s := memory.New()
@@ -25,7 +25,7 @@ func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, nodese
 	// the controller's concurrent election/index lifecycle.
 	c := &Controller{objects: s}
 	owner := spiffeid.RequireFromString("spiffe://test/payments")
-	session := nodesession.Session{Tenant: "acme", NodeID: "payments", Workload: owner}
+	session := model.NodeIdentity{Tenant: "acme", NodeID: "payments", Workload: owner}
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 	if err != nil || len(objects) != 1 {
 		t.Fatalf("cascade left endpoints=%d err=%v", len(objects), err)
 	}
-	var remaining model.EndpointRecord
+	var remaining catalog.EndpointRecord
 	if err := json.Unmarshal(objects[0].Data, &remaining); err != nil {
 		t.Fatal(err)
 	}

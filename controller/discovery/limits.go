@@ -3,10 +3,11 @@ package discovery
 import (
 	"context"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"time"
+
+	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"time"
 )
 
 // Returning from the RPC cancels the underlying gRPC Recv. The buffered result
@@ -55,7 +56,7 @@ func (s *Server) reserveStream() (func(), error) {
 	return func() { s.mu.Lock(); s.streams--; s.mu.Unlock() }, nil
 }
 
-func (s *Server) reserveNode(node nodesession.Session) (func(), error) {
+func (s *Server) reserveNode(node model.NodeIdentity) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.nodes[node] >= s.cfg.MaxStreamsPerNode {

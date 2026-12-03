@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net"
 	"os"
 	"path/filepath"
@@ -60,7 +59,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 		LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour,
 	}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond, Metrics: metrics,
 		Authorize: func(_ context.Context, id, _ string) (discovery.Session, error) {
-			return discovery.Session{Principal: nodesession.Session{Tenant: streamTenants[id], NodeID: id, Workload: controllerIDToID(identity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
+			return discovery.Session{Identity: model.NodeIdentity{Tenant: streamTenants[id], NodeID: id, Workload: controllerIDToID(identity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
 		}}))
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +112,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 		if err := n.state.SaveNodeID(id); err != nil {
 			t.Fatal(err)
 		}
-		n.runtime.SetRecipient(nodesession.Session{Tenant: name, NodeID: id, Workload: controllerIDToID(identity)})
+		n.runtime.SetRecipient(model.NodeIdentity{Tenant: name, NodeID: id, Workload: controllerIDToID(identity)})
 		a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: openLoadApplier{n.pipeline, metrics}, HighWater: n.state.InputRevision, Verifier: n.verifier})
 		if err != nil {
 			t.Fatal(err)

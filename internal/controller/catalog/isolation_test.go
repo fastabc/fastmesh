@@ -1,7 +1,6 @@
 package catalog_test
 
 import (
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"net/netip"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func TestCompileIsolatesUnknownFieldsAndInvalidObjects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := memory.New()
 			publisher, _ := seed(t, s)
-			consumer := nodesession.Session{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
+			consumer := model.NodeIdentity{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 			put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: "allow"}, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Service: "payments", Source: model.Principal{ID: consumer.Workload}}})
 			name := "bad"
 			if tc.name == "unknown-service-field" || tc.name == "unknown-bind-field" {
@@ -42,7 +41,7 @@ func TestCompileIsolatesUnknownFieldsAndInvalidObjects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, recipient := range []nodesession.Session{consumer, publisher} {
+			for _, recipient := range []model.NodeIdentity{consumer, publisher} {
 				p, err := compilePlan(v, recipient, time.Now(), time.Minute)
 				if err != nil {
 					t.Fatalf("unrelated object stopped tenant compilation: %v", err)
@@ -76,7 +75,7 @@ func TestCompileIgnoresInlineEndpointStatus(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := memory.New()
 			publisher, _ := seed(t, s)
-			consumer := nodesession.Session{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
+			consumer := model.NodeIdentity{Tenant: "acme", NodeID: "node-orders", Workload: spiffeid.RequireFromString("spiffe://test/orders")}
 			for _, service := range []string{"payments", "bad"} {
 				put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceAccessKind, Name: service}, map[string]any{"spec": model.ServiceAccess{Tenant: "acme", Service: service, Source: model.Principal{ID: consumer.Workload}}})
 			}

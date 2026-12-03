@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"sync"
 	"time"
 
@@ -20,9 +19,9 @@ import (
 // transactional pipeline. Verifier should read current identity roots on each
 // call; HighWater reads the durable journal watermark, including after restart.
 type PlanApplierConfig struct {
-	Recipient nodesession.Session
+	Recipient model.NodeIdentity
 	Pipeline  apply.Applier
-	Verifier  func(context.Context) (verify.SnapshotVerifier, error)
+	Verifier  func(context.Context) (verify.PayloadVerifier, error)
 	HighWater func() (int64, error)
 }
 
@@ -52,7 +51,7 @@ func (a *PlanApplier) Current() string {
 	if s == nil || s.MeshPlan == nil {
 		return ""
 	}
-	return s.MeshPlan.Hash
+	return s.MeshPlan.TopologyHash
 }
 
 func (a *PlanApplier) Full(ctx context.Context, r *discoveryv1.DiscoveryResponse) error {
@@ -96,7 +95,7 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	if err := verify.PlanRecipient(p, a.cfg.Recipient, highWater, time.Now()); err != nil {
 		return err
 	}
-	if revision != p.Hash {
+	if revision != p.TopologyHash {
 		return errors.New("mesh: envelope revision mismatch")
 	}
 	sig.Value = append([]byte(nil), sig.Value...)
@@ -108,7 +107,7 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	envelope := &snapshot.SignedMeshPlan{TypeURL: typeURL, Body: append([]byte(nil), body...), Signature: sig}
 	if current != nil && current.MeshPlan != nil {
 		old := current.MeshPlan
-		if old.RestoreNotAfter.IsZero() && p.TypeURL == old.TypeURL && p.InputRevision == old.InputRevision && p.Hash == old.Hash && !p.NotAfter.After(old.NotAfter) {
+		if old.RestoreNotAfter.IsZero() && p.TypeURL == old.TypeURL && p.InputRevision == old.InputRevision && p.TopologyHash == old.TopologyHash && !p.NotAfter.After(old.NotAfter) {
 			// ACK a verified duplicate without extending its signed deadline.
 			return nil
 		}
@@ -116,12 +115,12 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	// Composition stays local: the host resources retain their wire hash.
 	// Every accepted deadline/watermark update passes the durable pipeline;
 	// its projection can renew deadlines without rebuilding unchanged topology.
-	next := snapshot.Snapshot{Tenant: p.Tenant, NodeID: p.NodeID, Revision: snapshot.Revision(p.Hash)}
+	next := snapshot.Snapshot{Tenant: p.Tenant, NodeID: p.NodeID, Revision: snapshot.Revision(p.TopologyHash)}
 	if current != nil {
 		next = *current
 		next.Tenant = p.Tenant
 		next.NodeID = p.NodeID
-		next.Revision = snapshot.Revision(p.Hash)
+		next.Revision = snapshot.Revision(p.TopologyHash)
 	}
 	next.MeshPlan = &p
 	next.MeshPlanEnvelope = envelope

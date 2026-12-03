@@ -10,6 +10,12 @@ var ErrViewUnsupported = errors.New("store: coherent view unsupported")
 // Range selects a tenant and kind. An empty field selects all values.
 type Range struct{ Tenant, Kind string }
 
+// Matches reports whether k falls within the range.
+func (r Range) Matches(k ObjectKey) bool {
+	return (r.Tenant == "" || r.Tenant == k.Tenant) &&
+		(r.Kind == "" || r.Kind == k.Kind)
+}
+
 // View owns copies of objects read at one backend revision. Revision orders
 // views across controller restarts sharing the same persistent backend.
 type View struct {

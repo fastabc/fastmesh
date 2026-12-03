@@ -25,8 +25,8 @@ func (r *Runtime) Applied(p *model.Plan) {
 		return
 	}
 	r.mu.Lock()
-	changed := r.observedHash != p.Hash
-	r.observedHash = p.Hash
+	changed := r.observedHash != p.TopologyHash
+	r.observedHash = p.TopologyHash
 	r.mu.Unlock()
 	observer.PlanApplied(p.InputRevision, p.NotAfter, changed)
 }

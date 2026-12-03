@@ -12,10 +12,4 @@ func TestPlanLoadedEmptyAndDeadlineHash(t *testing.T) {
 	if !p.Valid() {
 		t.Fatal("loaded empty plan invalid")
 	}
-	hash := p.ContentHash()
-	p.NotAfter = p.NotAfter.Add(time.Minute)
-	p.InputRevision++
-	if p.ContentHash() != hash {
-		t.Fatal("deadline-only change rebuilt content")
-	}
 }

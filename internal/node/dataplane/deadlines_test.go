@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -18,7 +19,7 @@ func TestExecutionDeadlinesPreserveSignedInputAndUnrenewedLeases(t *testing.T) {
 	p, inbound := runtimePlans(client, server)
 	p.NotAfter = p.NotAfter.UTC() // Wire times never carry a monotonic component.
 	p.Outbound = []model.OutboundService{{Service: "payments", Port: inbound.Inbound[0].Port, Endpoints: []model.Endpoint{{Tenant: "default", Service: "payments", Port: "api", InstanceID: "one", Owner: server, Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true, Serving: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Minute).UTC()}}}}
-	p.Hash = p.ContentHash()
+	p.TopologyHash = catalog.ComputeTopologyHash(p)
 	before, err := json.Marshal(p)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +42,7 @@ func TestExecutionDeadlinesPreserveSignedInputAndUnrenewedLeases(t *testing.T) {
 		t.Fatal("wire deadlines were not anchored to the monotonic clock")
 	}
 	after, _ := json.Marshal(p)
-	if string(before) != string(after) || !first.NotAfter.Equal(p.NotAfter) || first.ContentHash() != p.Hash {
+	if string(before) != string(after) || !first.NotAfter.Equal(p.NotAfter) || catalog.ComputeTopologyHash(*first) != p.TopologyHash {
 		t.Fatal("anchoring changed the signed input or content hash")
 	}
 	applyPlan(&p)

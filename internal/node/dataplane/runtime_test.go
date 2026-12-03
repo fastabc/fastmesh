@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/breaker"
 	"github.com/fastabc/fastmesh/policy/apply"
@@ -40,7 +41,7 @@ func installPlan(t *testing.T, r *Runtime, p model.Plan) {
 			}
 		}
 	}
-	p.Hash = p.ContentHash()
+	p.TopologyHash = catalog.ComputeTopologyHash(p)
 	pipeline := apply.NewPipeline(apply.NewHolder(), nil)
 	pipeline.AddCommitHook(r)
 	if err := pipeline.Apply(context.Background(), &snapshot.Snapshot{MeshPlan: &p}); err != nil {

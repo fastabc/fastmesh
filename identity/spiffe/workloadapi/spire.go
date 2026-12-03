@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	gospiffex509bundle "github.com/spiffe/go-spiffe/v2/bundle/x509bundle"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	gospiffeworkloadapi "github.com/spiffe/go-spiffe/v2/workloadapi"
 	"sync"
 )
@@ -14,7 +15,7 @@ type SPIRESource struct {
 	source *gospiffeworkloadapi.X509Source
 
 	Addr        string
-	TrustDomain spiffe.TrustDomain
+	TrustDomain spiffeid.TrustDomain
 }
 
 // Start waits for initial credentials. ctx bounds initialization only; the

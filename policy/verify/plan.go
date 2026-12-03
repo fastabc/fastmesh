@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 )
@@ -29,7 +28,7 @@ func PlanBodySigningPayload(typeURL string, body []byte) ([]byte, error) {
 }
 
 // PlanBody must precede any decoding of a plan body, including recovery.
-func PlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Signature, verifier SnapshotVerifier) error {
+func PlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Signature, verifier PayloadVerifier) error {
 	if len(verifier.AllowedControllerIDs) == 0 {
 		return fmt.Errorf("%w: missing controller allowlist", ErrVerificationFailed)
 	}
@@ -44,7 +43,7 @@ func PlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Sig
 // expired. A nonzero deadline must bound the recovered serving copy; it never
 // grants validity to network input. Every non-leaf certificate remains subject
 // to current validity, including roots selected by chain verification.
-func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Signature, verifier SnapshotVerifier) (time.Time, error) {
+func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Signature, verifier PayloadVerifier) (time.Time, error) {
 	err := PlanBody(ctx, typeURL, body, sig, verifier)
 	if err == nil {
 		return time.Time{}, nil
@@ -107,8 +106,8 @@ func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapsh
 }
 
 // PlanRecipient validates the authenticated header after raw verification.
-func PlanRecipient(p model.Plan, recipient nodesession.Session, highWater int64, now time.Time) error {
-	if !p.EnvelopeValid() || p.Hash == "" {
+func PlanRecipient(p model.Plan, recipient model.NodeIdentity, highWater int64, now time.Time) error {
+	if !p.EnvelopeValid() || p.TopologyHash == "" {
 		return fmt.Errorf("%w: invalid plan header", ErrVerificationFailed)
 	}
 	if p.Tenant != recipient.Tenant || p.NodeID != recipient.NodeID || p.Workload != recipient.Workload {

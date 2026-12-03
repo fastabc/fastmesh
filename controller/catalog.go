@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/fastabc/fastmesh/controller/enrollment"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
@@ -73,7 +74,7 @@ func belongsToService(obj store.Object, tenant, service string) bool {
 	if obj.Key.Tenant != tenant {
 		return false
 	}
-	var record model.EndpointRecord
+	var record catalog.EndpointRecord
 	return json.Unmarshal(obj.Data, &record) == nil && record.Endpoint.Service == service
 }
 

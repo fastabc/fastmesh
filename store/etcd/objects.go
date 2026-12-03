@@ -31,13 +31,14 @@ func (s *Store) ListObjects(ctx context.Context, tenantName, kind string) ([]sto
 	if err != nil {
 		return nil, err
 	}
+	scope := store.Range{Tenant: tenantName, Kind: kind}
 	out := make([]store.Object, 0, len(resp.Kvs))
 	for _, kv := range resp.Kvs {
 		obj, err := decodeObjectKV(kv)
 		if err != nil {
 			return nil, err
 		}
-		if !objectMatches(obj, storeutil.DefaultTenantFilter(tenantName), store.NewKindFilter([]string{kind})) {
+		if !scope.Matches(obj.Key) {
 			continue
 		}
 		out = append(out, obj)

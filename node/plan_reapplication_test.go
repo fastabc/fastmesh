@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
 	"github.com/fastabc/fastmesh/policy/apply"
@@ -36,12 +35,12 @@ func TestAuthenticatedStoredPlanReapplicationPreservesPointer(t *testing.T) {
 	if p != record.MeshPlan {
 		t.Fatal("verified equal execution input replaced its pointer")
 	}
-	record.MeshPlan.Hash = "tampered parsed state"
+	record.MeshPlan.TopologyHash = "tampered parsed state"
 	p, err = n.verifyStoredPlan(ctx, record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p == record.MeshPlan || p.Hash != "historical-topology" {
+	if p == record.MeshPlan || p.TopologyHash != "historical-topology" {
 		t.Fatal("parsed tampering bypassed raw reconstruction")
 	}
 	record.MeshPlan = p
@@ -80,7 +79,7 @@ func TestLivePlanApplierSkipsDuplicateVerifyWhileColdRestoreVerifies(t *testing.
 	if err := n.state.SaveNodeID(record.NodeID); err != nil {
 		t.Fatal(err)
 	}
-	recipient := nodesession.Session{Tenant: record.Tenant, NodeID: record.NodeID, Workload: identity.svid.ID}
+	recipient := model.NodeIdentity{Tenant: record.Tenant, NodeID: record.NodeID, Workload: identity.svid.ID}
 	n.runtime.SetRecipient(recipient)
 
 	var storedVerifyCalls atomic.Int32

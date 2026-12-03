@@ -13,6 +13,7 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -155,7 +156,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 		Serving:        true,
 		LeaseExpiresAt: deadline,
 	}
-	epBytes, _ := json.Marshal(model.EndpointRecord{NodeID: "node-1", Endpoint: ep})
+	epBytes, _ := json.Marshal(catalog.EndpointRecord{NodeID: "node-1", Endpoint: ep})
 	saved, err := backing.PutObject(ctx, store.Object{
 		Key:  storekeys.Endpoint(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID),
 		Data: epBytes,
@@ -179,7 +180,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rec model.EndpointRecord
+	var rec catalog.EndpointRecord
 	if err := json.Unmarshal(after.Data, &rec); err != nil {
 		t.Fatal(err)
 	}

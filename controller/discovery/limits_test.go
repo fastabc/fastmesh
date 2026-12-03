@@ -2,7 +2,7 @@ package discovery
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/model"
 	"net"
 	"testing"
 	"time"
@@ -22,7 +22,7 @@ func boundedServer(t *testing.T, cfg Config) (*Server, discoveryv1.DiscoveryClie
 	cfg.DefaultTypeURL = "test"
 	cfg.HeartbeatInterval = time.Hour
 	cfg.Authorize = func(_ context.Context, id, _ string) (Session, error) {
-		return Session{Principal: nodesession.Session{Tenant: "default", NodeID: id}, Node: &discoveryv1.Node{Id: id}}, nil
+		return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id}, Node: &discoveryv1.Node{Id: id}}, nil
 	}
 	cfg.Watch = func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil }
 	if cfg.Builder == nil {

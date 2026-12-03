@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/nodesession"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
@@ -44,7 +43,7 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 	}
 	observed := n.Status
 	capabilities := observed.ReportedCapabilities
-	return discovery.Session{Principal: nodesession.Session{Tenant: n.Tenant, NodeID: n.ID, Workload: n.Workload}, Node: &discoveryv1.Node{Id: n.ID, SpiffeId: n.Workload.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
+	return discovery.Session{Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, Workload: n.Workload}, Node: &discoveryv1.Node{Id: n.ID, SpiffeId: n.Workload.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
 }
 
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {
@@ -54,7 +53,7 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 		}
 		return c.cfg.discovery.Builder.Build(ctx, r)
 	}
-	captured, err := c.index.TenantView(ctx, r.Session.Principal.Tenant)
+	captured, err := c.index.TenantView(ctx, r.Session.Identity.Tenant)
 	if err != nil {
 		return discovery.Artifact{}, err
 	}
@@ -62,14 +61,14 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 	if c.compileObserver != nil {
 		recorder = c.compileObserver.RecordPlanCompile
 	}
-	resource, p, err := c.plans.Resource(ctx, captured, r.Session.Principal, r.TypeURL, time.Now(), c.cfg.PlanValidity, recorder)
+	resource, p, err := c.plans.Resource(ctx, captured, r.Session.Identity, r.TypeURL, time.Now(), c.cfg.PlanValidity, recorder)
 	if errors.Is(err, plancache.ErrCapacity) || errors.Is(err, model.ErrPlanTooLarge) {
 		return discovery.Artifact{}, status.Error(codes.ResourceExhausted, err.Error())
 	}
 	if err != nil {
 		return discovery.Artifact{}, err
 	}
-	return discovery.Artifact{InputRevision: p.InputRevision, Revision: p.Hash, Resources: []*discoveryv1.Resource{resource}, FetchPayload: resource.Resource.Value, Sign: func(ctx context.Context) (*discoveryv1.SnapshotSignature, error) {
+	return discovery.Artifact{InputRevision: p.InputRevision, Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{resource}, FetchPayload: resource.Resource.Value, Sign: func(ctx context.Context) (*discoveryv1.SnapshotSignature, error) {
 		payload, err := verify.PlanBodySigningPayload(r.TypeURL, resource.Resource.Value)
 		if err != nil {
 			return nil, err
@@ -93,5 +92,5 @@ func (c *Controller) watch(ctx context.Context, session discovery.Session, typeU
 		}
 		return c.cfg.discovery.Watch(ctx, session, typeURL)
 	}
-	return c.index.Subscribe(ctx, session.Principal.Tenant)
+	return c.index.Subscribe(ctx, session.Identity.Tenant)
 }

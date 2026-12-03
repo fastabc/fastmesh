@@ -2,7 +2,7 @@ package discovery
 
 import (
 	"context"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/model"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -32,7 +32,7 @@ func TestStreamsSkipUnchangedRevisionAndRenewOnHeartbeat(t *testing.T) {
 				}
 				s := New(Config{HeartbeatInterval: interval, CoalesceWindow: time.Millisecond,
 					Authorize: func(_ context.Context, id, _ string) (Session, error) {
-						return Session{Principal: nodesession.Session{Tenant: "default", NodeID: id}, Node: &discoveryv1.Node{Id: id}}, nil
+						return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id}, Node: &discoveryv1.Node{Id: id}}, nil
 					},
 					Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return changes, nil },
 					Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {

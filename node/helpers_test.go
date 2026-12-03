@@ -18,6 +18,7 @@ import (
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/apply"
 	"github.com/fastabc/fastmesh/policy/snapshot"
@@ -89,7 +90,7 @@ func installPlan(t testing.TB, r *dataplane.Runtime, p model.Plan) {
 			}
 		}
 	}
-	p.Hash = p.ContentHash()
+	p.TopologyHash = catalog.ComputeTopologyHash(p)
 	pipeline := apply.NewPipeline(apply.NewHolder(), nil)
 	pipeline.AddCommitHook(r)
 	if err := pipeline.Apply(context.Background(), &snapshot.Snapshot{MeshPlan: &p}); err != nil {

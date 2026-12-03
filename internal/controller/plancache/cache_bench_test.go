@@ -3,7 +3,7 @@ package plancache
 import (
 	"context"
 	"fmt"
-	"github.com/fastabc/fastmesh/internal/nodesession"
+	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"sync"
 	"sync/atomic"
@@ -38,7 +38,7 @@ func BenchmarkCache(b *testing.B) {
 				if mode == "MissSameTenant" {
 					id = fmt.Sprintf("node-%d", worker)
 				}
-				if _, _, err := c.Resource(context.Background(), s, nodesession.Session{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, record); err != nil {
+				if _, _, err := c.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, record); err != nil {
 					b.Error(err)
 				}
 			}
@@ -69,7 +69,7 @@ func BenchmarkCache(b *testing.B) {
 	// Capture a real lease-only revision, then a real grant revocation.
 	e := f.endpoint(snapshots[0].Tenant, "service-0")
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, model.EndpointRecord{Endpoint: e})
+	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
 	lease := f.capture(e.Tenant, revision)
 	if err := f.objects.DeleteObject(context.Background(), store.ObjectKey{Tenant: e.Tenant, Kind: model.BindGrantKind, Name: e.Service}); err != nil {
 		b.Fatal(err)
@@ -80,7 +80,7 @@ func BenchmarkCache(b *testing.B) {
 			if _, err := next.Catalog(); err != nil {
 				b.Fatal(err)
 			}
-			recipient := nodesession.Session{Tenant: next.Tenant, NodeID: "node", Workload: f.owner}
+			recipient := model.NodeIdentity{Tenant: next.Tenant, NodeID: "node", Workload: f.owner}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {

@@ -23,6 +23,20 @@ const (
 // from operator-defined region labels used for workload placement.
 const CellLabel = "fastmesh.io/cell"
 
+// NodeIdentity is the static three-part identity of an enrolled node.
+// The value itself does not assert authentication; controller admission
+// establishes it from the verified mTLS peer and node registration.
+type NodeIdentity struct {
+	Tenant   string
+	NodeID   string
+	Workload spiffeid.ID
+}
+
+// Valid reports whether all three components of the identity are populated and valid.
+func (id NodeIdentity) Valid() bool {
+	return ExactName(id.Tenant) && ExactName(id.NodeID) && !id.Workload.IsZero()
+}
+
 // Node is a registered agent with desired intent and reported status.
 type Node struct {
 	Ephemeral bool   `json:"ephemeral,omitempty"`

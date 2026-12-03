@@ -27,7 +27,7 @@ type ManagedIdentity struct {
 }
 
 // CreateManaged issues an expiring token restricted to one registered public key
-// and the controller cell that created it. It cannot authorize legacy registration.
+// and the controller cell that created it. It cannot authorize bootstrap registration.
 func (m *Manager) CreateManaged(ctx context.Context, req ManagedTokenRequest, region string) (CreateResponse, error) {
 	if req.Tenant == "" {
 		req.Tenant = model.DefaultTenant
