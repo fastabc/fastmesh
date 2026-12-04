@@ -15,6 +15,8 @@ import (
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestOnboardingTokenRequestMetadataRoundTrip(t *testing.T) {
@@ -146,5 +148,38 @@ func TestPutAndDeletePrincipalGroup(t *testing.T) {
 	}
 	if _, err := backing.GetObject(ctx, key); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("deleted PrincipalGroup still present: err=%v", err)
+	}
+}
+
+func TestRegistrationTokenMutationsRequireLeader(t *testing.T) {
+	backing := memory.New()
+	ctx := t.Context()
+
+	leader, err := New(Config{ID: "leader", Objects: backing, Leases: backing, DevInsecure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader.elector.SetAdvertise("leader:9443")
+	if active, err := leader.elector.TryAcquire(ctx); err != nil || !active {
+		t.Fatalf("leader TryAcquire active=%v err=%v", active, err)
+	}
+	created, err := leader.CreateRegistrationToken(ctx, RegistrationTokenRequest{Tenant: "default"})
+	if err != nil {
+		t.Fatalf("leader CreateRegistrationToken: %v", err)
+	}
+
+	standby, err := New(Config{ID: "standby", Objects: backing, Leases: backing, DevInsecure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active, err := standby.elector.TryAcquire(ctx); err != nil || active {
+		t.Fatalf("standby TryAcquire active=%v err=%v", active, err)
+	}
+
+	if _, err := standby.CreateRegistrationToken(ctx, RegistrationTokenRequest{Tenant: "default"}); status.Code(err) != codes.Unavailable || !strings.Contains(status.Convert(err).Message(), "leader:9443") {
+		t.Fatalf("standby CreateRegistrationToken err=%v, want Unavailable with leader hint", err)
+	}
+	if err := standby.RevokeRegistrationToken(ctx, created.Token.ID); status.Code(err) != codes.Unavailable || !strings.Contains(status.Convert(err).Message(), "leader:9443") {
+		t.Fatalf("standby RevokeRegistrationToken err=%v, want Unavailable with leader hint", err)
 	}
 }
