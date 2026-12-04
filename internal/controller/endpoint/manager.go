@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -92,6 +91,6 @@ func (m *Manager) allowed(ctx context.Context, tenant, service string, workload 
 	return m.CanBind(ctx, tenant, service, workload)
 }
 
-func (m *Manager) tombstone(nodeID string, e model.Endpoint, now time.Time) compiler.EndpointRecord {
-	return compiler.EndpointRecord{NodeID: nodeID, Endpoint: e, RemovedAt: now, RetainUntil: now.Add(2*m.ttl() + m.rpcDeadline())}
+func (m *Manager) tombstone(nodeID string, e model.Endpoint, now time.Time) Record {
+	return Record{NodeID: nodeID, Endpoint: e, RemovedAt: now, RetainUntil: now.Add(2*m.ttl() + m.rpcDeadline())}
 }

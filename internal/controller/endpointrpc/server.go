@@ -22,7 +22,7 @@ type Server struct {
 
 func (s *Server) session(ctx context.Context, nodeID string) (model.NodeIdentity, error) {
 	if s.AuthorizeSession == nil {
-		return model.NodeIdentity{}, status.Error(codes.Unauthenticated, "catalog admission unavailable")
+		return model.NodeIdentity{}, status.Error(codes.Unauthenticated, "endpoint registry unavailable")
 	}
 	return s.AuthorizeSession(ctx, nodeID)
 }

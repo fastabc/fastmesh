@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -31,7 +32,7 @@ func BenchmarkCatalogDecode(b *testing.B) {
 					Tenant: tenant, Service: name, Port: "api", InstanceID: "one", Owner: owner,
 					Address: netip.MustParseAddrPort("127.0.0.1:8443"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: now.Add(time.Hour),
 				}
-				putBenchObj(b, s, tenant, model.EndpointKind, storekeys.Endpoint(tenant, name, owner, "one").Name, compiler.EndpointRecord{Endpoint: e})
+				putBenchObj(b, s, tenant, model.EndpointKind, storekeys.Endpoint(tenant, name, owner, "one").Name, endpoint.Record{Endpoint: e})
 			}
 			v, err := s.View(ctx, compiler.Ranges(tenant))
 			if err != nil {

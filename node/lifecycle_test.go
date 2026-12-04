@@ -23,7 +23,7 @@ import (
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/identity/spiffe/workloadapi"
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/internal/controller/registration"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
@@ -312,7 +312,7 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 		}
 		var live []model.Endpoint
 		for _, obj := range objects {
-			var record compiler.EndpointRecord
+			var record endpoint.Record
 			if err := json.Unmarshal(obj.Data, &record); err != nil {
 				t.Fatal(err)
 			}

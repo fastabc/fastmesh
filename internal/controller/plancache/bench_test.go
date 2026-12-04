@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
@@ -21,7 +21,7 @@ import (
 func BenchmarkCache(b *testing.B) {
 	f, snapshots := newCacheFixture(b, 8, 100)
 	for _, s := range snapshots {
-		if _, err := s.Catalog(); err != nil {
+		if _, err := s.DecodedState(); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -70,7 +70,7 @@ func BenchmarkCache(b *testing.B) {
 	// Capture a real lease-only revision, then a real grant revocation.
 	e := f.endpoint(snapshots[0].Tenant, "service-0")
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
+	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, endpoint.Record{Endpoint: e})
 	lease := f.capture(e.Tenant, revision)
 	if err := f.objects.DeleteObject(context.Background(), store.ObjectKey{Tenant: e.Tenant, Kind: model.BindPolicyKind, Name: e.Service}); err != nil {
 		b.Fatal(err)
@@ -78,7 +78,7 @@ func BenchmarkCache(b *testing.B) {
 	topology := f.capture(e.Tenant, revision+1)
 	for name, next := range map[string]*index.TenantView{"LeaseRevision": lease, "RevocationRevision": topology} {
 		b.Run(name, func(b *testing.B) {
-			if _, err := next.Catalog(); err != nil {
+			if _, err := next.DecodedState(); err != nil {
 				b.Fatal(err)
 			}
 			recipient := model.NodeIdentity{Tenant: next.Tenant, NodeID: "node", WorkloadID: f.owner}
@@ -101,7 +101,7 @@ func BenchmarkCacheCapacity(b *testing.B) {
 		b.Run(fmt.Sprint(services), func(b *testing.B) {
 			f, snaps := newCacheFixture(b, 1, services)
 			s := snaps[0]
-			if _, err := s.Catalog(); err != nil {
+			if _, err := s.DecodedState(); err != nil {
 				b.Fatal(err)
 			}
 			var peak uint64

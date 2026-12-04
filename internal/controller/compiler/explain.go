@@ -9,7 +9,7 @@ import (
 )
 
 // ExplainQuery describes a single access evaluation query against a decoded
-// tenant Catalog.
+// tenant state.
 type ExplainQuery struct {
 	Tenant  string
 	Source  spiffeid.ID
@@ -104,11 +104,11 @@ func (c State) Explain(q ExplainQuery) ExplainResult {
 
 	switch {
 	case !out.HasAccessRule:
-		out.Reason = "missing_service_access"
+		out.Reason = "missing_authorization_policy"
 	case !out.L7Matched:
 		out.Reason = "l7_rule_mismatch"
 	case len(out.BindOwners) == 0:
-		out.Reason = "missing_bind_grant"
+		out.Reason = "missing_bind_policy"
 	case out.HealthyEndpoints == 0:
 		out.Reason = "no_healthy_endpoints"
 	default:

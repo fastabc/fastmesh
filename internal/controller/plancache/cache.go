@@ -218,7 +218,7 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 				compileStarted := time.Now()
 				compiled = true
 				var decoded compiler.State
-				decoded, err = view.Catalog()
+				decoded, err = view.DecodedState()
 				if err == nil {
 					p.plan, err = compiler.CompileWithDeadlines(decoded, view.Revision, key.recipient, now, validity, view.EndpointDeadline)
 				}

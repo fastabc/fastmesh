@@ -21,7 +21,6 @@ import (
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/internal/storekeys"
@@ -284,7 +283,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 		Serving:        true,
 		LeaseExpiresAt: deadline,
 	}
-	epBytes, _ := json.Marshal(compiler.EndpointRecord{NodeID: "node-1", Endpoint: ep})
+	epBytes, _ := json.Marshal(endpoint.Record{NodeID: "node-1", Endpoint: ep})
 	saved, err := backing.PutObject(ctx, store.Object{
 		Key:  storekeys.Endpoint(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID),
 		Data: epBytes,
@@ -307,7 +306,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rec compiler.EndpointRecord
+	var rec endpoint.Record
 	if err := json.Unmarshal(after.Data, &rec); err != nil {
 		t.Fatal(err)
 	}
@@ -426,8 +425,8 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalogClient := endpointv1.NewEndpointRegistryClient(conn)
-	endpoint := &endpointv1.RegisterEndpointRequest{NodeId: register.NodeId, Service: "payments", Port: "api", InstanceId: "payments-1", Generation: 1, Address: "127.0.0.1:8443", Ready: true}
-	lease, err := catalogClient.RegisterEndpoint(ctx, endpoint)
+	epReq := &endpointv1.RegisterEndpointRequest{NodeId: register.NodeId, Service: "payments", Port: "api", InstanceId: "payments-1", Generation: 1, Address: "127.0.0.1:8443", Ready: true}
+	lease, err := catalogClient.RegisterEndpoint(ctx, epReq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,19 +449,19 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 	if len(plan.Outbound) != 1 || len(plan.Outbound[0].Owners) != 1 || plan.Outbound[0].Owners[0] != owner {
 		t.Fatalf("incomplete plan: %+v", plan)
 	}
-	endpoint.NodeId = "forged"
-	if _, err := catalogClient.RegisterEndpoint(ctx, endpoint); status.Code(err) != codes.PermissionDenied {
+	epReq.NodeId = "forged"
+	if _, err := catalogClient.RegisterEndpoint(ctx, epReq); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("forged catalog peer: %v", err)
 	}
 	if _, err := discovery.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: register.NodeId}, Tenant: "other", TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("cross-tenant fetch: %v", err)
 	}
 	for {
-		obj, err := backing.GetObject(ctx, storekeys.Endpoint("acme", "payments", owner, endpoint.InstanceId))
+		obj, err := backing.GetObject(ctx, storekeys.Endpoint("acme", "payments", owner, epReq.InstanceId))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var record compiler.EndpointRecord
+		var record endpoint.Record
 		if err := json.Unmarshal(obj.Data, &record); err != nil {
 			t.Fatal(err)
 		}

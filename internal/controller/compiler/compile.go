@@ -11,12 +11,12 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-// Compile projects an already decoded immutable tenant compiler.
+// Compile projects an already decoded immutable tenant state.
 func Compile(c State, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration) (model.Plan, error) {
 	return CompileWithDeadlines(c, revision, recipient, now, validity, nil)
 }
 
-// CompileWithDeadlines projects an immutable tenant catalog while overriding
+// CompileWithDeadlines projects an immutable tenant state while overriding
 // endpoint lease deadlines from an optional lightweight deadline view.
 func CompileWithDeadlines(c State, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration, deadline func(service string, key store.ObjectKey) (time.Time, bool)) (model.Plan, error) {
 	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, WorkloadID: recipient.WorkloadID, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
@@ -81,7 +81,7 @@ func (c State) accessRulesFor(tenant, service string) []model.AuthorizationPolic
 		return c.accessByService[service]
 	}
 	var out []model.AuthorizationPolicy
-	for _, rule := range c.Access {
+	for _, rule := range c.AuthorizationPolicies {
 		if rule.Tenant == tenant && rule.Service == service {
 			out = append(out, rule)
 		}
@@ -95,9 +95,9 @@ func (c State) ownersFor(tenant, service string) ([]spiffeid.ID, map[spiffeid.ID
 	}
 	set := map[spiffeid.ID]struct{}{}
 	var owners []spiffeid.ID
-	for _, grant := range c.Grants {
-		if grant.Tenant == tenant && grant.Service == service {
-			for _, owner := range c.members(grant.Principal) {
+	for _, policy := range c.BindPolicies {
+		if policy.Tenant == tenant && policy.Service == service {
+			for _, owner := range c.members(policy.Principal) {
 				if _, exists := set[owner]; !exists {
 					set[owner] = struct{}{}
 					owners = append(owners, owner)

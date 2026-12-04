@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -57,7 +58,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, endpoint.Record{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}
@@ -168,14 +169,14 @@ func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 			e.Serving = serving[idx]
 			e.Ready = serving[idx]
 			e.LeaseExpiresAt = deadlines[idx]
-			lastRev = f.put(tenant, model.EndpointKind, keyName, compiler.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, keyName, endpoint.Record{Endpoint: e})
 		case 2: // Serving state toggle (topology change)
 			serving[idx] = !serving[idx]
 			e := f.endpoint(tenant, svc)
 			e.Serving = serving[idx]
 			e.Ready = serving[idx]
 			e.LeaseExpiresAt = deadlines[idx]
-			lastRev = f.put(tenant, model.EndpointKind, keyName, compiler.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, keyName, endpoint.Record{Endpoint: e})
 		case 3: // AuthorizationPolicy toggle (topology change)
 			accessKey := store.ObjectKey{Tenant: tenant, Kind: model.AuthorizationPolicyKind, Name: svc}
 			if _, err := f.objects.GetObject(context.Background(), accessKey); err == nil {
@@ -208,7 +209,7 @@ func BenchmarkLeaseRenewal100Endpoints50Rounds(b *testing.B) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, endpoint.Record{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}

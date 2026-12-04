@@ -6,13 +6,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
 
-func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity, service, instance string, change func(*compiler.EndpointRecord, model.Service, time.Time) error) (model.Endpoint, error) {
+func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity, service, instance string, change func(*Record, model.Service, time.Time) error) (model.Endpoint, error) {
 	if !model.ExactName(session.Tenant) || !model.ExactName(service) || !model.ExactName(instance) || session.NodeID == "" || session.WorkloadID.IsZero() {
 		return model.Endpoint{}, ErrDenied
 	}
@@ -39,9 +38,9 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity
 		if err != nil && !missing {
 			return model.Endpoint{}, err
 		}
-		var record compiler.EndpointRecord
+		var record Record
 		if !missing {
-			record, err = compiler.DecodeEndpoint(obj)
+			record, err = Decode(obj)
 			if err != nil {
 				return model.Endpoint{}, err
 			}

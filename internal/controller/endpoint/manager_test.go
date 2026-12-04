@@ -56,7 +56,7 @@ func expireCatalog(m *endpoint.Manager, ctx context.Context, tenant string) erro
 		return err
 	}
 	for _, obj := range view.Objects[r] {
-		if _, err := compiler.DecodeEndpoint(obj); err != nil {
+		if _, err := endpoint.Decode(obj); err != nil {
 			continue
 		}
 		if err := m.ExpireObject(ctx, obj); err != nil {
@@ -458,7 +458,7 @@ func TestEndpointExpiryVersionFenceAndTombstoneRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, _ := s.GetObject(ctx, key)
-	active, err := compiler.DecodeEndpoint(current)
+	active, err := endpoint.Decode(current)
 	if err != nil || !active.RemovedAt.IsZero() {
 		t.Fatalf("old expiry invalidated renewal: %+v %v", active, err)
 	}
@@ -467,7 +467,7 @@ func TestEndpointExpiryVersionFenceAndTombstoneRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	tombstone, _ := s.GetObject(ctx, key)
-	record, err := compiler.DecodeEndpoint(tombstone)
+	record, err := endpoint.Decode(tombstone)
 	if err != nil || record.RemovedAt.IsZero() || record.RetainUntil.Sub(record.RemovedAt) < 2*m.TTL+m.RPCDeadline {
 		t.Fatalf("retention=%+v error=%v", record, err)
 	}
@@ -515,7 +515,7 @@ func TestEndpointTopologyIgnoresLeaseAndTombstoneOnlyUpdates(t *testing.T) {
 	if !compiler.TopologyChanged(after, removed) {
 		t.Fatal("removal was not a topology change")
 	}
-	record, err := compiler.DecodeEndpoint(removed)
+	record, err := endpoint.Decode(removed)
 	if err != nil {
 		t.Fatal(err)
 	}

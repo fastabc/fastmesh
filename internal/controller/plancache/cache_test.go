@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/internal/storekeys"
@@ -42,7 +42,7 @@ func newCacheFixture(t testing.TB, tenants, services int) (*cacheFixture, []*ind
 			f.put(tenant, model.BindPolicyKind, name, map[string]any{"spec": model.BindPolicy{Tenant: tenant, Service: name, Principal: model.Principal{ID: f.owner}}})
 			f.put(tenant, model.AuthorizationPolicyKind, name, map[string]any{"spec": model.AuthorizationPolicy{Tenant: tenant, Service: name, Source: model.Principal{ID: f.owner}}})
 			e := f.endpoint(tenant, name)
-			f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, name, f.owner, "one").Name, compiler.EndpointRecord{Endpoint: e})
+			f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, name, f.owner, "one").Name, endpoint.Record{Endpoint: e})
 		}
 	}
 	f.index = index.New(f.objects, f.objects)
@@ -113,9 +113,9 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 		return obj
 	}
 	put(model.ServiceKind, "api", map[string]any{"spec": model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}}})
-	put(model.BindPolicyKind, "grant", map[string]any{"spec": model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: owner}}})
+	put(model.BindPolicyKind, "bind", map[string]any{"spec": model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: owner}}})
 	put(model.AuthorizationPolicyKind, "access", map[string]any{"spec": model.AuthorizationPolicy{Tenant: "default", Service: "api", Source: model.Principal{ID: owner}}})
-	endpoint := put(model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
+	epObj := put(model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, endpoint.Record{Endpoint: e})
 	idx := index.New(s, s)
 	done := make(chan error, 1)
 	go func() { done <- idx.Run(ctx) }()
@@ -161,8 +161,8 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	// Actual lease renewal has a new revision and must refresh signed endpoint
 	// deadlines, even though its authorization/topology hash is unchanged.
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	endpoint.Data, _ = json.Marshal(compiler.EndpointRecord{Endpoint: e})
-	saved, err := s.PutObject(ctx, endpoint)
+	epObj.Data, _ = json.Marshal(endpoint.Record{Endpoint: e})
+	saved, err := s.PutObject(ctx, epObj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestStaleIndexViewCannotDisplaceNewerCacheEntry(t *testing.T) {
 	record := func(time.Duration, error) { compiles++ }
 	e := f.endpoint(old.Tenant, "service-0")
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
+	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, endpoint.Record{Endpoint: e})
 	current := f.capture(e.Tenant, revision)
 	for _, revoke := range []bool{false, true} {
 		if revoke {

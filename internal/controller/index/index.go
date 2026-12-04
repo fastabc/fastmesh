@@ -10,18 +10,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/storekeys"
-
 	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/expiry"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-type sharedCatalog struct {
+type sharedState struct {
 	once    sync.Once
 	decoded compiler.State
 	err     error
@@ -51,7 +51,7 @@ func (g *groupBindIndex) matches(service string, workload spiffeid.ID) bool {
 }
 
 // BindOwners is an immutable per-revision binding index shared across endpoint
-// lease renewals without re-decoding the catalog or converting SPIFFE IDs to strings.
+// lease renewals without re-decoding tenant state or converting SPIFFE IDs to strings.
 // When expanded membership exceeds maxExpandedBindEntries, BindOwners uses the
 // compact grouped index to bound memory usage.
 type BindOwners struct {
@@ -134,8 +134,8 @@ func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[str
 
 // TenantView is an immutable per-tenant snapshot of the control-plane index.
 // Revision tracks the store revision watermark (including lease-only renewals),
-// while TopologyEpoch advances only when services, grants, access rules,
-// principal groups, or endpoint membership/serving state change.
+// while TopologyEpoch advances only when services, bind policies, authorization
+// policies, principal groups, or endpoint membership/serving state change.
 type TenantView struct {
 	Revision      int64
 	TopologyEpoch uint64
@@ -148,7 +148,7 @@ type TenantView struct {
 	groups     map[string]model.PrincipalGroup
 	bindOwners *BindOwners
 	deadlines  deadlineShards
-	cat        *sharedCatalog
+	state      *sharedState
 }
 
 // BindOwners returns the immutable binding ownership index for this revision.
@@ -199,13 +199,13 @@ func (s *TenantView) EndpointDeadline(service string, key store.ObjectKey) (time
 	return s.deadlines.get(service, key)
 }
 
-// Catalog decodes the tenant catalog once per TopologyEpoch and shares the
+// DecodedState decodes the tenant state once per TopologyEpoch and shares the
 // decoded structure across lease-only renewals.
-func (s *TenantView) Catalog() (compiler.State, error) {
-	if s.cat == nil {
-		s.cat = &sharedCatalog{}
+func (s *TenantView) DecodedState() (compiler.State, error) {
+	if s.state == nil {
+		s.state = &sharedState{}
 	}
-	s.cat.once.Do(func() {
+	s.state.once.Do(func() {
 		decoded, err := compiler.Decode(s.View(), s.Tenant)
 		if err == nil && len(s.deadlines) > 0 {
 			for name, svc := range decoded.Services {
@@ -218,13 +218,13 @@ func (s *TenantView) Catalog() (compiler.State, error) {
 				decoded.Services[name] = svc
 			}
 		}
-		s.cat.decoded, s.cat.err = decoded, err
+		s.state.decoded, s.state.err = decoded, err
 	})
-	return s.cat.decoded, s.cat.err
+	return s.state.decoded, s.state.err
 }
 
 // View returns a copy of the topology snapshot at the start of TopologyEpoch.
-// It is intended for catalog decoding only, never for store CAS.
+// It is intended for state decoding only, never for store CAS.
 func (s *TenantView) View() store.View {
 	v := store.View{Revision: s.Revision, Objects: map[store.Range][]store.Object{}}
 	for _, r := range compiler.Ranges(s.Tenant) {
@@ -303,7 +303,7 @@ func (i *Index) TenantView(ctx context.Context, tenant string) (*TenantView, err
 					TopologyEpoch: i.nextEpochLocked(tenant),
 					objects:       map[store.ObjectKey]store.Object{},
 					deadlines:     deadlineShards{},
-					cat:           &sharedCatalog{},
+					state:         &sharedState{},
 				}
 				s.loadGroups()
 				i.views[tenant] = s
@@ -391,7 +391,7 @@ func (i *Index) reset(v store.View) {
 					objects:       map[store.ObjectKey]store.Object{},
 					grants:        map[store.ObjectKey]model.BindPolicy{},
 					deadlines:     deadlineShards{},
-					cat:           &sharedCatalog{},
+					state:         &sharedState{},
 				}
 				next[obj.Key.Tenant] = s
 			}
@@ -403,7 +403,7 @@ func (i *Index) reset(v store.View) {
 					s.grants[obj.Key] = grant
 				}
 			case model.EndpointKind:
-				if rec, err := compiler.DecodeEndpoint(obj); err == nil && rec.RemovedAt.IsZero() {
+				if rec, err := endpoint.Decode(obj); err == nil && rec.RemovedAt.IsZero() {
 					shard := s.deadlines[rec.Endpoint.Service]
 					if shard == nil {
 						shard = map[store.ObjectKey]time.Time{}
@@ -508,14 +508,14 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 		}
 
 		if !topologyChanged {
-			// Pure lease renewal: preserve TopologyEpoch, share decoded Catalog,
-			// objects, grants, groups, and untouched service deadline shards.
+			// Pure lease renewal: preserve TopologyEpoch, share decoded State,
+			// objects, bind policies, groups, and untouched service deadline shards.
 			var updates map[string]map[store.ObjectKey]time.Time
 			for _, e := range events {
 				if e.Object.Key.Kind != model.EndpointKind || e.Type == store.EventDelete {
 					continue
 				}
-				rec, err := compiler.DecodeEndpoint(e.Object)
+				rec, err := endpoint.Decode(e.Object)
 				if err != nil || !rec.RemovedAt.IsZero() {
 					continue
 				}
@@ -538,7 +538,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				groups:        old.groups,
 				bindOwners:    old.bindOwners,
 				deadlines:     old.deadlines.withUpdates(updates),
-				cat:           old.cat,
+				state:         old.state,
 			}
 			continue
 		}
@@ -549,7 +549,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			TopologyEpoch: i.nextEpochLocked(tenant),
 			objects:       make(map[store.ObjectKey]store.Object),
 			deadlines:     deadlineShards{},
-			cat:           &sharedCatalog{},
+			state:         &sharedState{},
 		}
 		if old != nil {
 			s.grants = old.grants
@@ -581,7 +581,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			if prev.Key.Kind != model.EndpointKind || len(prev.Data) == 0 {
 				return
 			}
-			if rec, err := compiler.DecodeEndpoint(prev); err == nil && rec.Endpoint.Service != "" {
+			if rec, err := endpoint.Decode(prev); err == nil && rec.Endpoint.Service != "" {
 				setDeadline(rec.Endpoint.Service, prev.Key, time.Time{})
 			}
 		}
@@ -611,8 +611,8 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				cloned := storeutil.CloneObject(e.Object)
 				s.objects[e.Object.Key] = cloned
 				if e.Object.Key.Kind == model.EndpointKind {
-					if rec, err := compiler.DecodeEndpoint(cloned); err == nil && rec.RemovedAt.IsZero() {
-						if prevRec, prevErr := compiler.DecodeEndpoint(prev); prevErr == nil && prevRec.Endpoint.Service != "" && prevRec.Endpoint.Service != rec.Endpoint.Service {
+					if rec, err := endpoint.Decode(cloned); err == nil && rec.RemovedAt.IsZero() {
+						if prevRec, prevErr := endpoint.Decode(prev); prevErr == nil && prevRec.Endpoint.Service != "" && prevRec.Endpoint.Service != rec.Endpoint.Service {
 							setDeadline(prevRec.Endpoint.Service, prev.Key, time.Time{})
 						}
 						setDeadline(rec.Endpoint.Service, e.Object.Key, rec.Endpoint.LeaseExpiresAt)

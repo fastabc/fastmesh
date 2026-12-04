@@ -1,5 +1,11 @@
 // Package grpcerr centralizes control-plane store and domain error mapping to
 // gRPC status codes and HTTP status codes.
+//
+// Layering boundary: grpcerr sits strictly at the control-plane RPC/HTTP
+// boundary (controller, endpointrpc, registration) to translate lower-layer
+// domain and store errors into transport statuses. Lower-layer packages
+// (endpoint, onboarding, compiler, index, plancache, store, model) must never
+// import grpcerr.
 package grpcerr
 
 import (

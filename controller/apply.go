@@ -11,14 +11,15 @@ import (
 	"strings"
 
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 // MeshSpec is a declarative, service-centric topology specification for one tenant.
-// Calling Controller.Apply idempotently reconciles services, bind grants,
-// service access rules, and principal groups for the target tenant and prunes
+// Calling Controller.Apply idempotently reconciles services, bind policies,
+// authorization policies, and principal groups for the target tenant and prunes
 // objects of those kinds omitted from the spec.
 type MeshSpec struct {
 	Tenant   string                 `json:"tenant,omitempty" yaml:"tenant,omitempty"`
@@ -49,9 +50,9 @@ type AllowRule struct {
 	PathPrefix string   `json:"path_prefix,omitempty" yaml:"path_prefix,omitempty"`
 }
 
-// Apply idempotently reconciles the tenant's catalog to match spec, validating
-// every object before writing, computing a minimal diff, and committing all
-// changes in a single atomic transaction.
+// Apply idempotently reconciles the tenant's topology and policy to match spec,
+// validating every object before writing, computing a minimal diff, and
+// committing all changes in a single atomic transaction.
 func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 	if err := c.requireLeader(); err != nil {
 		return err
@@ -101,7 +102,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		desiredServices[svc.Name] = svc
 
 		addGrant := func(principal model.Principal) error {
-			grantName := deterministicName(svc.Name, "grant", principal.String())
+			grantName := deterministicName(svc.Name, "bind", principal.String())
 			grant := model.BindPolicy{
 				Tenant:    tenant,
 				Name:      grantName,
@@ -109,7 +110,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 				Principal: principal,
 			}
 			if err := grant.Validate(); err != nil {
-				return fmt.Errorf("controller: apply: service %q grant %q: %w", svc.Name, grantName, err)
+				return fmt.Errorf("controller: apply: service %q bind policy %q: %w", svc.Name, grantName, err)
 			}
 			desiredGrants[grantName] = grant
 			return nil
@@ -212,7 +213,7 @@ func validateReferences(
 	}
 	for name, g := range grants {
 		if !groupOK(g.Principal) {
-			return fmt.Errorf("controller: apply: grant %q references undeclared group %q: %w", name, g.Principal.Group, model.ErrInvalid)
+			return fmt.Errorf("controller: apply: bind policy %q references undeclared group %q: %w", name, g.Principal.Group, model.ErrInvalid)
 		}
 	}
 	for name, a := range access {
@@ -327,7 +328,7 @@ func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenan
 
 		if len(deletedServices) > 0 {
 			for _, obj := range view.Objects[store.Range{Tenant: tenant, Kind: model.EndpointKind}] {
-				var rec compiler.EndpointRecord
+				var rec endpoint.Record
 				if json.Unmarshal(obj.Data, &rec) == nil {
 					if _, removed := deletedServices[rec.Endpoint.Service]; removed {
 						changes = append(changes, store.ObjectChange{

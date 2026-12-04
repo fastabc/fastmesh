@@ -11,20 +11,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/storekeys"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
-
-// EndpointRecord owns one instance's lease and generation fence. A tombstone
-// retains a generation fence until its retention expires.
-type EndpointRecord struct {
-	NodeID      string         `json:"node_id,omitempty"`
-	Endpoint    model.Endpoint `json:"endpoint"`
-	RemovedAt   time.Time      `json:"removed_at,omitempty"`
-	RetainUntil time.Time      `json:"retain_until,omitempty"`
-}
 
 func Ranges(tenant string) []store.Range {
 	return []store.Range{{Tenant: tenant, Kind: model.ServiceKind}, {Tenant: tenant, Kind: model.BindPolicyKind}, {Tenant: tenant, Kind: model.AuthorizationPolicyKind}, {Tenant: tenant, Kind: model.EndpointKind}, {Tenant: tenant, Kind: model.PrincipalGroupKind}}
@@ -36,44 +27,45 @@ type CompiledService struct {
 }
 
 type State struct {
-	Services        map[string]CompiledService
-	Grants          []model.BindPolicy
-	Access          []model.AuthorizationPolicy
-	Groups          map[string]model.PrincipalGroup
-	accessByService map[string][]model.AuthorizationPolicy
-	ownersByService map[string][]spiffeid.ID
-	ownerSet        map[string]map[spiffeid.ID]struct{}
+	Services              map[string]CompiledService
+	BindPolicies          []model.BindPolicy
+	AuthorizationPolicies []model.AuthorizationPolicy
+	Groups                map[string]model.PrincipalGroup
+	accessByService       map[string][]model.AuthorizationPolicy
+	ownersByService       map[string][]spiffeid.ID
+	ownerSet              map[string]map[spiffeid.ID]struct{}
 }
 
-// Decode requires all catalog ranges from the same View, including loaded-empty
-// ranges. Missing ranges must not be mistaken for an empty policy set.
-// Unknown fields are ignored; malformed or invalid objects are isolated so
-// they cannot prevent unrelated services and policies from being compiled.
+// Decode requires all topology, policy, and endpoint ranges from the same View,
+// including loaded-empty ranges. Missing ranges must not be mistaken for an
+// empty policy set. Unknown fields are ignored; malformed or invalid objects
+// are isolated so they cannot prevent unrelated services and policies from
+// being compiled.
 func Decode(view store.View, tenant string) (State, error) {
 	c := State{Services: map[string]CompiledService{}, Groups: map[string]model.PrincipalGroup{}}
 	endpoints := make(map[store.ObjectKey]model.Endpoint)
 	for _, r := range Ranges(tenant) {
 		objects, ok := view.Objects[r]
 		if !ok {
-			return c, fmt.Errorf("catalog: missing range %s", r.Kind)
+			return c, fmt.Errorf("compiler: missing range %s", r.Kind)
 		}
 		for _, obj := range objects {
 			if obj.Key.Tenant != tenant || obj.Key.Kind != r.Kind {
-				slog.Warn("catalog: ignoring object outside its range", "key", obj.Key)
+				slog.Warn("compiler: ignoring object outside its range", "key", obj.Key)
 				continue
 			}
 			switch r.Kind {
 			case model.PrincipalGroupKind:
 				group, err := DecodePrincipalGroup(obj)
 				if err != nil {
-					slog.Warn("catalog: ignoring invalid group", "key", obj.Key, "error", err)
+					slog.Warn("compiler: ignoring invalid principal group", "key", obj.Key, "error", err)
 					continue
 				}
 				c.Groups[group.Name] = group
 			case model.EndpointKind:
-				record, err := DecodeEndpoint(obj)
+				record, err := endpoint.Decode(obj)
 				if err != nil {
-					slog.Warn("catalog: ignoring invalid endpoint", "key", obj.Key, "error", err)
+					slog.Warn("compiler: ignoring invalid endpoint", "key", obj.Key, "error", err)
 					continue
 				}
 				if record.RemovedAt.IsZero() {
@@ -86,42 +78,42 @@ func Decode(view store.View, tenant string) (State, error) {
 					Spec model.Service `json:"spec"`
 				}
 				if err := json.Unmarshal(obj.Data, &record); err != nil {
-					slog.Warn("catalog: ignoring malformed service", "key", obj.Key, "error", err)
+					slog.Warn("compiler: ignoring malformed service", "key", obj.Key, "error", err)
 					continue
 				}
 				if err := record.Spec.Validate(); err != nil {
-					slog.Warn("catalog: ignoring invalid service", "key", obj.Key, "error", err)
+					slog.Warn("compiler: ignoring invalid service", "key", obj.Key, "error", err)
 					continue
 				}
 				if record.Spec.Tenant != tenant || record.Spec.Name != obj.Key.Name {
-					slog.Warn("catalog: ignoring service with mismatched key", "key", obj.Key)
+					slog.Warn("compiler: ignoring service with mismatched key", "key", obj.Key)
 					continue
 				}
 				c.Services[obj.Key.Name] = CompiledService{Spec: record.Spec}
 			case model.BindPolicyKind:
-				grant, err := DecodeBindPolicy(obj)
+				policy, err := DecodeBindPolicy(obj)
 				if err != nil {
-					slog.Warn("catalog: ignoring invalid bind grant", "key", obj.Key, "error", err)
+					slog.Warn("compiler: ignoring invalid bind policy", "key", obj.Key, "error", err)
 					continue
 				}
-				c.Grants = append(c.Grants, grant)
+				c.BindPolicies = append(c.BindPolicies, policy)
 			case model.AuthorizationPolicyKind:
 				var record struct {
 					Spec model.AuthorizationPolicy `json:"spec"`
 				}
 				if err := json.Unmarshal(obj.Data, &record); err != nil {
-					slog.Warn("catalog: ignoring malformed service access", "key", obj.Key, "error", err)
+					slog.Warn("compiler: ignoring malformed authorization policy", "key", obj.Key, "error", err)
 					continue
 				}
 				if err := record.Spec.Validate(); err != nil {
-					slog.Warn("catalog: ignoring invalid service access", "key", obj.Key, "error", err)
+					slog.Warn("compiler: ignoring invalid authorization policy", "key", obj.Key, "error", err)
 					continue
 				}
 				if record.Spec.Tenant != tenant {
-					slog.Warn("catalog: ignoring service access with mismatched tenant", "key", obj.Key)
+					slog.Warn("compiler: ignoring authorization policy with mismatched tenant", "key", obj.Key)
 					continue
 				}
-				c.Access = append(c.Access, record.Spec)
+				c.AuthorizationPolicies = append(c.AuthorizationPolicies, record.Spec)
 			}
 		}
 	}
@@ -148,30 +140,30 @@ func Decode(view store.View, tenant string) (State, error) {
 }
 
 func (c *State) buildIndexes(tenant string) {
-	if len(c.Access) > 0 {
+	if len(c.AuthorizationPolicies) > 0 {
 		c.accessByService = make(map[string][]model.AuthorizationPolicy, len(c.Services))
-		for _, rule := range c.Access {
+		for _, rule := range c.AuthorizationPolicies {
 			if rule.Tenant == tenant {
 				c.accessByService[rule.Service] = append(c.accessByService[rule.Service], rule)
 			}
 		}
 	}
-	if len(c.Grants) > 0 {
+	if len(c.BindPolicies) > 0 {
 		c.ownerSet = make(map[string]map[spiffeid.ID]struct{}, len(c.Services))
 		c.ownersByService = make(map[string][]spiffeid.ID, len(c.Services))
-		for _, g := range c.Grants {
-			if g.Tenant != tenant {
+		for _, policy := range c.BindPolicies {
+			if policy.Tenant != tenant {
 				continue
 			}
-			set := c.ownerSet[g.Service]
+			set := c.ownerSet[policy.Service]
 			if set == nil {
 				set = make(map[spiffeid.ID]struct{})
-				c.ownerSet[g.Service] = set
+				c.ownerSet[policy.Service] = set
 			}
-			for _, owner := range c.members(g.Principal) {
+			for _, owner := range c.members(policy.Principal) {
 				if _, exists := set[owner]; !exists {
 					set[owner] = struct{}{}
-					c.ownersByService[g.Service] = append(c.ownersByService[g.Service], owner)
+					c.ownersByService[policy.Service] = append(c.ownersByService[policy.Service], owner)
 				}
 			}
 		}
@@ -182,7 +174,7 @@ func (c *State) buildIndexes(tenant string) {
 	}
 }
 
-// DecodeBindPolicy is shared by the full compiler and the lease admission index.
+// DecodeBindPolicy is shared by the full compiler and the endpoint bind index.
 func DecodeBindPolicy(obj store.Object) (model.BindPolicy, error) {
 	var record struct {
 		Spec model.BindPolicy `json:"spec"`
@@ -196,25 +188,6 @@ func DecodeBindPolicy(obj store.Object) (model.BindPolicy, error) {
 	return record.Spec, nil
 }
 
-func DecodeEndpoint(obj store.Object) (EndpointRecord, error) {
-	var record EndpointRecord
-	if err := json.Unmarshal(obj.Data, &record); err != nil {
-		return record, err
-	}
-	e := record.Endpoint
-	if !model.ExactName(e.Tenant) || !model.ExactName(e.Service) || !model.ExactName(e.InstanceID) || e.Owner.IsZero() || e.Generation == 0 || obj.Key != storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID) {
-		return record, model.ErrInvalid
-	}
-	if !record.RemovedAt.IsZero() {
-		if !record.RetainUntil.After(record.RemovedAt) {
-			return record, model.ErrInvalid
-		}
-	} else if !model.ExactName(e.Port) || !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() || e.Address.Addr().IsMulticast() || e.LeaseExpiresAt.IsZero() {
-		return record, model.ErrInvalid
-	}
-	return record, nil
-}
-
 func (c State) CanBind(tenant, service string, workload spiffeid.ID) bool {
 	if workload.IsZero() {
 		return false
@@ -223,8 +196,8 @@ func (c State) CanBind(tenant, service string, workload spiffeid.ID) bool {
 		_, ok := c.ownerSet[service][workload]
 		return ok
 	}
-	for _, g := range c.Grants {
-		if g.Tenant == tenant && g.Service == service && c.matchesID(g.Principal, workload) {
+	for _, policy := range c.BindPolicies {
+		if policy.Tenant == tenant && policy.Service == service && c.matchesID(policy.Principal, workload) {
 			return true
 		}
 	}
@@ -247,8 +220,8 @@ func TopologyChanged(before, after store.Object) bool {
 		return true
 	}
 	if before.Key.Kind == model.EndpointKind {
-		a, aerr := DecodeEndpoint(before)
-		b, berr := DecodeEndpoint(after)
+		a, aerr := endpoint.Decode(before)
+		b, berr := endpoint.Decode(after)
 		if aerr != nil || berr != nil {
 			return true
 		}

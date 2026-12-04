@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
@@ -130,7 +129,7 @@ func TestEphemeralGCAndNodeEndpointOwnership(t *testing.T) {
 		{ID: "durable", Tenant: "default", Status: model.NodeStatus{LastContact: time.Now().Add(-2 * time.Second)}},
 	} {
 		put(storekeys.Node(n.ID), n)
-		put(storekeys.Endpoint(n.Tenant, "api", owner, n.ID), compiler.EndpointRecord{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
+		put(storekeys.Endpoint(n.Tenant, "api", owner, n.ID), endpoint.Record{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
 	}
 	objects, err := s.ListObjects(ctx, model.SystemTenant, model.NodeKind)
 	if err != nil {

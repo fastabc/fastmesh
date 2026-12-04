@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -16,12 +16,12 @@ import (
 func TestRenewalSupersedesExpiryAndFailedWorkCanRetry(t *testing.T) {
 	now := time.Now()
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "one", Owner: spiffeid.RequireFromString("spiffe://test/owner"), Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, LeaseExpiresAt: now.Add(time.Minute)}
-	data, _ := json.Marshal(compiler.EndpointRecord{Endpoint: e})
+	data, _ := json.Marshal(endpoint.Record{Endpoint: e})
 	obj := store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), ResourceVersion: 1, Data: data}
 	var s Schedule
 	s.Reset([]store.Object{obj})
 	e.LeaseExpiresAt = now.Add(2 * time.Minute)
-	obj.Data, _ = json.Marshal(compiler.EndpointRecord{Endpoint: e})
+	obj.Data, _ = json.Marshal(endpoint.Record{Endpoint: e})
 	obj.ResourceVersion = 2
 	s.Apply([]store.Event{{Type: store.EventPut, Object: obj}})
 	if len(s.Due(now.Add(time.Minute))) != 0 {

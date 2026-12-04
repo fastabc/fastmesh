@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
@@ -107,6 +108,6 @@ func belongsToService(obj store.Object, tenant, service string) bool {
 	if obj.Key.Tenant != tenant {
 		return false
 	}
-	var record compiler.EndpointRecord
+	var record endpoint.Record
 	return json.Unmarshal(obj.Data, &record) == nil && record.Endpoint.Service == service
 }

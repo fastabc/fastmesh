@@ -3,12 +3,11 @@ package endpoint_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/store/memory"
 )
 
@@ -41,7 +40,7 @@ func TestExpireObjectPreservesTombstoneNodeID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetObject after expiry: %v", err)
 	}
-	var record compiler.EndpointRecord
+	var record endpoint.Record
 	if err := json.Unmarshal(after.Data, &record); err != nil {
 		t.Fatal(err)
 	}

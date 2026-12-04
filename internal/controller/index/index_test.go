@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -31,7 +32,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
 	caller := spiffeid.RequireFromString("spiffe://test/caller")
 	service := object(t, model.ServiceKind, "api", model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}})
-	grant := object(t, model.BindPolicyKind, "grant", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: owner}})
+	grant := object(t, model.BindPolicyKind, "bind", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: owner}})
 	access := object(t, model.AuthorizationPolicyKind, "access", model.AuthorizationPolicy{Tenant: "default", Service: "api", Source: model.Principal{ID: caller}})
 	for _, obj := range []store.Object{service, grant, access} {
 		if _, err := backing.PutObject(ctx, obj); err != nil {
@@ -56,12 +57,12 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T
 	// must see the whole revision, never an intermediate union of authorities.
 	replacement := object(t, model.BindPolicyKind, "new", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: caller}})
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "new", Owner: owner, Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(time.Minute)}
-	data, err := json.Marshal(compiler.EndpointRecord{Endpoint: e})
+	data, err := json.Marshal(endpoint.Record{Endpoint: e})
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint := store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data}
-	i.apply(store.RevisionBatch{Revision: v.Revision + 1, Events: []store.Event{{Type: store.EventDelete, Object: grant}, {Type: store.EventPut, Object: replacement}, {Type: store.EventPut, Object: endpoint}}})
+	epObj := store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data}
+	i.apply(store.RevisionBatch{Revision: v.Revision + 1, Events: []store.Event{{Type: store.EventDelete, Object: grant}, {Type: store.EventPut, Object: replacement}, {Type: store.EventPut, Object: epObj}}})
 	select {
 	case <-events:
 	default:
@@ -71,11 +72,11 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	nextCat, err := next.Catalog()
+	nextCat, err := next.DecodedState()
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldCat, err := old.Catalog()
+	oldCat, err := old.DecodedState()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestWatchLossRebuildsFromCoherentView(t *testing.T) {
 			t.Fatal(err)
 		}
 		if snap.Revision >= saved.ResourceVersion {
-			cat, err := snap.Catalog()
+			cat, err := snap.DecodedState()
 			if err != nil || len(cat.Services) != 1 {
 				t.Fatal("rebuild lost committed object")
 			}
@@ -191,7 +192,7 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingPreviousView(t 
 	s := memory.New()
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
 	group := object(t, model.PrincipalGroupKind, "owners", model.PrincipalGroup{Tenant: "default", Name: "owners", Members: []spiffeid.ID{owner}})
-	grant := object(t, model.BindPolicyKind, "grant", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{Group: "owners"}})
+	grant := object(t, model.BindPolicyKind, "bind", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{Group: "owners"}})
 	for _, o := range []store.Object{group, grant} {
 		if _, err := s.PutObject(ctx, o); err != nil {
 			t.Fatal(err)
@@ -296,7 +297,7 @@ func TestIndexApplyAllPutThenDeleteAndDeleteThenPutDeadlines(t *testing.T) {
 			Generation: 1, Ready: removedAt.IsZero(), Serving: removedAt.IsZero(),
 			LeaseExpiresAt: expiresAt,
 		}
-		data, err := json.Marshal(compiler.EndpointRecord{Endpoint: e, RemovedAt: removedAt})
+		data, err := json.Marshal(endpoint.Record{Endpoint: e, RemovedAt: removedAt})
 		if err != nil {
 			t.Fatal(err)
 		}

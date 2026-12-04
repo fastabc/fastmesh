@@ -92,7 +92,7 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 	if err != nil || len(objects) != 1 {
 		t.Fatalf("cascade left endpoints=%d err=%v", len(objects), err)
 	}
-	var remaining compiler.EndpointRecord
+	var remaining endpoint.Record
 	if err := json.Unmarshal(objects[0].Data, &remaining); err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false, "port_not_found", ExplainRequest{Source: orders, Service: "payments", Port: "grpc"})
-	check(false, "missing_service_access", req)
+	check(false, "missing_authorization_policy", req)
 
 	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{
 		Tenant:  model.DefaultTenant,
@@ -289,7 +289,7 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false, "l7_rule_mismatch", ExplainRequest{Source: orders, Service: "payments", Port: "http", Method: "POST", Path: "/other"})
-	check(false, "missing_bind_grant", req)
+	check(false, "missing_bind_policy", req)
 
 	if err := c.PutBindPolicy(ctx, model.BindPolicy{
 		Tenant:    model.DefaultTenant,
@@ -313,7 +313,7 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 		Serving:        true,
 		LeaseExpiresAt: time.Now().Add(time.Minute),
 	}
-	raw, err := json.Marshal(compiler.EndpointRecord{NodeID: "n1", Endpoint: ep})
+	raw, err := json.Marshal(endpoint.Record{NodeID: "n1", Endpoint: ep})
 	if err != nil {
 		t.Fatal(err)
 	}

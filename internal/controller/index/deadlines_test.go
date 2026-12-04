@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -26,7 +26,7 @@ func TestIndexDeadlineImmutabilityOnRenewal(t *testing.T) {
 		InstanceID: "inst-1", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8080"),
 		Ready: true, Serving: true, LeaseExpiresAt: t0.Add(30 * time.Second),
 	}
-	raw1, _ := json.Marshal(compiler.EndpointRecord{NodeID: "n1", Endpoint: ep})
+	raw1, _ := json.Marshal(endpoint.Record{NodeID: "n1", Endpoint: ep})
 	key := storekeys.Endpoint(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID)
 	obj1 := store.Object{Key: key, ResourceVersion: 1, Data: raw1}
 
@@ -46,7 +46,7 @@ func TestIndexDeadlineImmutabilityOnRenewal(t *testing.T) {
 	}
 
 	ep.LeaseExpiresAt = t0.Add(60 * time.Second)
-	raw2, _ := json.Marshal(compiler.EndpointRecord{NodeID: "n1", Endpoint: ep})
+	raw2, _ := json.Marshal(endpoint.Record{NodeID: "n1", Endpoint: ep})
 	idx.apply(store.RevisionBatch{
 		Revision: 2,
 		Events:   []store.Event{{Type: store.EventPut, Object: store.Object{Key: key, ResourceVersion: 2, Data: raw2}}},
@@ -94,7 +94,7 @@ func TestIndexSurvivesRevisionBurst(t *testing.T) {
 			Address: netip.MustParseAddrPort("127.0.0.1:8080"),
 			Ready:   true, Serving: true, LeaseExpiresAt: t0.Add(time.Duration(30+i) * time.Second),
 		}
-		raw, _ := json.Marshal(compiler.EndpointRecord{NodeID: "n1", Endpoint: ep})
+		raw, _ := json.Marshal(endpoint.Record{NodeID: "n1", Endpoint: ep})
 		saved, err := s.PutObject(ctx, store.Object{
 			Key:  storekeys.Endpoint(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID),
 			Data: raw,
@@ -147,7 +147,7 @@ func BenchmarkIndexLeaseRenewal10kEndpoints(b *testing.B) {
 				Address: netip.MustParseAddrPort("127.0.0.1:8080"),
 				Ready:   true, Serving: true, LeaseExpiresAt: t0.Add(30 * time.Second),
 			}
-			raw, _ := json.Marshal(compiler.EndpointRecord{NodeID: "n1", Endpoint: ep})
+			raw, _ := json.Marshal(endpoint.Record{NodeID: "n1", Endpoint: ep})
 			objs = append(objs, store.Object{
 				Key:             storekeys.Endpoint(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID),
 				ResourceVersion: 1,
@@ -168,7 +168,7 @@ func BenchmarkIndexLeaseRenewal10kEndpoints(b *testing.B) {
 		Address: netip.MustParseAddrPort("127.0.0.1:8080"),
 		Ready:   true, Serving: true, LeaseExpiresAt: t0.Add(60 * time.Second),
 	}
-	renewRaw, _ := json.Marshal(compiler.EndpointRecord{NodeID: "n1", Endpoint: renewEP})
+	renewRaw, _ := json.Marshal(endpoint.Record{NodeID: "n1", Endpoint: renewEP})
 	renewKey := storekeys.Endpoint(renewEP.Tenant, renewEP.Service, renewEP.Owner, renewEP.InstanceID)
 
 	b.ReportAllocs()
