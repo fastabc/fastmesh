@@ -69,46 +69,18 @@ func (s *Authenticator) authorizeSession(ctx context.Context, nodeID, requestedT
 		if err != nil {
 			return node, grpcerr.FromStoreError(err)
 		}
+		if node.Intent == model.IntentDisabled {
+			return node, status.Error(codes.PermissionDenied, "node is disabled")
+		}
 	} else {
 		id, cert, err := PeerSVID(ctx)
 		if err != nil {
 			return node, err
 		}
-		var obj store.Object
-		if s.NodeObject != nil {
-			var ok bool
-			if obj, ok = s.NodeObject(nodeID); !ok {
-				obj, err = s.Objects.GetObject(ctx, storekeys.Node(nodeID))
-			}
-		} else {
-			obj, err = s.Objects.GetObject(ctx, storekeys.Node(nodeID))
-		}
+		node, err = s.loadVerifiedNode(ctx, nodeID, id, cert)
 		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return node, status.Error(codes.PermissionDenied, "node is not enrolled")
-			}
-			return node, grpcerr.FromStoreError(err)
+			return node, err
 		}
-		if err := json.Unmarshal(obj.Data, &node); err != nil {
-			return node, status.Error(codes.Internal, "invalid node registration")
-		}
-		// Enrollment or Registration establishes the workload ID.
-		if node.ID != nodeID || node.WorkloadID.IsZero() || node.WorkloadID != id {
-			return node, status.Error(codes.PermissionDenied, "node does not belong to peer")
-		}
-		if node.EnrollmentKey != "" {
-			peerKey := enrollment.KeyID(cert.RawSubjectPublicKeyInfo)
-			prevValid := node.PreviousEnrollmentKey != "" &&
-				node.PreviousEnrollmentKey == peerKey &&
-				!node.PreviousEnrollmentKeyUntil.IsZero() &&
-				time.Now().UTC().Before(node.PreviousEnrollmentKeyUntil)
-			if node.EnrollmentKey != peerKey && !prevValid {
-				return node, status.Error(codes.PermissionDenied, "node does not belong to peer")
-			}
-		}
-	}
-	if node.Intent == model.IntentDisabled {
-		return node, status.Error(codes.PermissionDenied, "node is disabled")
 	}
 	if node.Tenant == "" {
 		node.Tenant = model.DefaultTenant
@@ -123,6 +95,57 @@ func (s *Authenticator) authorizeSession(ctx context.Context, nodeID, requestedT
 		if err := s.recordLastContact(ctx, nodeID, node.Status.LastContact); err != nil {
 			return node, err
 		}
+	}
+	return node, nil
+}
+
+func (s *Authenticator) loadVerifiedNode(ctx context.Context, nodeID string, id spiffeid.ID, cert *x509.Certificate) (model.Node, error) {
+	if s.NodeObject != nil {
+		if obj, ok := s.NodeObject(nodeID); ok {
+			node, err := verifyPeerNode(obj, nodeID, id, cert)
+			if err == nil {
+				return node, nil
+			}
+			// Re-verify against the authoritative store before denying a cached
+			// node so read-after-write updates (e.g. RenewEnrollment key
+			// rotation, re-enable, or identity updates) do not cause false
+			// rejections while the in-memory index catches up.
+			if s.Objects == nil {
+				return model.Node{}, err
+			}
+		}
+	}
+	obj, err := s.Objects.GetObject(ctx, storekeys.Node(nodeID))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return model.Node{}, status.Error(codes.PermissionDenied, "node is not enrolled")
+		}
+		return model.Node{}, grpcerr.FromStoreError(err)
+	}
+	return verifyPeerNode(obj, nodeID, id, cert)
+}
+
+func verifyPeerNode(obj store.Object, nodeID string, id spiffeid.ID, cert *x509.Certificate) (model.Node, error) {
+	var node model.Node
+	if err := json.Unmarshal(obj.Data, &node); err != nil {
+		return model.Node{}, status.Error(codes.Internal, "invalid node registration")
+	}
+	// Enrollment or Registration establishes the workload ID.
+	if node.ID != nodeID || node.WorkloadID.IsZero() || node.WorkloadID != id {
+		return model.Node{}, status.Error(codes.PermissionDenied, "node does not belong to peer")
+	}
+	if node.EnrollmentKey != "" {
+		peerKey := enrollment.KeyID(cert.RawSubjectPublicKeyInfo)
+		prevValid := node.PreviousEnrollmentKey != "" &&
+			node.PreviousEnrollmentKey == peerKey &&
+			!node.PreviousEnrollmentKeyUntil.IsZero() &&
+			time.Now().UTC().Before(node.PreviousEnrollmentKeyUntil)
+		if node.EnrollmentKey != peerKey && !prevValid {
+			return model.Node{}, status.Error(codes.PermissionDenied, "node does not belong to peer")
+		}
+	}
+	if node.Intent == model.IntentDisabled {
+		return model.Node{}, status.Error(codes.PermissionDenied, "node is disabled")
 	}
 	return node, nil
 }

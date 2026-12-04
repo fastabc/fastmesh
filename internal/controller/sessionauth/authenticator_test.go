@@ -11,13 +11,17 @@ import (
 	"errors"
 	"math/big"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
@@ -59,7 +63,17 @@ func (s failingGetStore) GetObject(context.Context, store.ObjectKey) (store.Obje
 	return store.Object{}, s.err
 }
 
-func peerContextWithSVID(t *testing.T, spiffeURI string) context.Context {
+type countingGetStore struct {
+	store.ObjectStore
+	gets atomic.Int32
+}
+
+func (s *countingGetStore) GetObject(ctx context.Context, key store.ObjectKey) (store.Object, error) {
+	s.gets.Add(1)
+	return s.ObjectStore.GetObject(ctx, key)
+}
+
+func peerContextAndCert(t *testing.T, spiffeURI string) (context.Context, *x509.Certificate) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -85,7 +99,13 @@ func peerContextWithSVID(t *testing.T, spiffeURI string) context.Context {
 	}
 	return peer.NewContext(context.Background(), &peer.Peer{
 		AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}},
-	})
+	}), cert
+}
+
+func peerContextWithSVID(t *testing.T, spiffeURI string) context.Context {
+	t.Helper()
+	ctx, _ := peerContextAndCert(t, spiffeURI)
+	return ctx
 }
 
 func TestAuthorizeSessionPreservesTransientStoreErrorsForHAFailover(t *testing.T) {
@@ -131,4 +151,216 @@ func TestDevInsecureHonorsRequestedTenantAndCell(t *testing.T) {
 	if node.ManagedLabels[model.CellLabel] != "us-west" {
 		t.Fatalf("node.ManagedLabels=%v, want cell us-west", node.ManagedLabels)
 	}
+}
+
+func marshalNodeObject(t *testing.T, node model.Node) store.Object {
+	t.Helper()
+	data, err := json.Marshal(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.Object{Key: storekeys.Node(node.ID), Data: data}
+}
+
+func TestAuthorizeSessionFallsBackToStoreOnStaleCachedEnrollmentKey(t *testing.T) {
+	t.Parallel()
+
+	const spiffeURI = "spiffe://test/orders"
+	workloadID := spiffeid.RequireFromString(spiffeURI)
+	oldCtx, oldCert := peerContextAndCert(t, spiffeURI)
+	newCtx, newCert := peerContextAndCert(t, spiffeURI)
+	wrongCtx, _ := peerContextAndCert(t, spiffeURI)
+
+	oldKey := enrollment.KeyID(oldCert.RawSubjectPublicKeyInfo)
+	newKey := enrollment.KeyID(newCert.RawSubjectPublicKeyInfo)
+
+	cachedObj := marshalNodeObject(t, model.Node{
+		ID:            "node-1",
+		Tenant:        "default",
+		WorkloadID:    workloadID,
+		EnrollmentKey: oldKey,
+		Intent:        model.IntentActive,
+	})
+	freshObj := marshalNodeObject(t, model.Node{
+		ID:            "node-1",
+		Tenant:        "default",
+		WorkloadID:    workloadID,
+		EnrollmentKey: newKey,
+		Intent:        model.IntentActive,
+	})
+
+	backing := memory.New()
+	if _, err := backing.PutObject(context.Background(), freshObj); err != nil {
+		t.Fatal(err)
+	}
+	counted := &countingGetStore{ObjectStore: backing}
+	a := &Authenticator{
+		Objects: counted,
+		NodeObject: func(nodeID string) (store.Object, bool) {
+			if nodeID == "node-1" {
+				return cachedObj, true
+			}
+			return store.Object{}, false
+		},
+	}
+
+	// Rotated key misses the stale cached enrollment key, falls back to store, and succeeds.
+	got, err := a.AuthorizeSession(newCtx, "node-1", "default")
+	if err != nil {
+		t.Fatalf("AuthorizeSession with rotated key failed: %v", err)
+	}
+	if got.EnrollmentKey != newKey {
+		t.Fatalf("returned EnrollmentKey=%q, want %q", got.EnrollmentKey, newKey)
+	}
+	if counted.gets.Load() != 1 {
+		t.Fatalf("authoritative store reads=%d, want 1", counted.gets.Load())
+	}
+
+	// Cache-hit allow still stays on the hot path with zero store reads.
+	counted.gets.Store(0)
+	if _, err := a.AuthorizeSession(oldCtx, "node-1", "default"); err != nil {
+		t.Fatalf("AuthorizeSession matching cache failed: %v", err)
+	}
+	if counted.gets.Load() != 0 {
+		t.Fatalf("hot-path cache hit performed %d store reads, want 0", counted.gets.Load())
+	}
+
+	// Unknown key rejects even after authoritative fallback.
+	counted.gets.Store(0)
+	if _, err := a.AuthorizeSession(wrongCtx, "node-1", "default"); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("AuthorizeSession with wrong key code=%v err=%v, want PermissionDenied", status.Code(err), err)
+	}
+	if counted.gets.Load() != 1 {
+		t.Fatalf("rejected fallback store reads=%d, want 1", counted.gets.Load())
+	}
+
+	// Transient store error during fallback is preserved instead of returning stale PermissionDenied.
+	transientAuth := &Authenticator{
+		Objects: failingGetStore{ObjectStore: memory.New(), err: errors.New("etcd dial timeout")},
+		NodeObject: func(string) (store.Object, bool) {
+			return cachedObj, true
+		},
+	}
+	if _, err := transientAuth.AuthorizeSession(newCtx, "node-1", "default"); status.Code(err) != codes.Unavailable {
+		t.Fatalf("fallback transient store error code=%v err=%v, want Unavailable", status.Code(err), err)
+	}
+}
+
+func TestAuthorizeSessionFallsBackToStoreOnStaleCachedDisabledAndIdentity(t *testing.T) {
+	t.Parallel()
+
+	peerCtx, _ := peerContextAndCert(t, "spiffe://test/orders")
+	ordersID := spiffeid.RequireFromString("spiffe://test/orders")
+	staleID := spiffeid.RequireFromString("spiffe://test/stale-orders")
+
+	t.Run("re-enabled node allowed via store fallback", func(t *testing.T) {
+		backing := memory.New()
+		cached := marshalNodeObject(t, model.Node{
+			ID:         "node-1",
+			Tenant:     "default",
+			WorkloadID: ordersID,
+			Intent:     model.IntentDisabled,
+		})
+		fresh := marshalNodeObject(t, model.Node{
+			ID:         "node-1",
+			Tenant:     "default",
+			WorkloadID: ordersID,
+			Intent:     model.IntentActive,
+		})
+		if _, err := backing.PutObject(context.Background(), fresh); err != nil {
+			t.Fatal(err)
+		}
+		counted := &countingGetStore{ObjectStore: backing}
+		a := &Authenticator{
+			Objects: counted,
+			NodeObject: func(string) (store.Object, bool) {
+				return cached, true
+			},
+		}
+		if _, err := a.AuthorizeSession(peerCtx, "node-1", "default"); err != nil {
+			t.Fatalf("AuthorizeSession failed on re-enabled node: %v", err)
+		}
+		if counted.gets.Load() != 1 {
+			t.Fatalf("store reads=%d, want 1", counted.gets.Load())
+		}
+	})
+
+	t.Run("genuinely disabled node still denied", func(t *testing.T) {
+		backing := memory.New()
+		disabled := marshalNodeObject(t, model.Node{
+			ID:         "node-1",
+			Tenant:     "default",
+			WorkloadID: ordersID,
+			Intent:     model.IntentDisabled,
+		})
+		if _, err := backing.PutObject(context.Background(), disabled); err != nil {
+			t.Fatal(err)
+		}
+		counted := &countingGetStore{ObjectStore: backing}
+		a := &Authenticator{
+			Objects: counted,
+			NodeObject: func(string) (store.Object, bool) {
+				return disabled, true
+			},
+		}
+		_, err := a.AuthorizeSession(peerCtx, "node-1", "default")
+		if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "disabled") {
+			t.Fatalf("AuthorizeSession err=%v, want PermissionDenied disabled", err)
+		}
+		if counted.gets.Load() != 1 {
+			t.Fatalf("store reads=%d, want 1", counted.gets.Load())
+		}
+	})
+
+	t.Run("stale cached identity falls back to store", func(t *testing.T) {
+		backing := memory.New()
+		cached := marshalNodeObject(t, model.Node{
+			ID:         "node-1",
+			Tenant:     "default",
+			WorkloadID: staleID,
+			Intent:     model.IntentActive,
+		})
+		fresh := marshalNodeObject(t, model.Node{
+			ID:         "node-1",
+			Tenant:     "default",
+			WorkloadID: ordersID,
+			Intent:     model.IntentActive,
+		})
+		if _, err := backing.PutObject(context.Background(), fresh); err != nil {
+			t.Fatal(err)
+		}
+		counted := &countingGetStore{ObjectStore: backing}
+		a := &Authenticator{
+			Objects: counted,
+			NodeObject: func(string) (store.Object, bool) {
+				return cached, true
+			},
+		}
+		if _, err := a.AuthorizeSession(peerCtx, "node-1", "default"); err != nil {
+			t.Fatalf("AuthorizeSession failed on stale identity fallback: %v", err)
+		}
+		if counted.gets.Load() != 1 {
+			t.Fatalf("store reads=%d, want 1", counted.gets.Load())
+		}
+	})
+
+	t.Run("stale cached node absent in store returns not enrolled", func(t *testing.T) {
+		backing := memory.New()
+		cached := marshalNodeObject(t, model.Node{
+			ID:         "node-1",
+			Tenant:     "default",
+			WorkloadID: staleID,
+			Intent:     model.IntentActive,
+		})
+		a := &Authenticator{
+			Objects: backing,
+			NodeObject: func(string) (store.Object, bool) {
+				return cached, true
+			},
+		}
+		_, err := a.AuthorizeSession(peerCtx, "node-1", "default")
+		if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "not enrolled") {
+			t.Fatalf("AuthorizeSession err=%v, want PermissionDenied not enrolled", err)
+		}
+	})
 }
