@@ -1,11 +1,9 @@
-package endpointrpc
+package endpoint_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
-	"net/netip"
 	"strings"
 	"testing"
 
@@ -24,29 +22,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
-
-var ctx = context.Background()
-
-func put(t *testing.T, s store.ObjectStore, key store.ObjectKey, value any) store.Object {
-	t.Helper()
-	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	obj, err := s.PutObject(ctx, store.Object{Key: key, Data: data})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return obj
-}
-func seed(t *testing.T, s store.ObjectStore) (model.NodeIdentity, endpoint.Registration) {
-	t.Helper()
-
-	session := model.NodeIdentity{Tenant: "acme", NodeID: "node-payments", WorkloadID: spiffeid.RequireFromString("spiffe://test/payments")}
-	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}, map[string]any{"spec": model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}})
-	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.BindPolicyKind, Name: "payments"}, map[string]any{"spec": model.BindPolicy{Tenant: "acme", Service: "payments", Principal: model.Principal{ID: session.WorkloadID}}})
-	return session, endpoint.Registration{Service: "payments", Port: "api", InstanceID: "instance-1", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:10001"), Ready: true}
-}
 
 func TestRPCErrorClassification(t *testing.T) {
 	for _, tc := range []struct {
@@ -77,7 +52,7 @@ func TestRPCErrorClassification(t *testing.T) {
 func TestEndpointRPCSharesDiscoveryServerAndSessionAuth(t *testing.T) {
 	backing := memory.New()
 	session, req := seed(t, backing)
-	rpc := &Server{Manager: &endpoint.Manager{Objects: backing, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+	rpc := &endpoint.Server{Manager: &endpoint.Manager{Objects: backing, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
 		v, err := backing.View(ctx, compiler.Ranges(tenant))
 		if err != nil {
 			return false, err
@@ -102,7 +77,7 @@ func TestEndpointRPCSharesDiscoveryServerAndSessionAuth(t *testing.T) {
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = server.Serve(lis) }()
 	t.Cleanup(server.Stop)
-	conn, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	conn, err := grpc.NewClient("passthrough:///endpoints", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +128,7 @@ func TestRegisterRPCAdditiveConditions(t *testing.T) {
 		}
 		return c.CanBind(tenant, service, workload), nil
 	}}
-	rpc := Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (model.NodeIdentity, error) { return session, nil }}
+	rpc := endpoint.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (model.NodeIdentity, error) { return session, nil }}
 	for _, terminating := range []bool{false, true} {
 		_, err := rpc.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{NodeId: session.NodeID, Service: req.Service, Port: req.Port, InstanceId: req.InstanceID, Generation: req.Generation, Address: req.Address.String(), Serving: true, Terminating: terminating})
 		if err != nil {

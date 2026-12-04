@@ -19,8 +19,8 @@ type EnrollmentTokenRequest struct {
 	Ephemeral                    bool
 }
 
-// ManagedIdentity holds the server-assigned identity and cell of a managed token.
-type ManagedIdentity struct {
+// EnrollmentIdentity holds the server-assigned identity and cell of an enrollment token.
+type EnrollmentIdentity struct {
 	NodeName   string `json:"node_name"`
 	WorkloadID string `json:"workload_id"`
 	Cell       string `json:"cell,omitempty"`
@@ -42,7 +42,7 @@ func (m *Manager) CreateEnrollment(ctx context.Context, req EnrollmentTokenReque
 	}
 	return m.create(ctx, RegistrationTokenRequest{
 		Tenant: req.Tenant, Description: req.Description, TTL: req.TTL, MaxUses: 1, Ephemeral: req.Ephemeral,
-	}, &ManagedIdentity{NodeName: req.NodeName, WorkloadID: id.String(), Cell: cell})
+	}, &EnrollmentIdentity{NodeName: req.NodeName, WorkloadID: id.String(), Cell: cell})
 }
 
 type managedEnrollment struct {
@@ -56,7 +56,7 @@ type managedEnrollment struct {
 // committed chain. The issuer may be called again if commits race.
 func (m *Manager) Enroll(
 	ctx context.Context, raw, cell string, csr *x509.CertificateRequest,
-	build func(Token, ManagedIdentity) (model.Node, error),
+	build func(Token, EnrollmentIdentity) (model.Node, error),
 	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error),
 ) (model.Node, [][]byte, error) {
 	if csr == nil || csr.CheckSignature() != nil {

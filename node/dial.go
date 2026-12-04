@@ -5,9 +5,32 @@ import (
 	"net"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
+
+func PeerID(conn net.Conn) (spiffeid.ID, bool) { return dataplane.PeerID(conn) }
+
+func PeerFromContext(ctx context.Context) (spiffeid.ID, bool) {
+	return dataplane.PeerFromContext(ctx)
+}
+
+// WaitService waits for a locally selectable endpoint, not remote business health.
+// Start must have been called. Cancel ctx to stop waiting for a missing service.
+func (n *Node) WaitService(ctx context.Context, ref ServiceRef) error {
+	n.mu.Lock()
+	started, closed, lifetime := n.started, n.closed, n.ctx
+	n.mu.Unlock()
+	if !started || closed {
+		return net.ErrClosed
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(lifetime, cancel)
+	defer stop()
+	return n.runtime.WaitService(ctx, ref)
+}
 
 func (n *Node) Dial(ctx context.Context, service ServiceRef) (net.Conn, error) {
 	return n.dialPlan(ctx, service, n.runtime.CurrentPlan())

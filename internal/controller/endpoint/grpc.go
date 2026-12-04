@@ -1,11 +1,10 @@
-package endpointrpc
+package endpoint
 
 import (
 	"context"
 	"net/netip"
 
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
-	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc/codes"
@@ -14,9 +13,10 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// Server adapts Manager to the endpoint.v1.EndpointRegistry gRPC service.
 type Server struct {
 	endpointv1.UnimplementedEndpointRegistryServer
-	Manager          *endpoint.Manager
+	Manager          *Manager
 	AuthorizeSession func(context.Context, string) (model.NodeIdentity, error)
 }
 
@@ -36,11 +36,11 @@ func (s *Server) RegisterEndpoint(ctx context.Context, req *endpointv1.RegisterE
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid endpoint address")
 	}
-	endpoint, err := s.Manager.Register(ctx, session, endpoint.Registration{Service: req.GetService(), Port: req.GetPort(), InstanceID: req.GetInstanceId(), Generation: req.GetGeneration(), Address: addr, Ready: req.GetReady(), Serving: req.GetServing(), Terminating: req.GetTerminating()})
+	ep, err := s.Manager.Register(ctx, session, Registration{Service: req.GetService(), Port: req.GetPort(), InstanceID: req.GetInstanceId(), Generation: req.GetGeneration(), Address: addr, Ready: req.GetReady(), Serving: req.GetServing(), Terminating: req.GetTerminating()})
 	if err != nil {
 		return nil, grpcerr.FromError(err)
 	}
-	return lease(endpoint), nil
+	return endpointLease(ep), nil
 }
 
 func (s *Server) RenewEndpoint(ctx context.Context, req *endpointv1.EndpointRequest) (*endpointv1.EndpointLease, error) {
@@ -48,11 +48,11 @@ func (s *Server) RenewEndpoint(ctx context.Context, req *endpointv1.EndpointRequ
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := s.Manager.Renew(ctx, session, req.GetService(), req.GetInstanceId(), req.GetGeneration())
+	ep, err := s.Manager.Renew(ctx, session, req.GetService(), req.GetInstanceId(), req.GetGeneration())
 	if err != nil {
 		return nil, grpcerr.FromError(err)
 	}
-	return lease(endpoint), nil
+	return endpointLease(ep), nil
 }
 
 func (s *Server) DeregisterEndpoint(ctx context.Context, req *endpointv1.EndpointRequest) (*emptypb.Empty, error) {
@@ -66,7 +66,7 @@ func (s *Server) DeregisterEndpoint(ctx context.Context, req *endpointv1.Endpoin
 	return &emptypb.Empty{}, nil
 }
 
-func lease(e model.Endpoint) *endpointv1.EndpointLease {
+func endpointLease(e model.Endpoint) *endpointv1.EndpointLease {
 	return &endpointv1.EndpointLease{OwnerWorkloadId: e.Owner.String(), Generation: e.Generation, ExpiresAt: timestamppb.New(e.LeaseExpiresAt)}
 }
 
@@ -75,9 +75,9 @@ func (s *Server) SetEndpointServing(ctx context.Context, req *endpointv1.Endpoin
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := s.Manager.SetServing(ctx, session, req.GetService(), req.GetInstanceId(), req.GetGeneration(), req.GetServing())
+	ep, err := s.Manager.SetServing(ctx, session, req.GetService(), req.GetInstanceId(), req.GetGeneration(), req.GetServing())
 	if err != nil {
 		return nil, grpcerr.FromError(err)
 	}
-	return lease(endpoint), nil
+	return endpointLease(ep), nil
 }

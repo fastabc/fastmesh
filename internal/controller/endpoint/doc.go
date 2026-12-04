@@ -1,2 +1,2 @@
-// Package endpoint owns fenced endpoint registration, renewal, termination and expiry writes.
+// Package endpoint owns fenced endpoint registration, renewal, termination, expiry writes, and the EndpointRegistry gRPC service.
 package endpoint

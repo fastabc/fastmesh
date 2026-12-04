@@ -9,9 +9,16 @@ import (
 	"slices"
 	"time"
 
+	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/backoff"
+	"github.com/fastabc/fastmesh/internal/controller/discovery"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/registration"
 	"github.com/fastabc/fastmesh/internal/controller/storeschema"
+	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -21,6 +28,23 @@ const gracefulStopTimeout = 5 * time.Second
 // ErrStoreSchema is returned when Serve or Run encounters an unversioned or
 // incompatible control-plane store.
 var ErrStoreSchema = storeschema.ErrStoreSchema
+
+// RegisterServices registers Discovery, RegistrationService and EndpointRegistry on one gRPC server.
+func (c *Controller) RegisterServices(gs *grpc.Server) {
+	dcfg := c.cfg.discovery
+	dcfg.Authorize = c.authorizeDiscovery
+	dcfg.Builder = discovery.BuilderFunc(c.build)
+	dcfg.Watch = c.watch
+	discoveryv1.RegisterDiscoveryServer(gs, discovery.New(dcfg))
+	registrationv1.RegisterRegistrationServiceServer(gs, &registration.Server{Tokens: c.onboarding, DevInsecure: c.cfg.DevInsecure, Cell: c.cfg.Cell, TrustDomain: c.cfg.TrustDomain, ControllerAddresses: c.controllerAddresses, AuthorizeWrite: c.requireLeader, CellLabelKey: c.cfg.CellLabelKey})
+	endpointv1.RegisterEndpointRegistryServer(gs, &endpoint.Server{Manager: c.endpoints, AuthorizeSession: func(ctx context.Context, id string) (model.NodeIdentity, error) {
+		session, err := c.authorize(ctx, id, "")
+		return session.Identity, err
+	}})
+	for _, register := range c.cfg.grpcRegistrars {
+		register(gs)
+	}
+}
 
 // Serve runs a standalone controller until cancellation. Embedded products use
 // RegisterServices to attach its RPC services to their own server.

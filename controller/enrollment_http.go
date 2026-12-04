@@ -71,48 +71,6 @@ func validateEnrollmentConfig(cfg Config) error {
 	return nil
 }
 
-// CreateEnrollmentToken issues a short-lived, single-use enrollment token (fmenroll.*).
-// Embedding applications must authorize the requested workload ID and tenant.
-func (c *Controller) CreateEnrollmentToken(ctx context.Context, req EnrollmentTokenRequest) (IssuedToken, error) {
-	if c.cfg.enrollment == nil {
-		return IssuedToken{}, errors.New("controller: managed enrollment is disabled")
-	}
-	if err := c.requireLeader(); err != nil {
-		return IssuedToken{}, err
-	}
-	svid, ids, err := c.enrollmentIdentity(ctx)
-	if err != nil {
-		return IssuedToken{}, err
-	}
-	if _, err := enrollmentWorkload(req.WorkloadID, svid, ids); err != nil {
-		return IssuedToken{}, err
-	}
-	issued, err := c.onboarding.CreateEnrollment(ctx, onboarding.EnrollmentTokenRequest{
-		Tenant:      req.Tenant,
-		NodeName:    req.NodeName,
-		WorkloadID:  req.WorkloadID,
-		Description: req.Description,
-		TTL:         req.TTL,
-		Ephemeral:   req.Ephemeral,
-	}, c.cfg.Cell)
-	if err != nil {
-		return IssuedToken{}, err
-	}
-	return issuedTokenFromOnboarding(issued), nil
-}
-
-// RevokeEnrollmentToken invalidates a token and prevents retrieval of a prior
-// enrollment response. Use RevokeNode to remove an already enrolled workload.
-func (c *Controller) RevokeEnrollmentToken(ctx context.Context, id string) error {
-	if c.cfg.enrollment == nil {
-		return errors.New("controller: managed enrollment is disabled")
-	}
-	if err := c.requireLeader(); err != nil {
-		return err
-	}
-	return c.onboarding.RevokeEnrollment(ctx, id)
-}
-
 func (c *Controller) enrollmentIdentity(ctx context.Context) (spiffe.SVID, []string, error) {
 	svid, err := c.cfg.Identity.GetSVID(ctx)
 	if err != nil {
@@ -235,7 +193,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) registerEnrollment(ctx context.Context, req eproto.Request, csr *x509.CertificateRequest,
 	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error),
 ) (model.Node, [][]byte, error) {
-	return c.onboarding.Enroll(ctx, req.Token, c.cfg.Cell, csr, func(tok onboarding.Token, identity onboarding.ManagedIdentity) (model.Node, error) {
+	return c.onboarding.Enroll(ctx, req.Token, c.cfg.Cell, csr, func(tok onboarding.Token, identity onboarding.EnrollmentIdentity) (model.Node, error) {
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return model.Node{}, err

@@ -1,4 +1,4 @@
-package expiry
+package index
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ func TestRenewalSupersedesExpiryAndFailedWorkCanRetry(t *testing.T) {
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "one", Owner: spiffeid.RequireFromString("spiffe://test/owner"), Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, LeaseExpiresAt: now.Add(time.Minute)}
 	data, _ := json.Marshal(endpoint.Record{Endpoint: e})
 	obj := store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), ResourceVersion: 1, Data: data}
-	var s Schedule
+	var s ExpirySchedule
 	s.Reset([]store.Object{obj})
 	e.LeaseExpiresAt = now.Add(2 * time.Minute)
 	obj.Data, _ = json.Marshal(endpoint.Record{Endpoint: e})
@@ -45,7 +45,7 @@ func TestRenewalSupersedesExpiryAndFailedWorkCanRetry(t *testing.T) {
 
 func TestEphemeralNodesUseVersionedDeadlineHeap(t *testing.T) {
 	now := time.Now()
-	s := Schedule{NodeTTL: time.Minute}
+	s := ExpirySchedule{NodeTTL: time.Minute}
 	object := func(contact time.Time, version int64) store.Object {
 		b, err := json.Marshal(model.Node{ID: "ephemeral", Ephemeral: true, Status: model.NodeStatus{LastContact: contact}})
 		if err != nil {

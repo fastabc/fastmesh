@@ -10,7 +10,6 @@ import (
 
 	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
-	"github.com/fastabc/fastmesh/internal/controller/expiry"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/model"
@@ -29,7 +28,7 @@ type Index struct {
 	changed        chan struct{}
 	subscribers    map[string]map[chan struct{}]struct{}
 	resetCount     atomic.Int64
-	Expiry         expiry.Schedule
+	Expiry         ExpirySchedule
 }
 
 func New(objects store.RevisionWatcher, viewer store.Viewer) *Index {

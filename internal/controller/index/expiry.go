@@ -1,4 +1,4 @@
-package expiry
+package index
 
 import (
 	"container/heap"
@@ -11,26 +11,29 @@ import (
 	"github.com/fastabc/fastmesh/store"
 )
 
-type entry struct {
+type expiryEntry struct {
 	object   store.Object
 	deadline time.Time
 }
-type queue []entry
 
-func (q queue) Len() int           { return len(q) }
-func (q queue) Less(i, j int) bool { return q[i].deadline.Before(q[j].deadline) }
-func (q queue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
-func (q *queue) Push(v any)        { *q = append(*q, v.(entry)) }
-func (q *queue) Pop() any          { old := *q; v := old[len(old)-1]; *q = old[:len(old)-1]; return v }
+type expiryQueue []expiryEntry
 
-type Schedule struct {
+func (q expiryQueue) Len() int           { return len(q) }
+func (q expiryQueue) Less(i, j int) bool { return q[i].deadline.Before(q[j].deadline) }
+func (q expiryQueue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
+func (q *expiryQueue) Push(v any)        { *q = append(*q, v.(expiryEntry)) }
+func (q *expiryQueue) Pop() any          { old := *q; v := old[len(old)-1]; *q = old[:len(old)-1]; return v }
+
+// ExpirySchedule tracks endpoint lease, tombstone, and ephemeral node deadlines
+// keyed by store revision so updates supersede older scheduled tasks.
+type ExpirySchedule struct {
 	NodeTTL  time.Duration
 	mu       sync.Mutex
-	pending  queue
+	pending  expiryQueue
 	versions map[store.ObjectKey]int64
 }
 
-func (s *Schedule) Reset(objects []store.Object) {
+func (s *ExpirySchedule) Reset(objects []store.Object) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = nil
@@ -39,7 +42,8 @@ func (s *Schedule) Reset(objects []store.Object) {
 		s.put(obj)
 	}
 }
-func (s *Schedule) put(obj store.Object) {
+
+func (s *ExpirySchedule) put(obj store.Object) {
 	at, ok := endpoint.Deadline(obj)
 	if obj.Key.Kind == model.NodeKind && s.NodeTTL > 0 {
 		var n model.Node
@@ -55,12 +59,13 @@ func (s *Schedule) put(obj store.Object) {
 	}
 	if ok {
 		s.versions[obj.Key] = obj.ResourceVersion
-		heap.Push(&s.pending, entry{obj, at})
+		heap.Push(&s.pending, expiryEntry{obj, at})
 	} else {
 		delete(s.versions, obj.Key)
 	}
 }
-func (s *Schedule) Apply(events []store.Event) {
+
+func (s *ExpirySchedule) Apply(events []store.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.versions == nil {
@@ -74,12 +79,13 @@ func (s *Schedule) Apply(events []store.Event) {
 		}
 	}
 }
-func (s *Schedule) Due(now time.Time) []store.Object {
+
+func (s *ExpirySchedule) Due(now time.Time) []store.Object {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.Object
 	for len(s.pending) > 0 && !now.Before(s.pending[0].deadline) {
-		e := heap.Pop(&s.pending).(entry)
+		e := heap.Pop(&s.pending).(expiryEntry)
 		if s.versions[e.object.Key] == e.object.ResourceVersion {
 			delete(s.versions, e.object.Key)
 			out = append(out, e.object)
@@ -90,12 +96,12 @@ func (s *Schedule) Due(now time.Time) []store.Object {
 
 // Retry retains a failed task until reconciliation can try it again. A newer
 // watch update supersedes it, so an old task cannot expire a renewed instance.
-func (s *Schedule) Retry(obj store.Object) {
+func (s *ExpirySchedule) Retry(obj store.Object) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if version := s.versions[obj.Key]; version > obj.ResourceVersion {
 		return
 	}
 	s.versions[obj.Key] = obj.ResourceVersion
-	heap.Push(&s.pending, entry{obj, time.Now()})
+	heap.Push(&s.pending, expiryEntry{obj, time.Now()})
 }

@@ -1,11 +1,10 @@
 // Package grpcerr centralizes control-plane store and domain error mapping to
 // gRPC status codes and HTTP status codes.
 //
-// Layering boundary: grpcerr sits strictly at the control-plane RPC/HTTP
-// boundary (controller, endpointrpc, registration) to translate lower-layer
-// domain and store errors into transport statuses. Lower-layer packages
-// (endpoint, onboarding, compiler, index, plancache, store, model) must never
-// import grpcerr.
+// Layering boundary: grpcerr sits at the control-plane RPC/HTTP boundary
+// (controller, endpoint, registration, sessionauth) to translate domain and
+// store errors into transport statuses. Domain error sentinels can implement
+// GRPCCode() codes.Code to integrate without reverse package imports.
 package grpcerr
 
 import (
@@ -13,13 +12,16 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+type codedError interface {
+	GRPCCode() codes.Code
+}
 
 // FromError maps store, context, and domain errors to gRPC status errors.
 // Errors that already carry a gRPC status are returned unchanged.
@@ -31,6 +33,7 @@ func FromError(err error) error {
 		return err
 	}
 	var notLeader *store.NotLeaderError
+	var coded codedError
 	switch {
 	case errors.As(err, &notLeader), errors.Is(err, store.ErrCommitUncertain):
 		return status.Error(codes.Unavailable, err.Error())
@@ -38,15 +41,14 @@ func FromError(err error) error {
 		return status.Error(codes.Canceled, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, err.Error())
+	case errors.As(err, &coded):
+		return status.Error(coded.GRPCCode(), err.Error())
 	case errors.Is(err, model.ErrDenied),
-		errors.Is(err, endpoint.ErrDenied),
 		errors.Is(err, onboarding.ErrInvalidToken),
 		errors.Is(err, onboarding.ErrRevokedToken),
 		errors.Is(err, onboarding.ErrExpiredToken),
 		errors.Is(err, onboarding.ErrExhaustedToken):
 		return status.Error(codes.PermissionDenied, err.Error())
-	case errors.Is(err, endpoint.ErrGeneration):
-		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, model.ErrInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, store.ErrNotFound):

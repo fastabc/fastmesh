@@ -173,7 +173,7 @@ func TestManagedTokenEphemeralAndPruneExpired(t *testing.T) {
 	}
 
 	node, _, err := mgr.Enroll(ctx, created.Raw, "us-west", csr,
-		func(tok Token, identity ManagedIdentity) (model.Node, error) {
+		func(tok Token, identity EnrollmentIdentity) (model.Node, error) {
 			return model.Node{
 				ID:         "node-ephemeral-1",
 				Name:       identity.NodeName,
@@ -288,7 +288,7 @@ func TestOnboardingResultKindSharedByBothPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	enrollNode, _, err := mgr.Enroll(ctx, enrollTok.Raw, "cell-a", csr,
-		func(tok Token, identity ManagedIdentity) (model.Node, error) {
+		func(tok Token, identity EnrollmentIdentity) (model.Node, error) {
 			return model.Node{
 				ID:         "node-enroll-1",
 				Name:       identity.NodeName,

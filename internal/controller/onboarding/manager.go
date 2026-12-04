@@ -119,7 +119,7 @@ type Token struct {
 type storedToken struct {
 	Token
 	SecretHash string           `json:"secret_hash"`
-	Managed    *ManagedIdentity `json:"managed,omitempty"`
+	Managed    *EnrollmentIdentity `json:"managed,omitempty"`
 }
 
 // RegistrationTokenRequest describes one registration token creation.
@@ -143,7 +143,7 @@ func (m *Manager) CreateRegistration(ctx context.Context, req RegistrationTokenR
 	return m.create(ctx, req, nil)
 }
 
-func (m *Manager) create(ctx context.Context, req RegistrationTokenRequest, managed *ManagedIdentity) (IssuedToken, error) {
+func (m *Manager) create(ctx context.Context, req RegistrationTokenRequest, managed *EnrollmentIdentity) (IssuedToken, error) {
 	now := m.clock().UTC()
 	id, err := randomPart(m.rand, 16)
 	if err != nil {

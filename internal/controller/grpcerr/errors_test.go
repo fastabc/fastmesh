@@ -1,4 +1,4 @@
-package grpcerr
+package grpcerr_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
 	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -16,11 +17,11 @@ import (
 )
 
 func TestFromError(t *testing.T) {
-	if err := FromError(nil); err != nil {
+	if err := grpcerr.FromError(nil); err != nil {
 		t.Fatalf("FromError(nil) = %v", err)
 	}
 	existing := status.Error(codes.ResourceExhausted, "quota")
-	if got := FromError(existing); got != existing {
+	if got := grpcerr.FromError(existing); got != existing {
 		t.Fatalf("existing gRPC status was rewritten: %v", got)
 	}
 	cases := []struct {
@@ -46,7 +47,7 @@ func TestFromError(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := status.Code(FromError(tc.err)); got != tc.want {
+			if got := status.Code(grpcerr.FromError(tc.err)); got != tc.want {
 				t.Fatalf("FromError(%v) code = %v, want %v", tc.err, got, tc.want)
 			}
 		})
@@ -54,19 +55,19 @@ func TestFromError(t *testing.T) {
 }
 
 func TestFromStoreErrorAndEnrollmentHTTPStatus(t *testing.T) {
-	if got := status.Code(FromStoreError(errors.New("backend down"))); got != codes.Unavailable {
+	if got := status.Code(grpcerr.FromStoreError(errors.New("backend down"))); got != codes.Unavailable {
 		t.Fatalf("FromStoreError code = %v, want Unavailable", got)
 	}
-	if got := status.Code(FromStoreError(context.DeadlineExceeded)); got != codes.DeadlineExceeded {
+	if got := status.Code(grpcerr.FromStoreError(context.DeadlineExceeded)); got != codes.DeadlineExceeded {
 		t.Fatalf("FromStoreError(DeadlineExceeded) = %v", got)
 	}
-	if got := EnrollmentHTTPStatus(model.ErrInvalid); got != http.StatusBadRequest {
+	if got := grpcerr.EnrollmentHTTPStatus(model.ErrInvalid); got != http.StatusBadRequest {
 		t.Fatalf("EnrollmentHTTPStatus(ErrInvalid) = %d", got)
 	}
-	if got := EnrollmentHTTPStatus(onboarding.ErrExpiredToken); got != http.StatusForbidden {
+	if got := grpcerr.EnrollmentHTTPStatus(onboarding.ErrExpiredToken); got != http.StatusForbidden {
 		t.Fatalf("EnrollmentHTTPStatus(ErrExpiredToken) = %d", got)
 	}
-	if got := EnrollmentHTTPStatus(errors.New("transient")); got != http.StatusServiceUnavailable {
+	if got := grpcerr.EnrollmentHTTPStatus(errors.New("transient")); got != http.StatusServiceUnavailable {
 		t.Fatalf("EnrollmentHTTPStatus(transient) = %d", got)
 	}
 }

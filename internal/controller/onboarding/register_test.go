@@ -266,8 +266,8 @@ func TestRegistrationRejectsLostFence(t *testing.T) {
 	}
 }
 
-func TestManagedIdentityJSONRoundTrip(t *testing.T) {
-	in := ManagedIdentity{
+func TestEnrollmentIdentityJSONRoundTrip(t *testing.T) {
+	in := EnrollmentIdentity{
 		NodeName:   "payments-01",
 		WorkloadID: "spiffe://example.org/workload/payments",
 		Cell:       "cell-a",
@@ -283,7 +283,7 @@ func TestManagedIdentityJSONRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected region field in json: %s", encoded)
 	}
 
-	var decoded ManagedIdentity
+	var decoded EnrollmentIdentity
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatalf("unmarshal cell: %v", err)
 	}

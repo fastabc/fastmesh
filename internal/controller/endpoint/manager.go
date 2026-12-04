@@ -3,17 +3,25 @@ package endpoint
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
+	"google.golang.org/grpc/codes"
 )
 
+type codedError struct {
+	msg  string
+	code codes.Code
+}
+
+func (e codedError) Error() string        { return e.msg }
+func (e codedError) GRPCCode() codes.Code { return e.code }
+
 var (
-	ErrDenied     = errors.New("endpoint: bind denied")
-	ErrGeneration = errors.New("endpoint: stale instance generation")
+	ErrDenied     error = codedError{msg: "endpoint: bind denied", code: codes.PermissionDenied}
+	ErrGeneration error = codedError{msg: "endpoint: stale instance generation", code: codes.FailedPrecondition}
 )
 
 // Manager writes must use the controller's fenced ObjectStore.
