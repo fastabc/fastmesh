@@ -8,7 +8,7 @@ Controller for coordination. The Controller is outside the application data path
 ```mermaid
 flowchart TB
     subgraph Control["Control Plane (off data path)"]
-        Admin["Host / Operator<br/>Apply · Put* · DeleteService · ExplainAccess"]
+        Admin["Host / Operator<br/>Apply · Put* · List* · DeleteService · ExplainAccess"]
         Ctrl["Controller<br/>Election (async) · Reconciliation · Enrollment HTTP"]
         Idx["Materialized Index<br/>TenantView · Sharded CoW Deadlines · NodeObject"]
         Cache["PlanCache<br/>TopologyEpoch · O(1) Tenant Eviction · 1s Sig Cache"]
@@ -23,13 +23,13 @@ flowchart TB
     end
 
     subgraph Data["Data Plane (direct application mTLS)"]
-        N1["Node A (Consumer)<br/>ApplyPipeline · Durable State · spiffe.X509Source<br/>P2C + Breaker + Drain Fallback · O(1) Dataplane Gate"]
-        N2["Node B (Provider)<br/>mTLS Listener (transient Accept backoff)<br/>HTTP/gRPC L7 AuthZ · Independent Endpoint Leases"]
+        N1["Node A (Consumer)<br/>ApplyPipeline · Durable State · spiffe.X509Source<br/>P2C (Cell Affinity + Canary) · Outlier/Breaker · Retry/Timeout"]
+        N2["Node B (Provider)<br/>mTLS Listener (transient Accept backoff)<br/>HTTP/gRPC L7 AuthZ (ALLOW/AUDIT/DENY) · Endpoint Leases"]
         N1 <-- "Direct SPIFFE mTLS<br/>TCP / HTTP / gRPC" --> N2
     end
 
-    RPC -- "Signed fastmesh.plan.v2" --> N1
-    RPC -- "Signed fastmesh.plan.v2" --> N2
+    RPC -- "Signed fastmesh.plan.v1" --> N1
+    RPC -- "Signed fastmesh.plan.v1" --> N2
     N2 -- "Register / Renew / SetServing" --> RPC
 ```
 
@@ -49,54 +49,68 @@ flowchart TB
    copy-on-write `deadlineShards` without cloning the full tenant map or
    advancing `TopologyEpoch`.
 3. **Compilation and caching**: `PlanCache` reads `TenantView.DecodedState()`
-   and compiles recipient-specific service bindings, inbound permissions,
-   authorized owners and live endpoints once per `TopologyEpoch`, evicting
-   superseded tenant epochs in O(1). A 1-second quantized clock reuses packed
-   `fastmesh.plan.v2` bodies and DSSE signatures across concurrent streams and
-   `FetchSnapshot` calls.
-4. **Signed discovery**: Discovery signs the exact header/topology JSON body and
-   pushes complete `fastmesh.plan.v2` plans over a single full stream
-   (`StreamAggregatedResources`), rejecting unsupported plan types with
-   `codes.Unimplemented`. Heartbeats skip resending versions the Node has
-   explicitly NACKed while still reauthorizing the session via `SessionAuth`
+   and compiles recipient-specific service bindings, inbound permissions
+   (`ALLOW` / `AUDIT` / `DENY`, HTTP and `GRPCMatch`), authorized owners,
+   per-service/per-port `TrafficPolicy`, least-privilege federated
+   `TrustBundles`, and live endpoints (with `Cell` and `Labels`) once per
+   `TopologyEpoch`, evicting superseded tenant epochs in O(1). A 1-second
+   quantized clock reuses packed `fastmesh.plan.v1` bodies and DSSE signatures
+   across concurrent streams and `FetchSnapshot` calls.
+4. **Signed discovery**: Discovery (`internal/controller/discovery`, configured
+   via `controller.DiscoveryConfig` / `controller.WithDiscovery`) signs the exact
+   header/topology JSON body and pushes complete `fastmesh.plan.v1` plans over a
+   single full stream (`StreamAggregatedResources`), rejecting unsupported plan
+   types with `codes.Unimplemented`. Heartbeats skip resending versions the Node
+   has explicitly NACKed while still reauthorizing the session via `SessionAuth`
    (with authoritative store fallback on stale cached-node rejection) so
    revocations disconnect promptly.
 5. **Verification and atomic publish**: The Node validates `layout.json` in its
-   dedicated `StateDir`, verifies raw signed bytes before decoding, checks
-   recipient, expiry and revision, persists prepare/commit decisions, and
-   publishes a single atomic `executionState` with pre-indexed inbound allow
-   rules and O(1) outbound endpoint lookups. One Node-owned `spiffe.X509Source`
-   serves both control and data planes.
+   dedicated `StateDir` (`internal/node/state`), verifies raw signed bytes before
+   decoding (`internal/plansign`), checks recipient, expiry and revision,
+   persists prepare/commit decisions (`internal/node/pipeline`), updates
+   federated trust bundles (`spiffe.X509Source.SetFederatedBundles`), and
+   publishes a single atomic `executionState` with pre-indexed inbound rules and
+   O(1) outbound endpoint lookups. One Node-owned `spiffe.X509Source` serves
+   both control and data planes.
 6. **Direct data plane**: TCP, HTTP and gRPC connections authenticate peers
-   directly. Inbound listeners back off on transient `Accept` errors (such as
-   `EMFILE`) instead of closing permanently. Outbound dialing snapshots circuit
-   breakers once per dial and falls back to draining endpoints whenever no
-   attemptable non-terminating endpoint remains.
+   directly (including federated trust domains). Inbound listeners back off on
+   transient `Accept` errors (such as `EMFILE`) instead of closing permanently,
+   and enforce `ALLOW` / `AUDIT` (`node.AuditObserver`) / `DENY` rules (fail-closed
+   L7-DENY on raw TCP). Outbound dialing applies `TrafficPolicy` timeouts,
+   idempotent retries, cell-affine and canary-weighted P2C selection, and
+   parameterized outlier detection / circuit breakers (`internal/node/breaker`),
+   falling back to draining endpoints whenever no attemptable non-terminating
+   endpoint remains.
 
 ## Package ownership
+
+The exported public Go surface is strictly guarded at 16 packages
+(`test/release/packages_test.go`):
 
 | Package | Responsibility |
 | --- | --- |
 | `.` (`fastmesh`) | Top-level SDK metadata (`fastmesh.Version()` backed by `runtime/debug.ReadBuildInfo`) |
-| `node` | Application clients, handlers, managed enrollment & key rotation, lifecycle, readiness and bounded shutdown |
-| `controller` | Async leader election, safety-ordered `commitChanges`, declarative `Apply`, `DeleteService`, onboarding APIs, reconciliation and discovery |
-| `model` | `Service`, `PrincipalGroup`, `BindPolicy`, `AuthorizationPolicy`, `Endpoint`, `Node` and `Plan` (`fastmesh.plan.v2`) contracts |
-| `identity/spiffe` | Identity source, SVID issuance (`X509Issuer`) and trust bundle validation |
-| `policy` | Snapshot signatures, verification, transactional apply and durable state (`layout.json` + journal) |
-| `store` | Object CAS, `TransactionLimiter`, coherent `View`, revision watches, leases and backend contracts |
-| `internal/node/dataplane` | Peer transport, L7 authorization, circuit-aware drain fallback and O(1) connection gating |
-| `internal/controller` | Five-domain internals: `onboarding`, `registration`, `sessionauth`, `endpoint`, `endpointrpc`, `compiler`, `index`, `expiry`, `plancache`, `storeschema`, `grpcerr` |
+| `node` | Application clients, handlers, `AuditObserver`, managed enrollment & key rotation, lifecycle, readiness, state sentinels (`ErrRecoveryRequired`, `ErrStateTooLarge`, `ErrUnsupportedStateFormat`), and bounded shutdown |
+| `controller` | Async leader election, safety-ordered `commitChanges`, declarative `Apply`, `DeleteService`, `PutTrafficPolicy`/`PutTrustBundle`, follower-safe read-only queries (`ListServices`, `ListNodes`, `ListEndpoints`), `DiscoveryConfig`, onboarding APIs, reconciliation, and discovery |
+| `model` | `Service` (with optional `ServicePort.Number` & `RequiresL7`), `PrincipalGroup`, `BindPolicy`, `AuthorizationPolicy` (`GRPCMatch`, `Action`), `TrafficPolicy`, `TrustBundle`, `Endpoint` (`Cell`, `Labels`), `Node` (`OnboardedAt`), and `Plan` (`fastmesh.plan.v1`) contracts |
+| `identity/spiffe` & `identity/spiffe/workloadapi` | Identity source, SVID issuance (`X509Issuer`), `BundleSet`, per-domain cached federated verification (`SetFederatedBundles`), `FileSource.FederatedBundlePaths`, and `SPIRESource.FederatedTrustDomains` |
+| `store` (+ `election`, `etcd`, `file`, `memory`, `storetest`) | Object CAS, `TransactionLimiter`, coherent `View`, revision watches, leases and backend contracts |
+| `internal/plansign` | Detached DSSE PAE snapshot signing and raw-byte verification (internalized from `policy/{snapshot,verify}`) |
+| `internal/node` | Node internals: `state` (`layout.json` + journal), `pipeline` (transactional apply), `control` (discovery/registration client), `breaker` (outlier/circuit breaker), and `dataplane` (transport, L7 authz, traffic policy, drain fallback) |
+| `internal/controller` | Five-domain internals: `onboarding` (`enrollment.go` / `EnrollmentIdentity`), `registration`, `sessionauth`, `endpoint` (including `grpc.go`), `compiler` (`decode.go`), `index` (including `expiry.go`), `discovery`, `plancache`, `storeschema`, `grpcerr` |
 | `internal/protocol` | Managed HTTPS enrollment (`enrollment`) and wire plan (`planwire`) codecs |
 | `devmesh` | In-process controller, ephemeral CA and Node helpers for local development and tests |
-| `api` | Protobuf `Discovery`, `RegistrationService` and `EndpointRegistry` contracts |
+| `api/{discovery,endpoint,registration}/v1` | Protobuf `Discovery`, `RegistrationService` and `EndpointRegistry` contracts |
 
 ## Persistence and failure behavior
 
 Endpoint leases and retained generation tombstones are independent objects
-(`internal/controller/endpoint` owns `Record`, `Decode`, `Deadline`, with no
-dependency on `compiler`); `Service` specs do not embed endpoint state.
-`DeleteService` removes the service, its endpoints, and all referencing
-`BindPolicy` and `AuthorizationPolicy` objects. When a changeset exceeds a
+(`internal/controller/endpoint` owns `Record`, `Decode`, `Deadline`, and
+`grpc.go`, with no dependency on `compiler`); `Service` specs do not embed
+endpoint state. `DeleteService` removes the service, its endpoints, and all
+referencing `BindPolicy`, `AuthorizationPolicy`, and `TrafficPolicy` objects.
+Read-only queries (`ListServices`, `ListNodes`, `ListEndpoints`) serve directly
+from the local materialized index and are safe on both Leaders and Standbys. When a changeset exceeds a
 backend's `TransactionLimiter` capacity (such as etcd's `--max-txn-ops`),
 `Controller.commitChanges` commits in safety order (permission revocations
 first, then base objects, then new policies, then retirements) so intermediate

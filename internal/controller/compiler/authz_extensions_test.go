@@ -129,6 +129,22 @@ func TestCompilePortRequiresL7AndActions(t *testing.T) {
 	if resAuditOnly.Allowed || !resAuditOnly.Audited || resAuditOnly.Reason != "missing_authorization_policy" {
 		t.Fatalf("Explain(auditOnly) = %+v, want Allowed=false Audited=true reason=missing_authorization_policy", resAuditOnly)
 	}
+
+	// HTTP-style POST query on a gRPC port aligns with HTTPHandler GRPCMatch evaluation.
+	resHTTPPostGet := st.Explain(ExplainQuery{
+		Tenant: "acme", Source: callerL7Deny, Service: "payments", Port: "rpc",
+		Method: "POST", Path: "/acme.pay.v1.Pay/Get", Now: now,
+	})
+	if !resHTTPPostGet.Allowed || !resHTTPPostGet.Audited || resHTTPPostGet.Reason != "allowed" {
+		t.Fatalf("Explain(POST /acme.pay.v1.Pay/Get) = %+v, want Allowed=true Audited=true", resHTTPPostGet)
+	}
+	resHTTPPostDel := st.Explain(ExplainQuery{
+		Tenant: "acme", Source: callerL7Deny, Service: "payments", Port: "rpc",
+		Method: "POST", Path: "/acme.pay.v1.Pay/Delete", Now: now,
+	})
+	if resHTTPPostDel.Allowed || !resHTTPPostDel.DeniedByPolicy || resHTTPPostDel.Reason != "denied_by_policy" {
+		t.Fatalf("Explain(POST /acme.pay.v1.Pay/Delete) = %+v, want DeniedByPolicy=true", resHTTPPostDel)
+	}
 }
 
 func TestTopologyHashCanonicalizesGRPCMethodsAndAction(t *testing.T) {

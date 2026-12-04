@@ -32,7 +32,12 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 	var last error = model.ErrNoEndpoints
 	hasOutlier := out.Traffic != nil && out.Traffic.OutlierDetection != nil
 	cfg := breakerConfigFor(out)
+	maxPct := maxEjectionPercentFor(out)
+	hasCapCfg := maxPct > 0 && maxPct < 100
 	r.mu.Lock()
+	if r.outlierConfigured == nil {
+		r.outlierConfigured = map[endpointKey]bool{}
+	}
 	circuits := make(map[endpointKey]*breaker.Breaker, len(endpoints))
 	for _, endpoint := range endpoints {
 		key := keyOf(endpoint)
@@ -41,12 +46,18 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 			circuit = breaker.New(cfg)
 			r.circuits[key] = circuit
 		} else if hasOutlier {
-			circuit.Configure(cfg)
+			circuit.ConfigureWithCap(cfg, !hasCapCfg)
+		} else if r.outlierConfigured[key] {
+			circuit.ConfigureWithCap(breaker.Config{}, true)
+		}
+		if hasOutlier {
+			r.outlierConfigured[key] = true
+		} else {
+			delete(r.outlierConfigured, key)
 		}
 		circuits[key] = circuit
 	}
 	r.mu.Unlock()
-	maxPct := maxEjectionPercentFor(out)
 	ejectedCount, maxEjected, hasCap := ejectionStats(endpoints, circuits, now, maxPct)
 	panicBypass := hasCap && ejectedCount > maxEjected
 	fallback := !panicBypass && needsDrainFallback(endpoints, circuits, now)
@@ -114,13 +125,8 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 				if observer := r.Observer(); observer != nil {
 					observer.DialFailed(ref, endpoint.Address, err)
 				}
-				allowOpen := true
-				if hasCap && circuit.State() != breaker.StateOpen {
-					curEjected, curMax, _ := ejectionStats(endpoints, circuits, time.Now(), maxPct)
-					allowOpen = curEjected < curMax
-				}
-				circuit.OnFailureWithCap(allowOpen)
-				if probe || circuit.State() == breaker.StateOpen {
+				changed := r.recordFailure(endpoints, circuit, time.Now(), maxPct)
+				if probe || changed {
 					r.notifyAvailability()
 				}
 				last = err

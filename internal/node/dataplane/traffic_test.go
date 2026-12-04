@@ -125,17 +125,44 @@ func TestRecordEndpointResultEnforcesMaxEjectionPercentAndConnectTimeout(t *test
 	if r.Circuit(ep2).State() != breaker.StateClosed {
 		t.Fatalf("ep2 breaker state = %v, want closed due to MaxEjectionPercent=50%%", r.Circuit(ep2).State())
 	}
+	// Repeated plan heartbeats (Reconcile) must NOT bypass MaxEjectionPercent and open ep2.
+	if err := r.Reconcile(); err != nil {
+		t.Fatalf("Reconcile failed: %v", err)
+	}
+	if r.Circuit(ep2).State() != breaker.StateClosed {
+		t.Fatalf("ep2 breaker opened after Reconcile heartbeat, bypassing MaxEjectionPercent=50%%")
+	}
 	if got := r.DialableCounts(p, time.Now())[ref]; got != 1 {
 		t.Fatalf("DialableCounts = %d, want 1", got)
 	}
 
-	// Verify panic bypass if both endpoints were already opened before cap lowered.
+	// Verify panic bypass if both endpoints were already opened before cap lowered,
+	// and verify DialableCounts excludes terminating endpoints during panic bypass.
 	r.Circuit(ep2).OnFailure()
 	if r.Circuit(ep2).State() != breaker.StateOpen {
 		t.Fatal("expected manual OnFailure to open ep2")
 	}
-	if got := r.DialableCounts(p, time.Now())[ref]; got != 2 {
-		t.Fatalf("DialableCounts under panic bypass = %d, want 2", got)
+	epTerm := model.Endpoint{Tenant: "default", Service: "payments", Port: "http", InstanceID: "i3", Owner: serverID, Address: netip.MustParseAddrPort("127.0.0.1:10003"), Ready: false, Serving: true, Terminating: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Minute)}
+	pWithTerm := *p
+	pWithTerm.Outbound = []model.OutboundService{p.Outbound[0]}
+	pWithTerm.Outbound[0].Endpoints = []model.Endpoint{ep1, ep2, epTerm}
+	if got := r.DialableCounts(&pWithTerm, time.Now())[ref]; got != 2 {
+		t.Fatalf("DialableCounts under panic bypass with terminating endpoint = %d, want 2", got)
+	}
+
+	// Removing OutlierDetection resets existing breaker thresholds back to defaults (5 failures).
+	ep3 := model.Endpoint{Tenant: "default", Service: "payments", Port: "http", InstanceID: "i-reset", Owner: serverID, Address: netip.MustParseAddrPort("127.0.0.1:10004"), Ready: true, Serving: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Minute)}
+	pReset := *p
+	pReset.Outbound = []model.OutboundService{p.Outbound[0]}
+	pReset.Outbound[0].Endpoints = []model.Endpoint{ep3}
+	installPlan(t, r, pReset)
+	pReset.Outbound[0].Traffic = nil
+	pReset.InputRevision = 2
+	installPlan(t, r, pReset)
+	r.RecordEndpointResult(ref, ep3, false)
+	r.RecordEndpointResult(ref, ep3, false)
+	if r.Circuit(ep3).State() != breaker.StateClosed {
+		t.Fatalf("ep3 opened after 2 failures despite OutlierDetection removal; stale threshold retained")
 	}
 
 	// Verify Timeout.Connect bounds a stalled TCP accept/handshake.

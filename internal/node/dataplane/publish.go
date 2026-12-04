@@ -59,24 +59,33 @@ func (r *Runtime) Reconcile() error {
 		p = state.plan
 	}
 	circuits := map[endpointKey]*breaker.Breaker{}
+	outlierConfigured := map[endpointKey]bool{}
 	if p != nil {
 		for i := range p.Outbound {
 			out := &p.Outbound[i]
 			hasOutlier := out.Traffic != nil && out.Traffic.OutlierDetection != nil
 			cfg := breakerConfigFor(out)
+			maxPct := maxEjectionPercentFor(out)
+			hasCap := maxPct > 0 && maxPct < 100
 			for _, endpoint := range out.Endpoints {
 				key := keyOf(endpoint)
 				circuit := r.circuits[key]
 				if circuit == nil {
 					circuit = breaker.New(cfg)
 				} else if hasOutlier {
-					circuit.Configure(cfg)
+					circuit.ConfigureWithCap(cfg, !hasCap)
+				} else if r.outlierConfigured[key] {
+					circuit.ConfigureWithCap(breaker.Config{}, true)
+				}
+				if hasOutlier {
+					outlierConfigured[key] = true
 				}
 				circuits[key] = circuit
 			}
 		}
 	}
 	r.circuits = circuits
+	r.outlierConfigured = outlierConfigured
 	r.signalAvailability()
 	var revoked []*Conn
 	for c := range r.active {

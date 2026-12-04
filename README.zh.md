@@ -5,7 +5,7 @@
 FastMesh 是可嵌入 Go 应用的通信 SDK，提供经过 SPIFFE 身份认证的 TCP、HTTP 和 gRPC。
 Controller 下发签名的发现与授权计划；业务流量在 Node 之间直连。
 
-当前版本为 **v0.4.0**，只提供一个计划协议：`fastmesh.plan.v2`（能力标识 `mesh.plan.v2`）。
+当前版本为 **v0.4.0**，只提供一个计划协议：`fastmesh.plan.v1`（能力标识 `mesh.plan.v1`）。
 从 `v0.3.0` 升级仅支持全新部署（强制清空控制面存储与全部节点 `StateDir`），详见
 [v0.4.0 迁移指南](docs/migration-v0.4.0.md)。以当前源码为准，Go 工具链版本见
 [go.mod](go.mod)，运行时可通过 `fastmesh.Version()` 查询 SDK 版本。
@@ -34,8 +34,8 @@ flowchart LR
     end
 
     subgraph D3["3. Topology & Policy (拓扑与策略域)"]
-        T["Topology<br/>Service"]
-        P["Policy<br/>PrincipalGroup · BindPolicy · AuthorizationPolicy"]
+        T["Topology<br/>Service · TrustBundle"]
+        P["Policy<br/>PrincipalGroup · BindPolicy · AuthorizationPolicy · TrafficPolicy"]
     end
 
     subgraph D4["4. Endpoint Registry (端点注册域)"]
@@ -43,7 +43,7 @@ flowchart LR
     end
 
     subgraph D5["5. Compilation & Discovery (编译与分发域)"]
-        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v2) + DSSE Snapshot"]
+        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v1) + DSSE Snapshot"]
         DS["discovery.v1.Discovery<br/>StreamAggregatedResources / FetchSnapshot"]
     end
 
@@ -65,7 +65,7 @@ flowchart LR
         direction TB
         subgraph Write["写入与状态"]
             direction LR
-            Admin["宿主 / 运维<br/>Apply · Put* · ExplainAccess"] --> Ctrl["Controller<br/>选主 · 对账 · 入网 HTTP"] --> Store["存储后端<br/>memory · file · etcd"]
+            Admin["宿主 / 运维<br/>Apply · Put* · List* · ExplainAccess"] --> Ctrl["Controller<br/>选主 · 对账 · 入网 HTTP"] --> Store["存储后端<br/>memory · file · etcd"]
         end
         subgraph Serve["编译与分发"]
             direction LR
@@ -82,8 +82,8 @@ flowchart LR
         N1 <-- "直连 SPIFFE mTLS<br/>TCP / HTTP / gRPC" --> N2
     end
 
-    RPC -- "签名 fastmesh.plan.v2" --> N1
-    RPC -- "签名 fastmesh.plan.v2" --> N2
+    RPC -- "签名 fastmesh.plan.v1" --> N1
+    RPC -- "签名 fastmesh.plan.v1" --> N2
     N2 -- "端点租约" --> RPC
 ```
 
@@ -94,14 +94,15 @@ Node 在发布执行状态前检查原始签名字节、接收方、有效期和
 
 | 能力 | 当前行为 |
 | --- | --- |
-| TCP | 身份认证直连、P2C 端点选择、熔断与熔断感知排空回退 |
-| HTTP | 每请求方法/路径授权，前缀按路径段匹配 |
-| gRPC | unary 与 streaming RPC 的方法授权 |
-| 发现 | 完整签名 `fastmesh.plan.v2` 计划、ACK/NACK（心跳跳过已 NACK 版本）、端点租约与重连退避 |
+| 身份与联邦 | SPIFFE X.509-SVID mTLS，支持多信任域联邦（`spiffe.BundleSet`、`FederatedBundles`、`TrustBundle` 最小权限投影） |
+| TCP | 身份认证直连、P2C 端点选择（支持 Cell 亲和与灰度权重）、可参数化异常摘除/熔断、连接超时与熔断感知排空回退 |
+| HTTP | 每请求方法/路径授权（`ALLOW` / `AUDIT` / `DENY`，前缀按路径段匹配）、请求/单次尝试超时与幂等重试 |
+| gRPC | 一等 `GRPCMatch`（`Service`/`Method`/`Methods`）授权（`ALLOW` / `AUDIT` / `DENY`），覆盖 unary 与 streaming RPC，支持超时与幂等重试 |
+| 发现 | 完整签名 `fastmesh.plan.v1` 计划、ACK/NACK（心跳跳过已 NACK 版本）、端点租约、Follower 可读查询（`ListServices`/`ListNodes`/`ListEndpoints`）与重连退避 |
 | 存储 | memory 易失；file 由单个 Controller 独占；共享 etcd 用于 HA（`TransactionLimiter`、背压监听、`StoreSchema` 版本守卫） |
-| 观测 | Status 与 Observer 回调；exporter 由应用提供 |
+| 观测 | Status、`AuditObserver` 与 Observer 回调；exporter 由应用提供 |
 
-协议采用 `fastmesh.plan.v2`，通过单一全量签名发现流（`StreamAggregatedResources`）
+协议采用 `fastmesh.plan.v1`，通过单一全量签名发现流（`StreamAggregatedResources`）
 下发计划，并以 `FetchSnapshot` 作为拉取兜底；不支持的计划类型统一返回 `codes.Unimplemented`。
 `node` 和 `controller` 的生产包编译依赖不包含 etcd，由宿主选择具体存储后端；
 根 Go 模块目前仍包含 etcd 适配器及相关测试。
@@ -111,7 +112,8 @@ Node 在发布执行状态前检查原始签名字节、接收方、有效期和
 并校验服务端返回的租户，租户配置不匹配时立即快速失败。托管入网续期（`node.RenewEnrollment`）
 每次均轮换本地 P-256 私钥并校验信任包连续性。Controller 在启动参选前校验 `StoreSchema` 标记，
 Node 在打开独占 `StateDir` 时校验 `layout.json` 标记，遇到无版本或不匹配格式立即以
-`clean reset required` 拒绝启动。签名计划 body 上限为 3 MiB，完整 mesh protobuf 响应为 4 MiB，
+`node.ErrUnsupportedStateFormat`（`clean reset required`）拒绝启动（同时提供 `node.ErrRecoveryRequired`
+与 `node.ErrStateTooLarge` 恢复/大小守卫错误）。签名计划 body 上限为 3 MiB，完整 mesh protobuf 响应为 4 MiB，
 本地 snapshot/journal 解压 JSON 为 64 MiB。超限会拒绝新计划，last-good 的原始过期时间保持不变。
 编译缓存默认保留最多 64 MiB 序列化拓扑，非进程总内存上限。
 
@@ -124,12 +126,14 @@ Node 在打开独占 `StateDir` 时校验 `layout.json` 标记，遇到无版本
 | **EnrollmentToken（`fmenroll.*`）** | `system` 租户 | 通过 `CreateEnrollmentToken(EnrollmentTokenRequest)` 签发的托管 HTTPS CSR 入网短时单次凭据（`node.Enroll`）。 |
 | **RegistrationToken（`fmreg.*`）** | `system` 租户 | 通过 `CreateRegistrationToken(RegistrationTokenRequest)` 签发的预置 mTLS 节点注册凭据（`RegistrationService.RegisterNode`），支持次数与有效期限制。 |
 | **Node（节点）** | `system` 租户 | 已注册的进程级 Mesh 客户端，绑定 `NodeID`、SPIFFE `WorkloadID`、`Tenant`、`Cell`、`Intent`（`active`/`disabled`）及托管公钥 `EnrollmentKey`（轮换期保留 `PreviousEnrollmentKey`）。 |
-| **Service（服务）** | 租户内 | 逻辑服务定义，声明命名端口（`tcp`、`http`、`grpc`）及是否强制 L7 鉴权（`RequiresL7`）。 |
+| **Service（服务）** | 租户内 | 逻辑服务定义，声明命名端口（`tcp`、`http`、`grpc`）、可选逻辑端口号 `Number`（`omitempty`）以及服务级或端口级 `RequiresL7`。 |
 | **PrincipalGroup（主体组）** | 租户内 | 策略域中的具名 SPIFFE `WorkloadID` 显式集合，可供 `BindPolicy` 和 `AuthorizationPolicy` 引用，在计划编译期展开。 |
 | **BindPolicy（发布策略）** | 租户内 | 授予指定 `Principal`（单个 `WorkloadID` 或 `PrincipalGroup`）发布某 `Service` 端点的权限；随 `DeleteService` 自动级联删除。 |
-| **AuthorizationPolicy（授权策略）** | 租户内 | 授予源 `Principal` 消费某 `Service` 的权限（可细化到端口与 HTTP 方法/路径），默认拒绝；随 `DeleteService` 自动级联删除。 |
-| **Endpoint（实例端点）** | 租户内 | 通过 `EndpointRegistry` 管理的独立租约化实例记录（`Owner`、`InstanceID`、`Generation`、`Address`、`Serving`、`Terminating`、`LeaseExpiresAt`）及保留代际墓碑；纯续期不推进 `TopologyEpoch`。 |
-| **Plan（`fastmesh.plan.v2`）** | 单节点 | 按接收方编译的签名 JSON header/topology 投影，包含入站允许规则、出站合法 Owner 与存活端点，执行前须经原始 DSSE 字节验签。 |
+| **AuthorizationPolicy（授权策略）** | 租户内 | 对源 `Principal` 消费某 `Service` 的行为执行 `ALLOW` / `AUDIT` / `DENY`（可细化到端口、HTTP 方法/路径或一等 `GRPCMatch` `Service`/`Method`/`Methods`）。默认拒绝，显式 `DENY` 优先于 `ALLOW`，纯观测 `AUDIT` 通过 `node.AuditObserver` 上报，原始 TCP 监听器上的 L7-DENY 采用 fail-closed 拒绝；随 `DeleteService` 自动级联删除。 |
+| **TrafficPolicy（流量策略）** | 租户内 | 正交的服务级/端口级数据面策略，覆盖 `Timeout`（`Connect`/`Request`/`PerTry`）、幂等 `Retry`（`MaxAttempts`、抖动退避、`RetryOn`、`IdempotentOnly` 默认 true）、参数化 `OutlierDetection`、`CellAffinity`（`PreferLocalCell`、`FailoverMinHealthy` P2C）与灰度 `Weights`（`Owner` / `MatchLabels`）。 |
+| **TrustBundle（联邦信任包）** | 控制面 | 通过 `PutTrustBundle` / `DeleteTrustBundle` 或 `MeshSpec.TrustBundles` 管理的远端 SPIFFE 信任域根证书，按最小权限投影至 `Plan.TrustBundles`，严格按信任域隔离 CA。 |
+| **Endpoint（实例端点）** | 租户内 | 通过 `EndpointRegistry` 管理的独立租约化实例记录（`Owner`、`InstanceID`、`Generation`、`Address`、`Cell`、`Labels`、`Serving`、`Terminating`、`LeaseExpiresAt`）及保留代际墓碑；纯续期不推进 `TopologyEpoch`。 |
+| **Plan（`fastmesh.plan.v1`）** | 单节点 | 按接收方编译的签名 JSON header/topology 投影，包含 `Cell`、最小权限 `TrustBundles`、入站规则、出站合法 Owner、流量策略与存活端点，执行前须经原始 DSSE 字节验签。 |
 
 ## 快速运行
 
@@ -202,9 +206,10 @@ if err != nil {
 并应用签名计划。服务端使用 `Listen`、`ServeHTTP`、`ServeGRPC` 或 `NewGRPCServer`，
 客户端使用 `Dial`、`HTTPClient` 或 `GRPCDialOptions`，退出时调用 `Close`。
 
-Controller 通过声明式 `Apply` 或细粒度 `Put*` 接口管理 `Service`、`PrincipalGroup`、
-`BindPolicy` 与 `AuthorizationPolicy`，并提供 `ExplainAccess` 权限诊断；提供方通过
-认证后的 `EndpointRegistry` API 注册独立 `Endpoint` 租约。应用用完 HTTP 客户端后
+Controller 通过声明式 `Apply` 或细粒度 `Put*` / `Delete*` 接口管理 `Service`、`PrincipalGroup`、
+`BindPolicy`、`AuthorizationPolicy`、`TrafficPolicy` 与联邦 `TrustBundle`，提供 Follower 可读查询
+（`ListServices`、`ListNodes`、`ListEndpoints`）以及 `ExplainAccess` 权限诊断（含 `Audited` 与
+`DeniedByPolicy` / `denied_by_policy`）；提供方通过认证后的 `EndpointRegistry` API 注册独立 `Endpoint` 租约。应用用完 HTTP 客户端后
 关闭空闲连接，共享身份源在使用它的 Node 全部停止后关闭；Observer 回调需要及时返回。
 
 ## 文档
@@ -229,11 +234,11 @@ Controller 通过声明式 `Apply` 或细粒度 `Put*` 接口管理 `Service`、
 
 ## 适用边界
 
-FastMesh 需要显式集成 Go SDK。HTTP 授权支持方法和路径（含按路径段匹配的前缀），
+FastMesh 需要显式集成 Go SDK。授权支持 HTTP 方法/路径（含按路径段匹配的前缀）与一等 gRPC
+服务/方法匹配（`GRPCMatch`），流量治理支持服务级/端口级超时、幂等重试、异常摘除、Cell 亲和与灰度权重；
 不支持 header/query/body 条件或透明拦截。Controller 高可用使用共享 etcd；
 内存存储易失，文件存储仅允许单个独占持有者。业务配置的校验、持久化和发布确认
-由应用负责。SDK 升级随应用发布；透明跨语言拦截、通用流量路由与 header/query/body
-策略不属于当前范围。部署验证见[测试指南](docs/cookbook/zh/testing.md)，发布条件见[发布指南](docs/cookbook/zh/release.md)。
+由应用负责。SDK 升级随应用发布；透明跨语言拦截与 header/query/body 路由/策略不属于当前范围。部署验证见[测试指南](docs/cookbook/zh/testing.md)，发布条件见[发布指南](docs/cookbook/zh/release.md)。
 
 ## 验证
 

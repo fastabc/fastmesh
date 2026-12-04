@@ -119,6 +119,9 @@ func (c State) Explain(q ExplainQuery) ExplainResult {
 			return false
 		case hasHTTPCheck:
 			if rule.GRPC != nil {
+				if port.Protocol == model.ProtocolGRPC && (q.Method == "" || q.Method == "POST") && q.Path != "" {
+					return rule.GRPC.Matches(q.Path)
+				}
 				return false
 			}
 			return rule.L7 != nil && rule.L7.Matches(q.Method, q.Path)

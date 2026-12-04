@@ -2,37 +2,46 @@
 
 [English](../en/review.md) · [中文](review.md)
 
-## 2026-12-04 五域收敛、计划契约 v2 与发版前鲁棒性加固
+## 2026-12-04 五域收敛、16 包公开面守卫、v0.4.0 新能力与发版前加固
 
-承接 `v0.4.0` 五域初版重构（`f91f00c` / `9753f60`），Phase 1–5 完成了公开 API、计划契约、
-内部五域解耦、运行时鲁棒性与文档门禁的一次性收敛：
+承接 `v0.4.0` 五域初版重构（`f91f00c` / `9753f60`），`v0.4.0` 各阶段完成了公开 API 收敛、
+计划契约统一、内部包边界整理、流量治理、授权扩展、只读查询、SPIFFE 多信任域联邦与文档/包面门禁：
 
 - **Phase 1（`531b205`）**：令牌管理内部化至 `internal/controller/onboarding`，公开 API 收敛为
   `controller.RegistrationTokenRequest`、`controller.EnrollmentTokenRequest`、`controller.TokenInfo`
   与 `controller.IssuedToken`，双路径共享 `OnboardingResult` 存储 Kind；主体组收敛为策略域
   `model.PrincipalGroup`（`mesh.PrincipalGroup`、`PutPrincipalGroup` / `DeletePrincipalGroup`）；
   同步更新 `devmesh`、`examples` 与 `.github/workflows/ci.yml`。
-- **Phase 2（`f1472e6`）**：`model.PlanTypeURL` / `model.PlanCapability` 升级为
-  `fastmesh.plan.v2` / `mesh.plan.v2`；Discovery 流式订阅与 `FetchSnapshot` 对不支持类型统一
-  返回 `codes.Unimplemented`；新增控制面 `StoreSchema` 守卫（`internal/controller/storeschema`）
-  与节点 `StateDir` `layout.json` 守卫（`policy/state/open.go`），遇旧格式立即以
+- **Phase 2（`f1472e6`）与 Plan v1 统一**：GA 前统一标准化为 `fastmesh.plan.v1` / `mesh.plan.v1`；
+  Discovery 流式订阅与 `FetchSnapshot` 对不支持类型统一返回 `codes.Unimplemented`；新增控制面
+  `StoreSchema` 守卫（`internal/controller/storeschema`）与节点 `StateDir` `layout.json` 守卫
+  （`internal/node/state/open.go`，导出 `node.ErrUnsupportedStateFormat`），遇旧格式立即以
   `clean reset required` 失败退出，删除历史快照特判。
-- **Phase 3（`0f9db39`、`9538936`）**：端点存储记录（`Record`、`Decode`、`Deadline`）由编译域
-  迁入 `internal/controller/endpoint`（确认 `endpoint` 零依赖 `compiler`）；内部命名全面对齐
-  （`TenantView.DecodedState()`、`BindPolicies` / `AuthorizationPolicies`、`"compiler:"` 日志、
-  `"endpoint registry unavailable"`、`"bind"` 确定性命名、`missing_authorization_policy` /
-  `missing_bind_policy`、`grpcerr` 边界注释）；`internal/controller/index` 按职责拆分为
-  `index.go`、`bind_owners.go`、`tenant_view.go`、`apply.go`。
+- **Phase 3（`0f9db39`、`9538936`）与内部包收敛**：端点存储记录（`Record`、`Decode`、`Deadline`）
+  与 `grpc.go` 迁入 `internal/controller/endpoint`；过期清理并入 `internal/controller/index/expiry.go`；
+  `compiler/compiler.go` 重命名为 `decode.go`，`onboarding/managed.go` 重命名为 `enrollment.go`
+  （`EnrollmentIdentity`）；将计划签验（`internal/plansign`）、节点状态/流水线/控制客户端/熔断
+  （`internal/node/{state,pipeline,control,breaker}`）与发现服务端（`internal/controller/discovery`，
+  通过 `controller.DiscoveryConfig` 配置）统一收敛至 `internal/`；对齐 `NodeStatus.OnboardedAt`、
+  可选 `ServicePort.Number` 与 `discovery.v1.Node.workload_id`（移除未使用的 `DiscoveryRequest.resource_names`）。
 - **Phase 4（`56b5724`–`fcfcb18`）**：`sessionauth.Authenticator` 缓存命中拒绝路径回源对象存储
   复核；`Node.Start` 拆分 `starting`/`started` 状态并加锁初始化 `nodeID`/`conns`；`Node.Close`
   延迟 `baseCancel()` 至排空完成后（由 context 敏感 `spiffe.Source` 桩验证）；`Controller.Serve`
   首轮选主瞬时失败降级 Standby 自愈；注册令牌操作补齐 `requireLeader()`；
   `onboarding.Manager.PruneExpired` 改为分批条件删除（单轮上限 256，冲突单条回退）；归并历史碎片
-  测试、统一示例令牌文件名为 `registration-token`、移除历史残留空目录并清理 GoDoc 注释。
-- **Phase 5**：发布全新部署 [v0.4.0 迁移指南](../../migration-v0.4.0.md)，按核实后的官方文档重写
-  分级[权威词汇表](../../glossary.md)，同步更新 `CHANGELOG.md`、`README*.md`、`docs/cookbook/*`、
-  `api/README.md` 与 `examples/*`，并将 `test/release/docs_test.go` 升级为带白名单自检与正反例
-  覆盖的按语境门禁。
+  测试、统一示例令牌文件名为 `registration-token` 并清理 GoDoc 注释。
+- **新特性交付（流量治理、授权扩展、只读查询与 SPIFFE 联邦）**：新增 `model.TrafficPolicy`
+  （`mesh.TrafficPolicy`，超时、幂等重试、参数化异常摘除、Cell 亲和、灰度权重、`Endpoint.Cell`/`Labels`、
+  `Plan.Cell`）；扩展 `model.AuthorizationPolicy` 支持 `GRPCMatch`、端口级 `ServicePort.RequiresL7`、
+  `Action`（`ALLOW`/`AUDIT`/`DENY`，含 `node.AuditObserver` 与原始 TCP L7-DENY fail-closed）及
+  `ExplainAccess` gRPC 与 `Audited`/`DeniedByPolicy`（`denied_by_policy`）；新增 Follower 安全的
+  `ListServices`/`ListNodes`/`ListEndpoints`；新增 SPIFFE 多信任域联邦（`spiffe.BundleSet`、
+  `SVID.FederatedBundles`、`SetFederatedBundles`、`FileSource.FederatedBundlePaths`、
+  `SPIRESource.FederatedTrustDomains` 及最小权限 `model.TrustBundle` / `Plan.TrustBundles`）。
+- **文档与发布门禁**：发布全新部署 [v0.4.0 迁移指南](../../migration-v0.4.0.md)，升级分级
+  [权威词汇表](../../glossary.md)，同步更新 `CHANGELOG.md`、`README*.md`、`docs/cookbook/*`、
+  `api/README.md` 与 `examples/*`，新增 16 包公开面守卫（`test/release/packages_test.go`），
+  并扩展 `test/release/docs_test.go` 按语境陈旧术语守卫。
 
 ## 2026-12-03 存储事务边界、控制面扩展性、托管入网安全与数据面加固
 

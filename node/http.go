@@ -209,12 +209,11 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 
 		if attempt < maxAttempts && baseCtx.Err() == nil && shouldRetryHTTP(retryPolicy, resp, err) {
-			if resp != nil && resp.Body != nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-				_ = resp.Body.Close()
-			}
 			if cancelTry != nil {
 				cancelTry()
+			}
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
 			}
 			if waitErr := waitRetryBackoff(baseCtx, retryPolicy, attempt); waitErr != nil {
 				if cancelReq != nil {

@@ -23,7 +23,7 @@ jobs:
             target: FuzzPrincipal
           - package: model
             target: FuzzHTTPMatchPrefixIsCleanStable
-          - package: policy/verify
+          - package: internal/plansign
             target: FuzzVerifyPlanBody
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

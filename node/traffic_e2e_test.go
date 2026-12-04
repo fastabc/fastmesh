@@ -91,7 +91,7 @@ func TestE2ETrafficPolicyHTTPRetriesTimeoutsAndGRPC(t *testing.T) {
 	})
 
 	// 1. HTTP idempotent GET retries 503 and succeeds on 3rd attempt; POST does NOT retry by default.
-	var getAttempts, postAttempts atomic.Int32
+	var getAttempts, postAttempts, stalledAttempts atomic.Int32
 	httpLis, err := server.ServeHTTP(ctx, httpRef, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/flaky-get":
@@ -100,6 +100,19 @@ func TestE2ETrafficPolicyHTTPRetriesTimeoutsAndGRPC(t *testing.T) {
 				return
 			}
 			_, _ = io.WriteString(w, "recovered")
+		case "/stalled-503":
+			if stalledAttempts.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				select {
+				case <-time.After(3 * time.Second):
+				case <-r.Context().Done():
+				}
+				return
+			}
+			_, _ = io.WriteString(w, "recovered-stalled")
 		case "/flaky-post":
 			postAttempts.Add(1)
 			http.Error(w, "busy", http.StatusServiceUnavailable)
@@ -128,6 +141,21 @@ func TestE2ETrafficPolicyHTTPRetriesTimeoutsAndGRPC(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || string(body) != "recovered" || getAttempts.Load() != 3 {
 		t.Fatalf("GET /flaky-get status=%d body=%q attempts=%d, want 200 recovered 3", resp.StatusCode, body, getAttempts.Load())
+	}
+
+	// Stalled 503 response body must not block retry until PerTry timeout.
+	stalledStart := time.Now()
+	stalledResp, err := hc.Get("http://payments/stalled-503")
+	if err != nil {
+		t.Fatalf("GET /stalled-503 failed: %v", err)
+	}
+	stalledBody, _ := io.ReadAll(stalledResp.Body)
+	_ = stalledResp.Body.Close()
+	if stalledResp.StatusCode != http.StatusOK || string(stalledBody) != "recovered-stalled" || stalledAttempts.Load() != 2 {
+		t.Fatalf("GET /stalled-503 status=%d body=%q attempts=%d, want 200 recovered-stalled 2", stalledResp.StatusCode, stalledBody, stalledAttempts.Load())
+	}
+	if elapsed := time.Since(stalledStart); elapsed > 400*time.Millisecond {
+		t.Fatalf("GET /stalled-503 took %v, expected immediate retry without draining stalled body", elapsed)
 	}
 
 	postResp, err := hc.Post("http://payments/flaky-post", "text/plain", strings.NewReader("payload"))

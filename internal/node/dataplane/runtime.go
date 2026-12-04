@@ -20,12 +20,13 @@ type Runtime struct {
 	plan         planHolder
 	mu           sync.Mutex
 	closed       bool
-	listeners    map[*Listener]struct{}
-	active       map[*Conn]struct{}
-	circuits     map[endpointKey]*breaker.Breaker
-	connections  map[endpointKey]int
-	zero         chan struct{}
-	changed      chan struct{}
+	listeners         map[*Listener]struct{}
+	active            map[*Conn]struct{}
+	circuits          map[endpointKey]*breaker.Breaker
+	outlierConfigured map[endpointKey]bool
+	connections       map[endpointKey]int
+	zero              chan struct{}
+	changed           chan struct{}
 }
 
 func New(x509Source *spiffe.X509Source, timeout time.Duration) *Runtime {
@@ -34,7 +35,7 @@ func New(x509Source *spiffe.X509Source, timeout time.Duration) *Runtime {
 	}
 	zero := make(chan struct{})
 	close(zero)
-	return &Runtime{x509Source: x509Source, timeout: timeout, listeners: map[*Listener]struct{}{}, active: map[*Conn]struct{}{}, circuits: map[endpointKey]*breaker.Breaker{}, connections: map[endpointKey]int{}, zero: zero, changed: make(chan struct{})}
+	return &Runtime{x509Source: x509Source, timeout: timeout, listeners: map[*Listener]struct{}{}, active: map[*Conn]struct{}{}, circuits: map[endpointKey]*breaker.Breaker{}, outlierConfigured: map[endpointKey]bool{}, connections: map[endpointKey]int{}, zero: zero, changed: make(chan struct{})}
 }
 
 func (r *Runtime) Shutdown(ctx context.Context) error {

@@ -2,11 +2,13 @@
 
 [English](review.md) · [中文](../zh/review.md)
 
-## Five-domain convergence, plan contract v2 and pre-release hardening on 2026-12-04
+## Five-domain convergence, public surface guard, new v0.4.0 features, and pre-release hardening on 2026-12-04
 
 Following the initial `v0.4.0` five-domain refactoring (`f91f00c` / `9753f60`),
-Phases 1–5 converged public APIs, wire contracts, internal packages, runtime
-robustness, and release documentation for `v0.4.0`:
+the `v0.4.0` convergence and feature phases finalized public APIs, wire
+contracts, internal package boundaries, traffic governance, authorization
+extensions, read-only controller queries, SPIFFE multi-trust-domain federation,
+and release guards:
 
 - **Phase 1 (`531b205`)**: Internalized token management into
   `internal/controller/onboarding` with public `controller.RegistrationTokenRequest`,
@@ -15,21 +17,25 @@ robustness, and release documentation for `v0.4.0`:
   policy principal groups to `model.PrincipalGroup` (`mesh.PrincipalGroup`,
   `PutPrincipalGroup` / `DeletePrincipalGroup`); updated `devmesh`, `examples`,
   and `.github/workflows/ci.yml`.
-- **Phase 2 (`f1472e6`)**: Bumped `model.PlanTypeURL` / `model.PlanCapability`
-  to `fastmesh.plan.v2` / `mesh.plan.v2`; aligned unsupported discovery type
+- **Phase 2 (`f1472e6`) & Plan v1 standardization**: Standardized pre-GA on
+  `fastmesh.plan.v1` / `mesh.plan.v1`; aligned unsupported discovery type
   handling to `codes.Unimplemented` on both `StreamAggregatedResources` and
   `FetchSnapshot`; added control-plane `StoreSchema` guard
   (`internal/controller/storeschema`) and Node `StateDir` `layout.json` guard
-  (`policy/state/open.go`) failing fast with `clean reset required`, removing
-  the legacy snapshot special case.
-- **Phase 3 (`0f9db39`, `9538936`)**: Moved endpoint storage records (`Record`,
-  `Decode`, `Deadline`) from `compiler` into `internal/controller/endpoint`
-  (verified `endpoint` has zero dependency on `compiler`); aligned internal
-  compiler/index/RPC naming (`TenantView.DecodedState()`, `BindPolicies` /
-  `AuthorizationPolicies`, `"compiler:"` logs, `"endpoint registry unavailable"`,
-  `"bind"` deterministic names, `missing_authorization_policy` /
-  `missing_bind_policy`, `grpcerr` boundary doc); split `internal/controller/index`
-  into `index.go`, `bind_owners.go`, `tenant_view.go`, and `apply.go`.
+  (`internal/node/state/open.go`, surfacing `node.ErrUnsupportedStateFormat`)
+  failing fast with `clean reset required`, removing the legacy snapshot
+  special case.
+- **Phase 3 (`0f9db39`, `9538936`) & Public package internalization**: Moved
+  endpoint storage records (`Record`, `Decode`, `Deadline`) and `grpc.go` into
+  `internal/controller/endpoint`; folded expiry into
+  `internal/controller/index/expiry.go`; renamed `compiler/compiler.go` →
+  `decode.go` and `onboarding/managed.go` → `enrollment.go`
+  (`EnrollmentIdentity`); internalized plan signing (`internal/plansign`), node
+  state/pipeline/control/breaker (`internal/node/{state,pipeline,control,breaker}`),
+  and discovery server (`internal/controller/discovery`, configured via
+  `controller.DiscoveryConfig`); aligned `NodeStatus.OnboardedAt`, optional
+  `ServicePort.Number`, and `discovery.v1.Node.workload_id` (removing unused
+  `DiscoveryRequest.resource_names`).
 - **Phase 4 (`56b5724`–`fcfcb18`)**: Added authoritative store fallback in
   `sessionauth.Authenticator` on stale cached-node rejection; split
   `starting`/`started` states with locked `nodeID`/`conns` init in `Node.Start`;
@@ -39,14 +45,25 @@ robustness, and release documentation for `v0.4.0`:
   leading `requireLeader()` guards on registration token mutations; batched
   `onboarding.Manager.PruneExpired` deletes (`maxPrunePerPass = 256` with
   single-item conflict fallback); consolidated legacy test files, renamed demo
-  token file to `registration-token`, removed the legacy empty directory,
-  and cleaned package GoDoc.
-- **Phase 5**: Published clean-reset [v0.4.0 migration guide](../../migration-v0.4.0.md),
-  rewrote [glossary](../../glossary.md) with fidelity-graded alignments verified
-  against upstream official docs, updated `CHANGELOG.md`, `README*.md`,
-  `docs/cookbook/*`, `api/README.md`, and `examples/*`, and upgraded
-  `test/release/docs_test.go` to span-level context-aware stale-term rules with
-  whitelist self-checks.
+  token file to `registration-token`, and cleaned package GoDoc.
+- **Feature phases (Traffic Governance, AuthZ Extensions, Read-Only Queries & SPIFFE Federation)**:
+  Added `model.TrafficPolicy` (`mesh.TrafficPolicy`, timeouts, idempotent retries,
+  parameterized outlier detection, cell affinity, canary weights, `Endpoint.Cell`/`Labels`,
+  `Plan.Cell`); extended `model.AuthorizationPolicy` with `GRPCMatch`, port-level
+  `ServicePort.RequiresL7`, `Action` (`ALLOW`/`AUDIT`/`DENY` with
+  `node.AuditObserver` and fail-closed L7-DENY on raw TCP), and `ExplainAccess`
+  gRPC + `Audited`/`DeniedByPolicy` (`denied_by_policy`); added follower-safe
+  `ListServices`/`ListNodes`/`ListEndpoints`; added SPIFFE multi-trust-domain
+  federation (`spiffe.BundleSet`, `SVID.FederatedBundles`, `SetFederatedBundles`,
+  `FileSource.FederatedBundlePaths`, `SPIRESource.FederatedTrustDomains`, and
+  least-privilege `model.TrustBundle` / `Plan.TrustBundles`).
+- **Documentation & release guards**: Published clean-reset
+  [v0.4.0 migration guide](../../migration-v0.4.0.md), upgraded
+  [glossary](../../glossary.md) with fidelity-graded alignments, synced
+  `CHANGELOG.md`, `README*.md`, `docs/cookbook/*`, `api/README.md`, and
+  `examples/*`, added the 16-package public surface guard
+  (`test/release/packages_test.go`), and expanded `test/release/docs_test.go`
+  with span-level context-aware stale-term rules.
 
 ## Store transaction boundaries, index scalability, managed enrollment security and dataplane hardening on 2026-12-03
 

@@ -141,6 +141,26 @@ func TestAuthorizeActionsTruthTableAndFailClosedTCP(t *testing.T) {
 	if len(obs.records) != 1 || obs.records[0].allowed || obs.records[0].detail != "DELETE /items/42" {
 		t.Fatalf("unexpected audit records: %+v", obs.records)
 	}
+
+	// 7. HTTPHandler on a ProtocolGRPC port evaluates GRPCMatch rules for POST requests.
+	r.plan.Store(pGRPC, pGRPC)
+	grpcHTTPHandler := r.HTTPHandler(ref, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	allowReq := httptest.NewRequest(http.MethodPost, "http://orders/acme.orders.v1.OrderService/GetOrder", nil)
+	allowReq = allowReq.WithContext(withTestPeer(allowReq.Context(), caller))
+	allowRec := httptest.NewRecorder()
+	grpcHTTPHandler.ServeHTTP(allowRec, allowReq)
+	if allowRec.Code != http.StatusOK {
+		t.Fatalf("HTTPHandler on gRPC port allow status = %d, want 200", allowRec.Code)
+	}
+	denyReq := httptest.NewRequest(http.MethodPost, "http://orders/acme.orders.v1.OrderService/Legacy", nil)
+	denyReq = denyReq.WithContext(withTestPeer(denyReq.Context(), caller))
+	denyRec := httptest.NewRecorder()
+	grpcHTTPHandler.ServeHTTP(denyRec, denyReq)
+	if denyRec.Code != http.StatusForbidden {
+		t.Fatalf("HTTPHandler on gRPC port deny status = %d, want 403", denyRec.Code)
+	}
 }
 
 func withTestPeer(ctx interface{ Value(any) any }, id spiffeid.ID) interface {

@@ -42,9 +42,10 @@ func orderBySafety(changes []store.ObjectChange) [][]store.ObjectChange {
 			base = append(base, ch)
 		case !ch.Delete:
 			grant = append(grant, ch)
-		case kind == model.EndpointKind:
-			// Keep the Service until its endpoints are removed so a retry can
-			// still identify the cascade after an interrupted commit.
+		case kind == model.EndpointKind || kind == model.TrafficPolicyKind:
+			// Keep the Service until its endpoints and traffic policies are
+			// removed so a retry can still identify the cascade after an
+			// interrupted commit.
 			retireEndpoints = append(retireEndpoints, ch)
 		case kind == model.ServiceKind:
 			retireServices = append(retireServices, ch)

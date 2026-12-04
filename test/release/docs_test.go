@@ -155,10 +155,17 @@ var staleTermRules = []staleTermRule{
 		reason:     "renamed to PrincipalGroup, RegistrationTokenRequest, and EnrollmentTokenRequest in v0.4.0",
 	},
 	{
-		name:       "legacy-plan-v1",
-		pattern:    regexp.MustCompile(`\b(fastmesh\.plan\.v1|mesh\.plan\.v1)\b`),
+		name:       "legacy-plan-v2",
+		pattern:    regexp.MustCompile(`\b(fastmesh\.plan\.v2|mesh\.plan\.v2)\b`),
 		allowFiles: migrationHistoryFiles,
-		reason:     "plan contract bumped to fastmesh.plan.v2 / mesh.plan.v2 in v0.4.0",
+		reason:     "v0.4.0 standardizes on fastmesh.plan.v1 / mesh.plan.v1 before GA release",
+	},
+	{
+		name:       "internalized-public-packages",
+		pattern:    regexp.MustCompile(`policy/(snapshot|verify|state|apply)|controller/discovery|node/(control|breaker)|internal/controller/(expiry|endpointrpc)|\b(JoinedAt|joined_at)\b`),
+		allow:      []*regexp.Regexp{regexp.MustCompile(`internal/(controller/discovery|node/(control|breaker))`)},
+		allowFiles: migrationHistoryFiles,
+		reason:     "package internalized or field renamed (JoinedAt -> OnboardedAt) in v0.4.0",
 	},
 	{
 		name:    "stale-v030-release-headers",
@@ -314,13 +321,29 @@ func TestStaleTermRules(t *testing.T) {
 				"Create a PrincipalGroup with RegistrationTokenRequest and EnrollmentTokenRequest",
 			},
 		},
-		"legacy-plan-v1": {
+		"legacy-plan-v2": {
 			reject: []string{
-				"The only mesh contract is fastmesh.plan.v1",
-				"Enrollment capability mesh.plan.v1",
+				"The only mesh contract is fastmesh.plan.v2",
+				"Enrollment capability mesh.plan.v2",
 			},
 			allow: []string{
-				"The only mesh contract is fastmesh.plan.v2 with capability mesh.plan.v2",
+				"The only mesh contract is fastmesh.plan.v1 with capability mesh.plan.v1",
+			},
+		},
+		"internalized-public-packages": {
+			reject: []string{
+				"Import policy/snapshot and policy/verify",
+				"Uses policy/state and policy/apply",
+				"See controller/discovery for xDS streaming",
+				"See node/control and node/breaker",
+				"Uses internal/controller/expiry and internal/controller/endpointrpc",
+				"NodeStatus.JoinedAt and joined_at timestamp",
+			},
+			allow: []string{
+				"Uses internal/plansign, internal/node/state, internal/node/pipeline",
+				"Uses internal/controller/discovery, internal/node/control, internal/node/breaker",
+				"Uses internal/controller/index/expiry.go and internal/controller/endpoint/grpc.go",
+				"NodeStatus.OnboardedAt and onboarded_at timestamp",
 			},
 		},
 		"stale-v030-release-headers": {

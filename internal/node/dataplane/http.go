@@ -42,7 +42,11 @@ func (r *Runtime) HTTPHandler(ref model.ServiceRef, next http.Handler) http.Hand
 			http.Error(w, "service access denied", http.StatusForbidden)
 			return
 		}
-		dec := evaluateCompiledInbound(ci, id, true, authzModeHTTP, req.Method, req.URL.Path)
+		mode := authzModeHTTP
+		if ci != nil && ci.service != nil && ci.service.Port.Protocol == model.ProtocolGRPC && req.Method == http.MethodPost {
+			mode = authzModeGRPC
+		}
+		dec := evaluateCompiledInbound(ci, id, true, mode, req.Method, req.URL.Path)
 		if dec.Audited {
 			r.RecordAudit(model.DirectionInbound, ref, id, dec.Allowed, req.Method+" "+req.URL.Path)
 		}

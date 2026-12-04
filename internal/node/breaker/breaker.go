@@ -74,6 +74,13 @@ func New(cfg Config) *Breaker {
 // defaults (5 consecutive failures, 30s cooldown). If closed and the current
 // consecutive failure count already meets the new threshold, the breaker opens.
 func (b *Breaker) Configure(cfg Config) {
+	b.ConfigureWithCap(cfg, true)
+}
+
+// ConfigureWithCap updates the breaker thresholds dynamically while respecting
+// an external ejection cap. When allowOpen is false, thresholds are updated
+// without transitioning a Closed breaker to Open.
+func (b *Breaker) ConfigureWithCap(cfg Config, allowOpen bool) {
 	if cfg.FailureThreshold <= 0 {
 		cfg.FailureThreshold = 5
 	}
@@ -83,7 +90,7 @@ func (b *Breaker) Configure(cfg Config) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.cfg = cfg
-	if b.state == StateClosed && b.consecFailures >= b.cfg.FailureThreshold {
+	if allowOpen && b.state == StateClosed && b.consecFailures >= b.cfg.FailureThreshold {
 		b.state = StateOpen
 		b.openedAt = b.now()
 	}

@@ -36,14 +36,29 @@ protected state directory.
 
 ## Signed plan boundary
 
-The only mesh contract is `fastmesh.plan.v2`, with capability `mesh.plan.v2`.
+The only mesh contract is `fastmesh.plan.v1`, with capability `mesh.plan.v1`.
 Unsupported discovery types are rejected with `codes.Unimplemented`. DSSE PAE
-binds the type URL and exact received JSON body. The Node verifies an asymmetric
-Controller signature and current trust before decoding. It checks recipient
-tenant/Node/workload, deadline and durable input revision watermark. Unsigned
-input, digest-only signatures and unsupported plan types are rejected. The
-topology hash is an authenticated declaration, not a replacement for a
-signature.
+binds the type URL and exact received JSON body (`internal/plansign`). The Node
+verifies an asymmetric Controller signature and current trust before decoding. It
+checks recipient tenant/Node/workload, deadline and durable input revision
+watermark. Unsigned input, digest-only signatures and unsupported plan types are
+rejected. The topology hash is an authenticated declaration, not a replacement
+for a signature.
+
+## Multi-trust-domain SPIFFE federation
+
+Peers can authenticate workloads across remote SPIFFE trust domains via
+`spiffe.BundleSet`, `spiffe.SVID.FederatedBundles`, and
+`spiffe.X509Source.SetFederatedBundles` (as well as static
+`workloadapi.FileSource.FederatedBundlePaths` and SPIRE
+`SPIRESource.FederatedTrustDomains`). Verification uses per-domain cached CA
+pools with strict trust-domain isolation: a remote domain's CA roots can only
+verify SVIDs belonging to that exact trust domain, and the local trust domain
+bundle is immutable and cannot be overridden by federated bundles. On the
+control plane, `model.TrustBundle` (`mesh.TrustBundle`, managed via
+`PutTrustBundle` / `DeleteTrustBundle` or `MeshSpec.TrustBundles`) is projected
+with least privilege into `Plan.TrustBundles`—a Node only receives remote bundles
+for trust domains referenced by its compiled inbound or outbound peers.
 
 Unknown execution requirements cannot broaden authorization. Invalid entries are
 filtered before execution, while valid siblings may continue. Raw signed input is
@@ -51,11 +66,16 @@ retained for recovery; parsed journal fields are reconstructed from verified byt
 
 ## Authorization and lifecycle
 
-`BindPolicy` controls publication; `AuthorizationPolicy` controls consumption.
-`PrincipalGroup` membership is resolved during compilation. `DeleteService`
-cascades the service, its endpoints, and all referencing `BindPolicy` and
-`AuthorizationPolicy` objects so recreating a same-named service never
-resurrects old permissions. When a large topology and policy mutation exceeds a
+`BindPolicy` controls publication; `AuthorizationPolicy` controls consumption
+with optional `Action` (`ALLOW` / `AUDIT` / `DENY`), HTTP method/path predicates,
+first-class `GRPCMatch` (`Service`, `Method`, `Methods`), and port-level
+`ServicePort.RequiresL7`. Evaluation is always default deny, explicit `DENY`
+overrides `ALLOW`, `AUDIT` rules are pure observation emitted via
+`node.AuditObserver` without altering the decision, and any L7-scoped `DENY`
+rule on a raw TCP listener fails closed. `PrincipalGroup` membership is resolved
+during compilation. `DeleteService` cascades the service, its endpoints, and all
+referencing `BindPolicy`, `AuthorizationPolicy`, and `TrafficPolicy` objects so
+recreating a same-named service never resurrects old permissions. When a large topology and policy mutation exceeds a
 backend's `TransactionLimiter` capacity, `Controller.commitChanges` commits in
 safety order (revocations before new policies and retirements) so every
 intermediate state grants at most `old ∪ new`. Established outbound connections
@@ -67,12 +87,13 @@ but excludes `/apix`.
 
 ## Durable recovery
 
-A Node exclusively owns its state directory (`StateDir`). `policy/state.Open`
+A Node exclusively owns its state directory (`StateDir`). `internal/node/state`
 enforces `layout.json` (`{"layout":1}`) and rejects non-empty unversioned or
-mismatched directories with `ErrUnsupportedStateFormat` (`clean reset required`),
-and Controllers enforce `StoreSchema` (`controller.ErrStoreSchema`) before
-election. Prepare/commit records and last-good state preserve revision fences.
-Only versioned last-good `fastmesh.plan.v2` envelopes are accepted. Recovery
+mismatched directories with `node.ErrUnsupportedStateFormat` (`clean reset required`),
+alongside `node.ErrRecoveryRequired` and `node.ErrStateTooLarge` for recovery
+and size bounds. Controllers enforce `StoreSchema` (`controller.ErrStoreSchema`)
+before election. Prepare/commit records and last-good state preserve revision
+fences. Only versioned last-good `fastmesh.plan.v1` envelopes are accepted. Recovery
 authenticates the exact saved plan and checks recipient and revision. An expired
 leaf signer may be authenticated at its previous validity only for local
 recovery, with execution bounded by that certificate's original expiry; this

@@ -32,6 +32,16 @@ func TestServiceDeletionCanResumeAfterPartialCommit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if err := c.PutTrafficPolicy(ctx, model.TrafficPolicy{
+				Tenant:  "acme",
+				Name:    "payments-traffic",
+				Service: "payments",
+				TrafficConfig: model.TrafficConfig{
+					Timeout: &model.TimeoutPolicy{Connect: time.Second},
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
 			remove := func(ctx context.Context) error {
 				if operation == "Apply" {
 					return c.applyAtomic(ctx, backing, "acme", nil)
@@ -53,6 +63,9 @@ func TestServiceDeletionCanResumeAfterPartialCommit(t *testing.T) {
 			}
 			if eps, err := s.ListObjects(ctx, "acme", model.EndpointKind); err != nil || len(eps) != 0 {
 				t.Fatalf("endpoints remaining after retry = %d, err=%v", len(eps), err)
+			}
+			if tps, err := s.ListObjects(ctx, "acme", model.TrafficPolicyKind); err != nil || len(tps) != 0 {
+				t.Fatalf("traffic policies remaining after retry = %d, err=%v", len(tps), err)
 			}
 		})
 	}

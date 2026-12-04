@@ -102,6 +102,25 @@ func ejectionStats(endpoints []model.Endpoint, circuits map[endpointKey]*breaker
 	return ejectedCount, 0, false
 }
 
+// recordFailure serializes ejection-cap evaluation and breaker transition
+// under r.mu so concurrent failures across endpoints cannot exceed
+// MaxEjectionPercent. It reports whether the breaker transitioned or is Open.
+func (r *Runtime) recordFailure(endpoints []model.Endpoint, circuit *breaker.Breaker, now time.Time, maxPct int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	allowOpen := true
+	if maxPct > 0 && maxPct < 100 && circuit.State() != breaker.StateOpen {
+		ejected, maxEjected, hasCap := ejectionStats(endpoints, r.circuits, now, maxPct)
+		if hasCap {
+			allowOpen = ejected < maxEjected
+		}
+	}
+	prevState := circuit.State()
+	circuit.OnFailureWithCap(allowOpen)
+	newState := circuit.State()
+	return prevState != newState || newState == breaker.StateOpen
+}
+
 // RecordEndpointResult feeds an L7 call outcome (HTTP or gRPC) into the
 // endpoint's circuit breaker while respecting MaxEjectionPercent.
 func (r *Runtime) RecordEndpointResult(ref model.ServiceRef, ep model.Endpoint, ok bool) {
@@ -115,10 +134,6 @@ func (r *Runtime) RecordEndpointResult(ref model.ServiceRef, ep model.Endpoint, 
 
 	r.mu.Lock()
 	circuit := r.circuits[key]
-	var circuitsSnapshot map[endpointKey]*breaker.Breaker
-	if !ok && circuit != nil && out != nil && maxEjectionPercentFor(out) > 0 {
-		circuitsSnapshot = maps.Clone(r.circuits)
-	}
 	r.mu.Unlock()
 
 	if circuit == nil {
@@ -132,19 +147,13 @@ func (r *Runtime) RecordEndpointResult(ref model.ServiceRef, ep model.Endpoint, 
 		}
 		return
 	}
-	allowOpen := true
+	var endpoints []model.Endpoint
+	maxPct := 0
 	if out != nil {
-		maxPct := maxEjectionPercentFor(out)
-		if maxPct > 0 && maxPct < 100 {
-			ejected, maxEjected, hasCap := ejectionStats(out.Endpoints, circuitsSnapshot, now, maxPct)
-			if hasCap && circuit.State() != breaker.StateOpen {
-				allowOpen = ejected < maxEjected
-			}
-		}
+		endpoints = out.Endpoints
+		maxPct = maxEjectionPercentFor(out)
 	}
-	prevState := circuit.State()
-	circuit.OnFailureWithCap(allowOpen)
-	if prevState != circuit.State() || circuit.State() == breaker.StateOpen {
+	if r.recordFailure(endpoints, circuit, now, maxPct) {
 		r.notifyAvailability()
 	}
 }
@@ -269,7 +278,7 @@ func (r *Runtime) DialableCounts(p *model.Plan, now time.Time) map[model.Service
 		maxPct := maxEjectionPercentFor(service)
 		ejected, maxEjected, hasCap := ejectionStats(service.Endpoints, circuits, now, maxPct)
 		panicBypass := hasCap && ejected > maxEjected
-		fallback := needsDrainFallback(service.Endpoints, circuits, now)
+		fallback := !panicBypass && needsDrainFallback(service.Endpoints, circuits, now)
 		for _, e := range service.Endpoints {
 			canTry := e.Serving && now.Before(e.LeaseExpiresAt) && (panicBypass || circuits[keyOf(e)] == nil || circuits[keyOf(e)].CanAttempt())
 			if canTry && (!e.Terminating || fallback) {

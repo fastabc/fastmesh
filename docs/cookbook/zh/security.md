@@ -25,20 +25,34 @@ Controller 通过 CAS 原子更新 `EnrollmentKey`，并仅在旧叶证书 `NotA
 
 ## 签名计划边界
 
-唯一受支持的 Mesh 契约是 `fastmesh.plan.v2`（能力标识 `mesh.plan.v2`），不支持的发现类型
-统一返回 `codes.Unimplemented`。DSSE PAE 绑定类型标识与接收到的原始 JSON 字节。Node 在解码
-前先验证非对称 Controller 签名与当前信任链，再校验接收方租户/Node/工作负载、截止时间与持久化
-`input_revision` 水位线。未签名输入、纯摘要签名与不支持的计划类型均会被拒绝。`topology_hash`
-仅作为已认证声明，不可替代非对称签名。
+唯一受支持的 Mesh 契约是 `fastmesh.plan.v1`（能力标识 `mesh.plan.v1`），不支持的发现类型
+统一返回 `codes.Unimplemented`。DSSE PAE 绑定类型标识与接收到的原始 JSON 字节（`internal/plansign`）。
+Node 在解码前先验证非对称 Controller 签名与当前信任链，再校验接收方租户/Node/工作负载、
+截止时间与持久化 `input_revision` 水位线。未签名输入、纯摘要签名与不支持的计划类型均会被拒绝。
+`topology_hash` 仅作为已认证声明，不可替代非对称签名。
+
+## 多信任域 SPIFFE 联邦
+
+节点可通过 `spiffe.BundleSet`、`spiffe.SVID.FederatedBundles` 与
+`spiffe.X509Source.SetFederatedBundles`（以及静态 `workloadapi.FileSource.FederatedBundlePaths`
+和 SPIRE `SPIRESource.FederatedTrustDomains`）跨远端 SPIFFE 信任域验证对端身份。校验采用按信任域
+缓存的隔离 CA 池：远端信任域的 CA 根仅可验证属于该精确信任域的 SVID，本地信任域信任包不可变且
+不可被联邦信任包覆盖。控制面通过 `model.TrustBundle`（`mesh.TrustBundle`，由 `PutTrustBundle` /
+`DeleteTrustBundle` 或 `MeshSpec.TrustBundles` 管理）按最小权限投影至 `Plan.TrustBundles`——
+节点仅接收其编译后入站或出站对端实际引用到的远端信任域根证书。
 
 未知的执行要求不会放宽授权；无效条目会在执行前被过滤，有效兄弟条目可继续执行。原始签名字节
 会被保留用于本地恢复，日志中的解析字段均从已验签字节重建。
 
 ## 授权与生命周期
 
-`BindPolicy` 控制服务发布权限，`AuthorizationPolicy` 控制消费权限，`PrincipalGroup`（主体组）
-成员在编译期展开。`DeleteService` 会级联删除服务、关联端点及引用该服务的全部 `BindPolicy`
-和 `AuthorizationPolicy`，确保重建同名服务不会静默复活旧权限。当大批量拓扑与策略变更超出后端
+`BindPolicy` 控制服务发布权限，`AuthorizationPolicy` 控制消费权限，支持可选 `Action`
+（`ALLOW` / `AUDIT` / `DENY`）、HTTP 方法/路径条件、一等 `GRPCMatch`（`Service`、`Method`、`Methods`）
+以及端口级 `ServicePort.RequiresL7`。策略求值始终默认拒绝，显式 `DENY` 优先于 `ALLOW`，`AUDIT`
+规则仅作纯观测通过 `node.AuditObserver` 上报而不改变放行结论，原始 TCP 监听器上存在 L7 级 `DENY`
+规则时按 fail-closed 拒绝。`PrincipalGroup`（主体组）成员在编译期展开。`DeleteService` 会级联删除
+服务、关联端点及引用该服务的全部 `BindPolicy`、`AuthorizationPolicy` 和 `TrafficPolicy`，确保重建
+同名服务不会静默复活旧权限。当大批量拓扑与策略变更超出后端
 `TransactionLimiter` 容量上限时，`Controller.commitChanges` 按“先撤权、后扩权、最后退役”
 的安全顺序分批提交，任意中间态授予的权限均不超过 `旧 ∪ 新`。已建立的出站连接持续遵循合法
 Owner；新建连接还要求端点租约有效。代际墓碑可在保留期内阻止延迟到达的旧注册复活实例。HTTP
@@ -47,11 +61,12 @@ Owner；新建连接还要求端点租约有效。代际墓碑可在保留期内
 
 ## 持久化恢复
 
-Node 独占其状态目录（`StateDir`）。`policy/state.Open` 强制校验 `layout.json`
-（`{"layout":1}`），遇到无版本或不匹配的非空目录立即以 `ErrUnsupportedStateFormat`
-（`clean reset required`）拒绝启动；Controller 参选前强制校验 `StoreSchema`
-（`controller.ErrStoreSchema`）。Prepare/commit 日志与 last-good 状态共同维护 revision
-围栏，仅接受带版本信封的 `fastmesh.plan.v2` last-good。本地恢复会重新验证保存的原始签名
+Node 独占其状态目录（`StateDir`）。`internal/node/state` 强制校验 `layout.json`
+（`{"layout":1}`），遇到无版本或不匹配的非空目录立即以 `node.ErrUnsupportedStateFormat`
+（`clean reset required`）拒绝启动，并提供 `node.ErrRecoveryRequired` 与 `node.ErrStateTooLarge`
+恢复及大小守卫；Controller 参选前强制校验 `StoreSchema`（`controller.ErrStoreSchema`）。
+Prepare/commit 日志与 last-good 状态共同维护 revision 围栏，仅接受带版本信封的 `fastmesh.plan.v1`
+last-good。本地恢复会重新验证保存的原始签名
 计划并校验接收方与 revision。仅在本地恢复场景下，允许按原有效期验证已过期的叶签发者证书，
 但执行期仍受该证书原 `NotAfter` 约束，且不能用于接受新的网络下发或延长策略有效期；非叶信任链
 必须仍然有效。

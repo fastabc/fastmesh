@@ -43,17 +43,23 @@ protobuf imports come from protoc, and google/rpc/status.proto comes from
 
 ## Mesh plan payload
 
-Discovery carries one complete `fastmesh.plan.v2` JSON resource with `header` and
-`topology` fields. Header binds tenant, workload ID, Node ID, input revision,
-deadline, and topology hash. The plan capability is `mesh.plan.v2`. A detached
+Discovery carries one complete `fastmesh.plan.v1` JSON resource with `header` and
+`topology` fields. Header binds tenant, workload ID, Node ID, cell, input revision,
+deadline, and topology hash. The plan capability is `mesh.plan.v1`. A detached
 asymmetric signature uses DSSE PAE over the TypeURL and exact body bytes.
-Verify before decoding. Unknown permission requirements fail closed.
+Verify before decoding (via `internal/plansign`). Unknown permission requirements
+fail closed.
 
-`model.WirePlan` describes the wire body; `model.Plan` is local execution state.
-The internal planwire codec does not verify signatures. Discovery streams
-complete signed plans exclusively over `StreamAggregatedResources` (with
-`FetchSnapshot` as pull fallback). EndpointRegistry messages carry serving and
-terminating state plus generation fencing. See
+`model.WirePlan` describes the wire body; `model.Plan` is local execution state
+(including `Cell`, least-privilege federated `TrustBundles`, inbound rules with
+`ALLOW`/`AUDIT`/`DENY` actions and `GRPCMatch`, outbound traffic policies, and
+endpoints carrying `Cell`/`Labels`). The internal `planwire` codec does not
+verify signatures. Discovery streams complete signed plans exclusively over
+`StreamAggregatedResources` (with `FetchSnapshot` as pull fallback); `discovery.v1.Node`
+identifies workloads via `workload_id` and `DiscoveryRequest` omits unused
+`resource_names`. `EndpointRegistry` messages carry serving and terminating state
+plus generation fencing (`Endpoint.Cell` and `Labels` are carried in registration
+metadata). `ServicePort.Number` is optional (`omitempty`) logical metadata. See
 [security](../docs/cookbook/en/security.md).
 
 ## Node registration retries

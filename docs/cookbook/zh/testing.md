@@ -40,7 +40,9 @@ FASTMESH_ETCD_ENDPOINTS=http://127.0.0.1:2379 GOWORK=off \
 
 未设置该环境变量时，etcd 后端集成测试会自动跳过；发版门禁必须确保零跳过通过。CI 会保留
 JSON 结果，要求大事务上限一致性、背压修订监听、分批 fenced 批量删除、注册原子性与服务端
-租约过期等场景全部实际执行。生产依赖测试同时禁止 `node`/`controller` 直接导入 etcd。
+租约过期等场景全部实际执行。发布守卫测试（`test/release`）同时禁止 `node`/`controller` 直接导入 etcd、约束 `model`
+零仓库内依赖、守卫精确的 16 个公开导出包面（`TestPublicPackageSurface`），并校验文档链接、
+中英文 README 章节对齐及陈旧术语规则。
 
 ## Fuzz 与生成代码检查
 
