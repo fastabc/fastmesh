@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/controller/onboarding"

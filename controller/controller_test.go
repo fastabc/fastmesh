@@ -19,7 +19,7 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
-	"github.com/fastabc/fastmesh/controller/discovery"
+	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
@@ -124,27 +124,31 @@ func TestControllerRequiresRevisionWatches(t *testing.T) {
 
 func TestWithDiscoveryMergesFieldsAcrossOptions(t *testing.T) {
 	st := memory.New()
-	called := false
-	builder := discovery.BuilderFunc(func(context.Context, discovery.BuildRequest) (discovery.Artifact, error) {
-		called = true
-		return discovery.Artifact{Revision: "ext-1"}, nil
-	})
 	c, err := New(
 		Config{ID: "test", Objects: st, Leases: st, DevInsecure: true},
-		WithDiscovery(discovery.Config{Builder: builder}),
-		WithDiscovery(discovery.Config{MaxStreams: 64}),
+		WithDiscovery(DiscoveryConfig{
+			HeartbeatInterval:   2 * time.Second,
+			CoalesceWindow:      5 * time.Millisecond,
+			FirstRequestTimeout: 3 * time.Second,
+		}),
+		WithDiscovery(DiscoveryConfig{
+			AckTimeout:        4 * time.Second,
+			MaxStreams:        64,
+			MaxStreamsPerNode: 4,
+			DefaultTypeURL:    "example.ext.v1",
+		}),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.cfg.discovery.MaxStreams != 64 {
-		t.Fatalf("MaxStreams = %d, want 64", c.cfg.discovery.MaxStreams)
-	}
-	if _, err := c.build(context.Background(), discovery.BuildRequest{TypeURL: "example.ext.v1"}); err != nil {
-		t.Fatalf("custom builder lost after WithDiscovery: %v", err)
-	}
-	if !called {
-		t.Fatal("custom builder was not invoked")
+	if c.cfg.discovery.HeartbeatInterval != 2*time.Second ||
+		c.cfg.discovery.CoalesceWindow != 5*time.Millisecond ||
+		c.cfg.discovery.FirstRequestTimeout != 3*time.Second ||
+		c.cfg.discovery.AckTimeout != 4*time.Second ||
+		c.cfg.discovery.MaxStreams != 64 ||
+		c.cfg.discovery.MaxStreamsPerNode != 4 ||
+		c.cfg.discovery.DefaultTypeURL != "example.ext.v1" {
+		t.Fatalf("merged discovery config = %+v", c.cfg.discovery)
 	}
 }
 

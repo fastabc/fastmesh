@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/node/breaker"
+	"github.com/fastabc/fastmesh/internal/node/breaker"
 	"github.com/fastabc/fastmesh/internal/plansign"
 )
 

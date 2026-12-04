@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -518,7 +517,7 @@ func TestNodeCloseKeepsIdentityContextAliveDuringDrain(t *testing.T) {
 			PlanValidity:      5 * time.Second,
 			ReconcileInterval: 10 * time.Millisecond,
 		},
-		controller.WithDiscovery(discovery.Config{HeartbeatInterval: 50 * time.Millisecond}),
+		controller.WithDiscovery(controller.DiscoveryConfig{HeartbeatInterval: 50 * time.Millisecond}),
 	)
 	if err != nil {
 		t.Fatal(err)

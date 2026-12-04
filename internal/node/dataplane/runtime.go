@@ -8,7 +8,7 @@ import (
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/node/breaker"
+	"github.com/fastabc/fastmesh/internal/node/breaker"
 )
 
 type Runtime struct {

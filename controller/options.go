@@ -1,24 +1,27 @@
 package controller
 
 import (
-	"github.com/fastabc/fastmesh/controller/discovery"
+	"time"
+
 	"google.golang.org/grpc"
 )
 
-// WithDiscovery configures the embedded Discovery service. Authorize, Watch,
-// and Builder hooks are invoked by Controller's discovery wrappers for custom
-// authorization or extension TypeURLs.
-func WithDiscovery(cfg discovery.Config) Option {
+// DiscoveryConfig configures pacing, timeouts, and concurrency caps for the
+// embedded Discovery service. Zero values preserve existing or default settings.
+type DiscoveryConfig struct {
+	DefaultTypeURL      string
+	HeartbeatInterval   time.Duration
+	CoalesceWindow      time.Duration
+	FirstRequestTimeout time.Duration
+	AckTimeout          time.Duration
+	MaxStreams          int
+	MaxStreamsPerNode   int
+}
+
+// WithDiscovery configures the embedded Discovery service. Non-zero fields
+// merge into any previously applied discovery configuration.
+func WithDiscovery(cfg DiscoveryConfig) Option {
 	return func(c *Config) {
-		if cfg.Authorize != nil {
-			c.discovery.Authorize = cfg.Authorize
-		}
-		if cfg.Watch != nil {
-			c.discovery.Watch = cfg.Watch
-		}
-		if cfg.Builder != nil {
-			c.discovery.Builder = cfg.Builder
-		}
 		if cfg.DefaultTypeURL != "" {
 			c.discovery.DefaultTypeURL = cfg.DefaultTypeURL
 		}
@@ -27,9 +30,6 @@ func WithDiscovery(cfg discovery.Config) Option {
 		}
 		if cfg.CoalesceWindow > 0 {
 			c.discovery.CoalesceWindow = cfg.CoalesceWindow
-		}
-		if cfg.Metrics != nil {
-			c.discovery.Metrics = cfg.Metrics
 		}
 		if cfg.FirstRequestTimeout > 0 {
 			c.discovery.FirstRequestTimeout = cfg.FirstRequestTimeout

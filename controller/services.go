@@ -9,7 +9,7 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
-	"github.com/fastabc/fastmesh/controller/discovery"
+	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc"
 )

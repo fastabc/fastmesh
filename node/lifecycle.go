@@ -12,7 +12,7 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/node/control"
+	"github.com/fastabc/fastmesh/internal/node/control"
 	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	"github.com/fastabc/fastmesh/internal/node/state"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"

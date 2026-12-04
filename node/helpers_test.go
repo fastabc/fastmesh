@@ -15,7 +15,6 @@ import (
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
@@ -116,7 +115,7 @@ func startNodePairWithObserver(t *testing.T, preEnrolled bool, observer controll
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	backing := memory.New()
-	c, err := controller.New(controller.Config{Observer: observer, ID: "drain", Objects: backing, Leases: backing, Identity: controllerIdentity, TrustDomain: "test", EndpointTTL: 3 * time.Second, PlanValidity: 5 * time.Second, ReconcileInterval: 10 * time.Millisecond}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 50 * time.Millisecond}))
+	c, err := controller.New(controller.Config{Observer: observer, ID: "drain", Objects: backing, Leases: backing, Identity: controllerIdentity, TrustDomain: "test", EndpointTTL: 3 * time.Second, PlanValidity: 5 * time.Second, ReconcileInterval: 10 * time.Millisecond}, controller.WithDiscovery(controller.DiscoveryConfig{HeartbeatInterval: 50 * time.Millisecond}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,13 +20,13 @@ import (
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/node/control"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
-	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/node/control"
 	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	"github.com/fastabc/fastmesh/internal/plansign"
+	"github.com/fastabc/fastmesh/internal/storekeys"
+	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -82,6 +82,8 @@ type measurementRecorder struct {
 func (*measurementRecorder) DiscoveryStreamOpened() func()                    { return func() {} }
 func (*measurementRecorder) RecordDiscoveryPush(string, error, time.Duration) {}
 func (*measurementRecorder) RecordDiscoveryAck(bool)                          {}
+func (*measurementRecorder) RecordPlanSignature(time.Duration, error)         {}
+func (*measurementRecorder) RecordPlanApplied(string, int64)                  {}
 func (m *measurementRecorder) RecordPlanCompile(d time.Duration, err error) {
 	if err == nil {
 		m.mu.Lock()
@@ -201,9 +203,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 	backing := &measurementStore{Store: memory.New()}
 	// Session auth and control-transport TLS are deliberately isolated; plan signing,
 	// verification, watches, compiler, ACK flow control and journal remain real.
-	c, err := controller.New(controller.Config{ID: "measurement", Objects: backing, Leases: backing, Identity: controllerIdentity, DevInsecure: true, LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond, Metrics: metrics, Authorize: func(_ context.Context, id, _ string) (discovery.Session, error) {
-		return discovery.Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id, WorkloadID: controllerIDToID(workloadIdentity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
-	}}))
+	c, err := controller.New(controller.Config{ID: "measurement", Observer: metrics, Objects: backing, Leases: backing, Identity: controllerIdentity, DevInsecure: true, LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour}, controller.WithDiscovery(controller.DiscoveryConfig{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond}))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -215,6 +215,22 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 		case <-ctx.Done():
 			b.Fatal(ctx.Err())
 		case <-time.After(time.Millisecond):
+		}
+	}
+	for i := range workload.Streams {
+		id := fmt.Sprintf("node-%d", i)
+		nodeData, err := json.Marshal(model.Node{
+			ID:         id,
+			Tenant:     "default",
+			WorkloadID: controllerIDToID(workloadIdentity),
+			Intent:     model.IntentActive,
+			Status:     model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}},
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := backing.PutObject(ctx, store.Object{Key: storekeys.Node(id), Data: nodeData}); err != nil {
+			b.Fatal(err)
 		}
 	}
 	service := func(i int) model.Service {

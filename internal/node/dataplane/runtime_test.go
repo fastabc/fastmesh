@@ -16,7 +16,7 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/node/breaker"
+	"github.com/fastabc/fastmesh/internal/node/breaker"
 	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/test/fixture"

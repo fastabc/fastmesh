@@ -14,12 +14,12 @@ import (
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/node/control"
+	"github.com/fastabc/fastmesh/internal/node/control"
 	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	"github.com/fastabc/fastmesh/internal/plansign"
+	"github.com/fastabc/fastmesh/internal/storekeys"
+	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
 	"google.golang.org/grpc"
@@ -227,12 +227,9 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 	signer.svid.Key = measurementSigner{signer.svid.Key, &metrics.signatures}
 	backing := &measurementStore{Store: memory.New()}
 	streamTenants := map[string]string{"fast-a": "a", "fast-b": "b", "slow-a": "a"}
-	c, err := controller.New(controller.Config{ID: "open-load", Objects: backing, Leases: backing, Identity: signer, DevInsecure: true,
+	c, err := controller.New(controller.Config{ID: "open-load", Observer: metrics, Objects: backing, Leases: backing, Identity: signer, DevInsecure: true,
 		LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour,
-	}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond, Metrics: metrics,
-		Authorize: func(_ context.Context, id, _ string) (discovery.Session, error) {
-			return discovery.Session{Identity: model.NodeIdentity{Tenant: streamTenants[id], NodeID: id, WorkloadID: controllerIDToID(identity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
-		}}))
+	}, controller.WithDiscovery(controller.DiscoveryConfig{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +274,19 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 	defer clients.Wait()
 	defer cancel()
 	for id, name := range streamTenants {
+		nodeData, err := json.Marshal(model.Node{
+			ID:         id,
+			Tenant:     name,
+			WorkloadID: controllerIDToID(identity),
+			Intent:     model.IntentActive,
+			Status:     model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := backing.PutObject(ctx, store.Object{Key: storekeys.Node(id), Data: nodeData}); err != nil {
+			t.Fatal(err)
+		}
 		n, err := newPlanTestNode(t, Config{Identity: identity, Tenant: name, ControllerAddrs: []string{"unused"}, AllowedControllerIDs: []string{signer.svid.ID.String()}, TrustDomain: "test", StateDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)

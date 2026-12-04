@@ -6,7 +6,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/controller/discovery"
+	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/plancache"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/internal/plansign"

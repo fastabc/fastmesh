@@ -5,10 +5,10 @@ import (
 	"errors"
 	"net"
 
+	"github.com/fastabc/fastmesh/internal/node/breaker"
 	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	"github.com/fastabc/fastmesh/internal/node/state"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/node/breaker"
 )
 
 var (
