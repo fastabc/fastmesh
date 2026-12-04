@@ -10,12 +10,13 @@ import (
 
 // SVID is the current workload credential material delivered by SPIRE.
 type SVID struct {
-	ID        spiffeid.ID
-	NotBefore time.Time
-	NotAfter  time.Time
-	CertChain [][]byte
-	Bundle    [][]byte
-	Key       crypto.Signer
+	ID               spiffeid.ID
+	NotBefore        time.Time
+	NotAfter         time.Time
+	CertChain        [][]byte
+	Bundle           [][]byte
+	FederatedBundles map[spiffeid.TrustDomain][][]byte
+	Key              crypto.Signer
 }
 
 // Source abstracts the SPIRE Workload API for controller and agent code.

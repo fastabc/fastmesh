@@ -8,6 +8,9 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"slices"
+	"strings"
+
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	gospiffex509bundle "github.com/spiffe/go-spiffe/v2/bundle/x509bundle"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -39,7 +42,8 @@ func SVIDFromGoSpiffe(in *gospiffex509svid.SVID, trustDomain spiffeid.TrustDomai
 }
 
 // SVIDFromGoSpiffeWithBundle converts a go-spiffe SVID and bundle set into
-// fastmesh SVID representation.
+// fastmesh SVID representation, populating both the local Bundle and any
+// non-local FederatedBundles with non-empty X.509 authorities.
 func SVIDFromGoSpiffeWithBundle(in *gospiffex509svid.SVID, bundles *gospiffex509bundle.Set, trustDomain spiffeid.TrustDomain) (spiffe.SVID, error) {
 	svid, err := SVIDFromGoSpiffe(in, trustDomain)
 	if err != nil {
@@ -48,12 +52,32 @@ func SVIDFromGoSpiffeWithBundle(in *gospiffex509svid.SVID, bundles *gospiffex509
 	if bundles == nil {
 		return svid, nil
 	}
-	bundle, ok := bundles.Get(svid.ID.TrustDomain())
-	if !ok {
-		return svid, nil
+	localTD := svid.ID.TrustDomain()
+	if bundle, ok := bundles.Get(localTD); ok {
+		for _, cert := range bundle.X509Authorities() {
+			svid.Bundle = append(svid.Bundle, append([]byte(nil), cert.Raw...))
+		}
 	}
-	for _, cert := range bundle.X509Authorities() {
-		svid.Bundle = append(svid.Bundle, append([]byte(nil), cert.Raw...))
+	for _, bundle := range bundles.Bundles() {
+		if bundle == nil {
+			continue
+		}
+		td := bundle.TrustDomain()
+		if td.IsZero() || td == localTD {
+			continue
+		}
+		authorities := bundle.X509Authorities()
+		if len(authorities) == 0 {
+			continue
+		}
+		if svid.FederatedBundles == nil {
+			svid.FederatedBundles = make(map[spiffeid.TrustDomain][][]byte)
+		}
+		ders := make([][]byte, 0, len(authorities))
+		for _, cert := range authorities {
+			ders = append(ders, append([]byte(nil), cert.Raw...))
+		}
+		svid.FederatedBundles[td] = ders
 	}
 	return svid, nil
 }
@@ -76,6 +100,36 @@ func SVIDFromMaterial(material X509SVIDMaterial, trustDomain spiffeid.TrustDomai
 		return spiffe.SVID{}, err
 	}
 	svid.Bundle = bundle
+	if len(material.FederatedBundlesPEM) > 0 {
+		tds := make([]spiffeid.TrustDomain, 0, len(material.FederatedBundlesPEM))
+		for td := range material.FederatedBundlesPEM {
+			tds = append(tds, td)
+		}
+		slices.SortFunc(tds, func(a, b spiffeid.TrustDomain) int {
+			return strings.Compare(a.String(), b.String())
+		})
+		localTD := svid.ID.TrustDomain()
+		for _, td := range tds {
+			if td.IsZero() {
+				return spiffe.SVID{}, spiffe.ErrInvalidSVID
+			}
+			fedPEM := material.FederatedBundlesPEM[td]
+			if len(fedPEM) == 0 {
+				return spiffe.SVID{}, errors.Join(spiffe.ErrInvalidSVID, spiffe.ErrMissingTrustBundle)
+			}
+			_, fedBundle, err := certPoolFromPEM(fedPEM)
+			if err != nil {
+				return spiffe.SVID{}, err
+			}
+			if td == localTD {
+				continue
+			}
+			if svid.FederatedBundles == nil {
+				svid.FederatedBundles = make(map[spiffeid.TrustDomain][][]byte, len(tds))
+			}
+			svid.FederatedBundles[td] = fedBundle
+		}
+	}
 	return svid, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -16,18 +17,32 @@ import (
 var ErrMissingTrustBundle = errors.New("spiffe: serve identity missing trust bundle")
 
 // ServerTLSConfig observes the identity source on every handshake, caching the
-// parsed root pool and derived tls.Config keyed by raw bundle DER bytes so
-// repeated handshakes avoid reparsing while reflecting rotations immediately.
-// Standard chain verification is retained so HTTPS handlers receive VerifiedChains.
+// parsed root pool and derived tls.Config keyed by raw local and federated
+// bundle DER bytes so repeated handshakes avoid reparsing while reflecting
+// rotations immediately. Standard chain verification is retained so HTTPS
+// handlers receive VerifiedChains.
 func ServerTLSConfig(ctx context.Context, source Source, trustDomain string, optional bool) (*tls.Config, error) {
-	native := NewX509Source(ctx, source)
+	if source == nil {
+		return nil, ErrInvalidSVID
+	}
+	return ServerTLSConfigFromX509Source(NewX509Source(ctx, source), trustDomain, optional)
+}
+
+// ServerTLSConfigFromX509Source builds an mTLS server tls.Config backed by an
+// existing X509Source so dynamic SetFederatedBundles updates take effect
+// immediately on the next handshake.
+func ServerTLSConfigFromX509Source(native *X509Source, trustDomain string, optional bool) (*tls.Config, error) {
+	if native == nil || native.Source == nil {
+		return nil, ErrInvalidSVID
+	}
 
 	type cachedServerConfig struct {
-		td         spiffeid.TrustDomain
-		bundle     [][]byte
-		getCertPtr uintptr
-		nextProtos []string
-		tlsCfg     *tls.Config
+		td           spiffeid.TrustDomain
+		trustDomains []spiffeid.TrustDomain
+		roots        *x509.CertPool
+		getCertPtr   uintptr
+		nextProtos   []string
+		tlsCfg       *tls.Config
 	}
 	var (
 		mu     sync.RWMutex
@@ -35,7 +50,7 @@ func ServerTLSConfig(ctx context.Context, source Source, trustDomain string, opt
 	)
 
 	build := func(getCert func(*tls.ClientHelloInfo) (*tls.Certificate, error), nextProtos []string) (*tls.Config, error) {
-		roots, svid, err := native.BundlePool()
+		roots, trustDomains, svid, err := native.AllRoots()
 		if err != nil {
 			return nil, err
 		}
@@ -51,16 +66,18 @@ func ServerTLSConfig(ctx context.Context, source Source, trustDomain string, opt
 		mu.RLock()
 		if cached != nil &&
 			cached.td == td &&
+			cached.roots == roots &&
 			cached.getCertPtr == getCertPtr &&
 			slices.Equal(cached.nextProtos, nextProtos) &&
-			sameDERList(cached.bundle, svid.Bundle) {
+			slices.Equal(cached.trustDomains, trustDomains) {
 			hit := cached.tlsCfg
 			mu.RUnlock()
 			return hit, nil
 		}
 		mu.RUnlock()
 
-		fresh := tlsconfig.MTLSServerConfig(native, native, tlsconfig.AuthorizeMemberOf(td))
+		authorizer := authorizeTrustDomains(trustDomains)
+		fresh := tlsconfig.MTLSServerConfig(native, native, authorizer)
 		if getCert != nil {
 			fresh.GetCertificate = getCert
 		}
@@ -80,11 +97,12 @@ func ServerTLSConfig(ctx context.Context, source Source, trustDomain string, opt
 
 		mu.Lock()
 		cached = &cachedServerConfig{
-			td:         td,
-			bundle:     CloneCertChain(svid.Bundle),
-			getCertPtr: reflect.ValueOf(fresh.GetCertificate).Pointer(),
-			nextProtos: slices.Clone(nextProtos),
-			tlsCfg:     fresh,
+			td:           td,
+			trustDomains: slices.Clone(trustDomains),
+			roots:        roots,
+			getCertPtr:   reflect.ValueOf(fresh.GetCertificate).Pointer(),
+			nextProtos:   slices.Clone(nextProtos),
+			tlsCfg:       fresh,
 		}
 		mu.Unlock()
 		return fresh, nil
@@ -101,4 +119,20 @@ func ServerTLSConfig(ctx context.Context, source Source, trustDomain string, opt
 		return build(outer.GetCertificate, outer.NextProtos)
 	}
 	return outer, nil
+}
+
+func authorizeTrustDomains(allowed []spiffeid.TrustDomain) tlsconfig.Authorizer {
+	if len(allowed) == 1 {
+		return tlsconfig.AuthorizeMemberOf(allowed[0])
+	}
+	set := make(map[spiffeid.TrustDomain]struct{}, len(allowed))
+	for _, td := range allowed {
+		set[td] = struct{}{}
+	}
+	return func(id spiffeid.ID, _ [][]*x509.Certificate) error {
+		if _, ok := set[id.TrustDomain()]; ok {
+			return nil
+		}
+		return fmt.Errorf("%w: unexpected trust domain %q", ErrTrustDomainMismatch, id.TrustDomain())
+	}
 }

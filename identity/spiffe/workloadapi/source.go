@@ -14,9 +14,10 @@ var (
 
 // X509SVIDMaterial is the subset of Workload API material needed by fastmesh.
 type X509SVIDMaterial struct {
-	CertChainPEM []byte
-	KeyPEM       []byte
-	BundlePEM    []byte
+	CertChainPEM        []byte
+	KeyPEM              []byte
+	BundlePEM           []byte
+	FederatedBundlesPEM map[spiffeid.TrustDomain][]byte
 }
 
 // Fetcher fetches current X.509 SVID material from a Workload API transport.

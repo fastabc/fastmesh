@@ -14,8 +14,9 @@ type SPIRESource struct {
 	mu     sync.Mutex
 	source *gospiffeworkloadapi.X509Source
 
-	Addr        string
-	TrustDomain spiffeid.TrustDomain
+	Addr                  string
+	TrustDomain           spiffeid.TrustDomain
+	FederatedTrustDomains []spiffeid.TrustDomain
 }
 
 // Start waits for initial credentials. ctx bounds initialization only; the
@@ -47,11 +48,32 @@ func (s *SPIRESource) GetSVID(ctx context.Context) (spiffe.SVID, error) {
 	if err != nil {
 		return spiffe.SVID{}, err
 	}
-	bundle, err := s.source.GetX509BundleForTrustDomain(svid.ID.TrustDomain())
+	localTD := svid.ID.TrustDomain()
+	bundle, err := s.source.GetX509BundleForTrustDomain(localTD)
 	if err != nil {
 		return spiffe.SVID{}, err
 	}
-	return SVIDFromGoSpiffeWithBundle(svid, gospiffex509bundle.NewSet(bundle), s.TrustDomain)
+	bundles := make([]*gospiffex509bundle.Bundle, 0, 1+len(s.FederatedTrustDomains))
+	bundles = append(bundles, bundle)
+	if len(s.FederatedTrustDomains) > 0 {
+		seen := make(map[spiffeid.TrustDomain]struct{}, 1+len(s.FederatedTrustDomains))
+		seen[localTD] = struct{}{}
+		for _, td := range s.FederatedTrustDomains {
+			if td.IsZero() {
+				return spiffe.SVID{}, spiffe.ErrInvalidSVID
+			}
+			if _, ok := seen[td]; ok {
+				continue
+			}
+			seen[td] = struct{}{}
+			fedBundle, err := s.source.GetX509BundleForTrustDomain(td)
+			if err != nil {
+				return spiffe.SVID{}, err
+			}
+			bundles = append(bundles, fedBundle)
+		}
+	}
+	return SVIDFromGoSpiffeWithBundle(svid, gospiffex509bundle.NewSet(bundles...), s.TrustDomain)
 }
 
 // Close releases the Workload API watch owned by this source.
