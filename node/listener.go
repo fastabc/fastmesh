@@ -40,10 +40,12 @@ type Listener struct {
 
 func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*Listener, error) {
 	n.mu.Lock()
-	if !n.started || n.closed {
+	if !n.started || n.closed || n.nodeID == "" || n.ctx == nil {
 		n.mu.Unlock()
 		return nil, net.ErrClosed
 	}
+	nodeID := n.nodeID
+	nodeCtx := n.ctx
 	if _, ok := n.bindings[ref]; ok {
 		n.mu.Unlock()
 		return nil, errors.New("node: service already bound")
@@ -63,7 +65,7 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 	if err != nil {
 		return nil, err
 	}
-	id := sha256.Sum256([]byte(n.nodeID + "\x00" + ref.Service + "\x00" + ref.Port))
+	id := sha256.Sum256([]byte(nodeID + "\x00" + ref.Service + "\x00" + ref.Port))
 	b := &Listener{listener: l, node: n, instance: fmt.Sprintf("mesh-%x", id[:16]), serving: true, done: make(chan struct{})}
 	lease, err := b.register(ctx, true)
 	if err != nil {
@@ -75,7 +77,7 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 		}
 		return nil, err
 	}
-	bctx, cancel := context.WithCancel(n.ctx)
+	bctx, cancel := context.WithCancel(nodeCtx)
 	b.cancel = cancel
 	n.mu.Lock()
 	if n.closed {
@@ -110,8 +112,9 @@ func (b *Listener) registerConditions(ctx context.Context, serving, terminating 
 		return nil, err
 	}
 	b.generation = generation
+	nodeID := b.node.currentNodeID()
 	lease, err := b.node.lease(ctx, func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
-		return client.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, Port: b.listener.Service().Port, InstanceId: b.instance, Generation: generation, Address: b.advertiseAddress(), Ready: serving && !terminating, Serving: serving, Terminating: terminating})
+		return client.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{NodeId: nodeID, Service: b.listener.Service().Service, Port: b.listener.Service().Port, InstanceId: b.instance, Generation: generation, Address: b.advertiseAddress(), Ready: serving && !terminating, Serving: serving, Terminating: terminating})
 	})
 	if err == nil {
 		b.recordLease(lease, serving)
@@ -150,8 +153,9 @@ func (b *Listener) renew(ctx context.Context, lease *endpointv1.EndpointLease) {
 		if lease == nil {
 			next, err = b.register(ctx, b.serving)
 		} else {
+			nodeID := b.node.currentNodeID()
 			next, err = b.node.lease(ctx, func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
-				return client.RenewEndpoint(ctx, &endpointv1.EndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation})
+				return client.RenewEndpoint(ctx, &endpointv1.EndpointRequest{NodeId: nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation})
 			})
 		}
 		if err == nil {
@@ -187,10 +191,11 @@ func (b *Listener) SetServing(ok bool) error {
 	if b.closing {
 		return net.ErrClosed
 	}
-	ctx, cancel := context.WithTimeout(b.node.ctx, b.node.cfg.ConnectTimeout)
+	ctx, cancel := context.WithTimeout(b.node.sessionContext(), b.node.cfg.ConnectTimeout)
 	defer cancel()
+	nodeID := b.node.currentNodeID()
 	lease, err := b.node.lease(ctx, func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
-		return client.SetEndpointServing(ctx, &endpointv1.EndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation, Serving: ok})
+		return client.SetEndpointServing(ctx, &endpointv1.EndpointRequest{NodeId: nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation, Serving: ok})
 	})
 	if err == nil {
 		b.serving = ok
@@ -275,15 +280,17 @@ func stopGRPCServerBounded(ctx context.Context, gs *grpc.Server) error {
 }
 
 func (b *Listener) deregisterBestEffort(ctx context.Context, generations ...uint64) {
+	nodeID := b.node.currentNodeID()
+	conns := b.node.controllerConns()
 	var last uint64
 	for _, generation := range generations {
 		if generation == 0 || generation == last {
 			continue
 		}
 		last = generation
-		for _, conn := range b.node.conns {
+		for _, conn := range conns {
 			_, err := endpointv1.NewEndpointRegistryClient(conn).DeregisterEndpoint(ctx, &endpointv1.EndpointRequest{
-				NodeId:     b.node.nodeID,
+				NodeId:     nodeID,
 				Service:    b.listener.Service().Service,
 				InstanceId: b.instance,
 				Generation: generation,

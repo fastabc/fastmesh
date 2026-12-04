@@ -47,6 +47,7 @@ type Node struct {
 	runtime           *dataplane.Runtime
 	pipeline          *apply.Pipeline
 	mu                sync.Mutex
+	starting          bool
 	started, closed   bool
 	ctx               context.Context
 	cancel            context.CancelFunc

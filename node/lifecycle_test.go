@@ -2,9 +2,11 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -599,4 +601,252 @@ func TestDisabledNodeCannotKeepUnackedDiscoveryOrUseCatalog(t *testing.T) {
 	if _, err := discoveryv1.NewDiscoveryClient(server.conns[0]).FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: server.nodeID}, TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("revoked fetch=%v", err)
 	}
+}
+
+type gatedIdentity struct {
+	inner   spiffe.Source
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedIdentity) GetSVID(ctx context.Context) (spiffe.SVID, error) {
+	blocked := false
+	g.once.Do(func() {
+		close(g.entered)
+		blocked = true
+	})
+	if blocked {
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return spiffe.SVID{}, ctx.Err()
+		}
+	}
+	return g.inner.GetSVID(ctx)
+}
+
+func TestStartAndConcurrentListenHasNoRace(t *testing.T) {
+	issue, _ := lifecycleIssuer(t)
+	controllerIdentity, serverIdentity := issue("controller", 2), issue("payments", 3)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advertised := lis.Addr().String()
+	backing := memory.New()
+	c, err := controller.New(controller.Config{
+		ID:                "start-race",
+		Objects:           backing,
+		Leases:            backing,
+		Identity:          controllerIdentity,
+		TrustDomain:       "test",
+		ControllerAddrs:   []string{advertised},
+		EndpointTTL:       3 * time.Second,
+		PlanValidity:      5 * time.Second,
+		ReconcileInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cctx, stop := context.WithCancel(ctx)
+	ctrlDone := make(chan error, 1)
+	go func() { ctrlDone <- c.Serve(cctx, lis) }()
+	defer func() {
+		stop()
+		if err := <-ctrlDone; err != nil {
+			t.Error(err)
+		}
+	}()
+	for !c.Active() {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	serverID := spiffeid.RequireFromString(serverIdentity.svid.ID.String())
+	if err := c.PutService(ctx, model.Service{
+		Tenant: "default",
+		Name:   "payments",
+		Ports:  []model.ServicePort{{Name: "api", Number: 8443, Protocol: "tcp"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{
+		Tenant:    "default",
+		Name:      "payments",
+		Service:   "payments",
+		Principal: model.Principal{ID: serverID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ref := ServiceRef{Service: "payments", Port: "api"}
+	runConcurrentStartListen := func(t *testing.T, stateDir, regToken string) string {
+		t.Helper()
+		gate := &gatedIdentity{
+			inner:   serverIdentity,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		n, err := New(Config{
+			Identity:             gate,
+			ControllerAddrs:      []string{advertised},
+			AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()},
+			TrustDomain:          "test",
+			Tenant:               "default",
+			RegistrationToken:    regToken,
+			StateDir:             stateDir,
+			ConnectTimeout:       2 * time.Second,
+			DrainTimeout:         500 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer n.Close()
+
+		startErr := make(chan error, 1)
+		go func() { startErr <- n.Start(ctx) }()
+
+		select {
+		case <-gate.entered:
+		case <-ctx.Done():
+			t.Fatal("Start did not enter prepareSession")
+		}
+
+		// While Start is still in starting/prepareSession, Listen, WaitService,
+		// and duplicate Start must reject cleanly without racing on nodeID/conns.
+		if _, err := n.Listen(ctx, ref); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("Listen while starting err=%v, want net.ErrClosed", err)
+		}
+		if err := n.WaitService(ctx, ref); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("WaitService while starting err=%v, want net.ErrClosed", err)
+		}
+		if err := n.Start(ctx); err == nil {
+			t.Fatal("duplicate Start while starting succeeded")
+		}
+
+		stopHammer := make(chan struct{})
+		var boundMu sync.Mutex
+		var bound *Listener
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-stopHammer:
+						return
+					default:
+					}
+					_ = n.Status()
+					l, err := n.Listen(ctx, ref)
+					if err == nil {
+						boundMu.Lock()
+						if bound == nil {
+							bound = l
+						} else {
+							_ = l.Close()
+						}
+						boundMu.Unlock()
+					}
+				}
+			}()
+		}
+
+		close(gate.release)
+		if err := <-startErr; err != nil {
+			close(stopHammer)
+			wg.Wait()
+			t.Fatalf("Start: %v", err)
+		}
+		close(stopHammer)
+		wg.Wait()
+
+		nodeID := n.currentNodeID()
+		if nodeID == "" {
+			t.Fatal("nodeID is empty after Start")
+		}
+		if len(n.controllerConns()) == 0 {
+			t.Fatal("controllerConns is empty after Start")
+		}
+		wantSum := sha256.Sum256([]byte(nodeID + "\x00" + ref.Service + "\x00" + ref.Port))
+		wantInstance := fmt.Sprintf("mesh-%x", wantSum[:16])
+
+		if bound == nil {
+			bound, err = n.Listen(ctx, ref)
+			if err != nil {
+				t.Fatalf("Listen after Start: %v", err)
+			}
+		}
+		defer bound.Close()
+		if bound.instance != wantInstance {
+			t.Fatalf("listener instance=%q, want %q (nodeID=%q)", bound.instance, wantInstance, nodeID)
+		}
+		return nodeID
+	}
+
+	token, err := c.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{Tenant: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	firstNodeID := runConcurrentStartListen(t, stateDir, token.Raw)
+
+	// Restart against the same StateDir (with persisted last-good plan) to also
+	// exercise concurrent Listen while prepareSession restores a fresh plan.
+	secondNodeID := runConcurrentStartListen(t, stateDir, "")
+	if secondNodeID != firstNodeID {
+		t.Fatalf("restarted nodeID=%q, want %q", secondNodeID, firstNodeID)
+	}
+
+	t.Run("close during starting phase aborts cleanly", func(t *testing.T) {
+		dir := t.TempDir()
+		gate := &gatedIdentity{
+			inner:   serverIdentity,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		n, err := New(Config{
+			Identity:             gate,
+			ControllerAddrs:      []string{advertised},
+			AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()},
+			TrustDomain:          "test",
+			Tenant:               "default",
+			StateDir:             dir,
+			ConnectTimeout:       2 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		startErr := make(chan error, 1)
+		go func() { startErr <- n.Start(ctx) }()
+		select {
+		case <-gate.entered:
+		case <-ctx.Done():
+			t.Fatal("Start did not enter prepareSession")
+		}
+		if err := n.Close(); err != nil {
+			t.Fatalf("Close during starting: %v", err)
+		}
+		select {
+		case err := <-startErr:
+			if err == nil {
+				t.Fatal("Start succeeded after Close during starting phase")
+			}
+		case <-ctx.Done():
+			t.Fatal("Start did not return after Close")
+		}
+		st, err := state.Open(dir)
+		if err != nil {
+			t.Fatalf("state lock leaked after Close during starting: %v", err)
+		}
+		_ = st.Close()
+	})
 }

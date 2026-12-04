@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
@@ -22,7 +23,7 @@ import (
 // plan. Controllers coordinate policy; they never relay application traffic.
 func (n *Node) Start(ctx context.Context) (err error) {
 	n.mu.Lock()
-	if n.closed || n.started {
+	if n.closed || n.starting || n.started {
 		n.mu.Unlock()
 		return errors.New("node: already started or closed")
 	}
@@ -33,7 +34,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	}
 	n.state = st
 	n.pipeline = apply.NewPipeline(st, n.verifyStoredPlan, n.runtime.Publish)
-	n.started = true
+	n.starting = true
 	n.controlState = "connecting"
 	n.ctx, n.cancel = context.WithCancel(ctx)
 	n.mu.Unlock()
@@ -56,6 +57,14 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return net.ErrClosed
+	}
+	n.starting = false
+	n.started = true
+	n.mu.Unlock()
 	launched = true
 	go n.runControl(cfg)
 	go func() { <-n.ctx.Done(); _ = n.Close() }()
@@ -82,7 +91,7 @@ func (n *Node) Close() error {
 	n.closeOnce.Do(func() {
 		n.mu.Lock()
 		n.closed = true
-		started, cancel, baseCancel := n.started, n.cancel, n.baseCancel
+		waitStart, cancel, baseCancel := n.starting || n.started, n.cancel, n.baseCancel
 		n.mu.Unlock()
 		if baseCancel != nil {
 			baseCancel()
@@ -90,7 +99,7 @@ func (n *Node) Close() error {
 		if cancel != nil {
 			cancel()
 		}
-		if started {
+		if waitStart {
 			<-n.initDone
 			<-n.runDone
 		}
@@ -111,7 +120,7 @@ func (n *Node) Close() error {
 			n.pipeline.Wait()
 		}
 		n.closeErr = n.runtime.Shutdown(ctx)
-		for _, conn := range n.conns {
+		for _, conn := range n.controllerConns() {
 			_ = conn.Close()
 		}
 		if n.state != nil {
@@ -144,7 +153,8 @@ func (n *Node) register(ctx context.Context, workload spiffeid.ID, opts []grpc.D
 		return err
 	}
 	expectedTenant := n.cfg.Tenant
-	for _, conn := range n.conns {
+	var nodeID string
+	for _, conn := range n.controllerConns() {
 		callCtx, cancel := context.WithTimeout(ctx, n.cfg.ConnectTimeout)
 		var registration *registrationv1.RegisterNodeResponse
 		registration, err = registrationv1.NewRegistrationServiceClient(conn).RegisterNode(callCtx, &registrationv1.RegisterNodeRequest{
@@ -160,19 +170,26 @@ func (n *Node) register(ctx context.Context, workload spiffeid.ID, opts []grpc.D
 				return fmt.Errorf("node: registration returned tenant %q, configured tenant is %q: %w",
 					registration.GetTenant(), expectedTenant, ErrDenied)
 			}
-			n.mu.Lock()
-			n.nodeID = registration.NodeId
-			n.mu.Unlock()
+			nodeID = registration.NodeId
+			var discovered []*grpc.ClientConn
 			if len(registration.ControllerAddresses) > 0 {
-				discovered, dialErr := n.openControllers(registration.ControllerAddresses, opts)
+				var dialErr error
+				discovered, dialErr = n.openControllers(registration.ControllerAddresses, opts)
 				if dialErr != nil {
 					return dialErr
 				}
-				for _, old := range n.conns {
-					_ = old.Close()
-				}
+			}
+			var oldConns []*grpc.ClientConn
+			n.mu.Lock()
+			n.nodeID = nodeID
+			if len(discovered) > 0 {
+				oldConns = n.conns
 				n.conns = discovered
 				n.cfg.ControllerAddrs = append([]string(nil), registration.ControllerAddresses...)
+			}
+			n.mu.Unlock()
+			for _, old := range oldConns {
+				_ = old.Close()
 			}
 			break
 		}
@@ -180,7 +197,7 @@ func (n *Node) register(ctx context.Context, workload spiffeid.ID, opts []grpc.D
 	if err != nil {
 		return err
 	}
-	if err = n.state.SaveNodeID(n.nodeID); err != nil {
+	if err = n.state.SaveNodeID(nodeID); err != nil {
 		return err
 	}
 	return nil
@@ -203,7 +220,7 @@ func (n *Node) newControlConfig(recipient model.NodeIdentity, ready chan<- struc
 			n.runtime.Observer().ControlContact(addr, err)
 		}
 	}, TypeURL: model.PlanTypeURL, Receiver: applier, Node: func() *discoveryv1.Node {
-		return &discoveryv1.Node{Id: n.nodeID, Capabilities: []string{model.PlanCapability}}
+		return &discoveryv1.Node{Id: recipient.NodeID, Capabilities: []string{model.PlanCapability}}
 	}, DialOptions: n.dialOptions, AfterApply: func(_ context.Context, _ string, _ *discoveryv1.Node, err error) error {
 		n.mu.Lock()
 		n.lastApplyFailure = Reason(err)
@@ -219,7 +236,7 @@ func (n *Node) newControlConfig(recipient model.NodeIdentity, ready chan<- struc
 	return adsConfig, nil
 }
 func (n *Node) runControl(cfg control.Config) {
-	err := control.New(cfg).Run(n.ctx, n.cfg.ControllerAddrs)
+	err := control.New(cfg).Run(n.ctx, n.controllerAddrs())
 	n.mu.Lock()
 	n.runErr = err
 	if errors.Is(err, apply.ErrRecoveryRequired) {
@@ -258,23 +275,27 @@ func (n *Node) prepareSession() (model.NodeIdentity, error) {
 	if err != nil {
 		return model.NodeIdentity{}, err
 	}
-	conns, err := n.openControllers(n.cfg.ControllerAddrs, opts)
+	conns, err := n.openControllers(n.controllerAddrs(), opts)
 	if err != nil {
 		return model.NodeIdentity{}, err
 	}
-	n.conns = conns
-	loadedID, loadErr := n.state.LoadNodeID()
 	n.mu.Lock()
-	n.nodeID = loadedID
+	n.conns = conns
 	n.mu.Unlock()
+	loadedID, loadErr := n.state.LoadNodeID()
 	if errors.Is(loadErr, state.ErrNotFound) {
 		if err = n.register(n.ctx, workload, opts); err != nil {
 			return model.NodeIdentity{}, err
 		}
+		loadedID = n.currentNodeID()
 	} else if loadErr != nil {
 		return model.NodeIdentity{}, loadErr
+	} else {
+		n.mu.Lock()
+		n.nodeID = loadedID
+		n.mu.Unlock()
 	}
-	recipient := model.NodeIdentity{Tenant: n.cfg.Tenant, NodeID: n.nodeID, WorkloadID: workload}
+	recipient := model.NodeIdentity{Tenant: n.cfg.Tenant, NodeID: loadedID, WorkloadID: workload}
 	n.runtime.SetRecipient(recipient)
 	if _, err := n.pipeline.Restore(n.ctx); err != nil {
 		return model.NodeIdentity{}, err
