@@ -1,4 +1,4 @@
-package snapshot
+package plansign
 
 // EnvelopeVersion is the current persisted and wire envelope version.
 const EnvelopeVersion = 1

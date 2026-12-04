@@ -1,4 +1,4 @@
-package apply
+package pipeline
 
 import (
 	"context"
@@ -8,27 +8,27 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/node/state"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
-	"github.com/fastabc/fastmesh/policy/state"
 )
 
 // ErrRecoveryRequired means a durable commit decision may already name the
 // target revision, but one or more local publication/checkpoint steps did not
 // finish. The control stream must fail closed without ACKing or NACKing the
 // target; startup Restore will complete the committed decision forward.
-var ErrRecoveryRequired = errors.New("apply: committed revision requires recovery")
+var ErrRecoveryRequired = errors.New("pipeline: committed revision requires recovery")
 
 // PublishFunc atomically installs the verified plan into the live data plane.
 // A non-zero restoreNotAfter bounds execution recovered from a historical signer.
-type PublishFunc func(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan, restoreNotAfter time.Time) error
+type PublishFunc func(ctx context.Context, env *plansign.SignedEnvelope, plan *model.Plan, restoreNotAfter time.Time) error
 
 // RestoreVerifier authenticates and decodes a persisted SignedEnvelope on startup.
-type RestoreVerifier func(ctx context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error)
+type RestoreVerifier func(ctx context.Context, env *plansign.SignedEnvelope) (*model.Plan, time.Time, error)
 
 // CommittedState is the immutable live state published by the Pipeline.
 type CommittedState struct {
-	Envelope        *snapshot.SignedEnvelope
+	Envelope        *plansign.SignedEnvelope
 	Plan            *model.Plan
 	InputRevision   int64
 	TopologyHash    string
@@ -37,7 +37,7 @@ type CommittedState struct {
 
 // Applier commits a verified signed plan envelope and exposes the live state.
 type Applier interface {
-	Commit(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan) error
+	Commit(ctx context.Context, env *plansign.SignedEnvelope, plan *model.Plan) error
 	Current() *CommittedState
 }
 
@@ -73,7 +73,7 @@ func (p *Pipeline) Current() *CommittedState {
 // the data plane. Pre-commit failures leave the old state live and may be
 // NACKed. Once the durable commit decision is made, any later failure returns
 // ErrRecoveryRequired so the stream fails closed and restarts forward.
-func (p *Pipeline) Commit(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan) error {
+func (p *Pipeline) Commit(ctx context.Context, env *plansign.SignedEnvelope, plan *model.Plan) error {
 	if env == nil || plan == nil || !plan.InputValid() {
 		return model.ErrInvalid
 	}
@@ -135,7 +135,7 @@ func (p *Pipeline) Restore(ctx context.Context) (*CommittedState, error) {
 		return nil, nil
 	}
 	var (
-		env               *snapshot.SignedEnvelope
+		env               *plansign.SignedEnvelope
 		decisionCommitted bool
 	)
 	journal, err := p.state.LoadApplyJournal()

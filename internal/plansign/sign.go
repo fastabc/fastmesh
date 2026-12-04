@@ -1,4 +1,4 @@
-package snapshot
+package plansign
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 )
 
-var ErrMissingSVIDSource = errors.New("snapshot: missing svid source")
+var ErrMissingSVIDSource = errors.New("plansign: missing svid source")
 
 // SignPayload signs a domain-separated payload with current identity material.
 func SignPayload(ctx context.Context, source spiffe.Source, payload []byte, clock func() time.Time) (Signature, error) {
@@ -27,20 +27,20 @@ func SignPayload(ctx context.Context, source spiffe.Source, payload []byte, cloc
 		return Signature{}, err
 	}
 	if svid.Key == nil {
-		return Signature{}, errors.New("snapshot: svid has no signing key")
+		return Signature{}, errors.New("plansign: svid has no signing key")
 	}
 	if len(svid.CertChain) == 0 {
-		return Signature{}, errors.New("snapshot: svid has no certificate chain")
+		return Signature{}, errors.New("plansign: svid has no certificate chain")
 	}
 	now := time.Now().UTC()
 	if clock != nil {
 		now = clock().UTC()
 	}
 	if !svid.NotBefore.IsZero() && now.Before(svid.NotBefore) {
-		return Signature{}, errors.New("snapshot: svid is not yet valid")
+		return Signature{}, errors.New("plansign: svid is not yet valid")
 	}
 	if !svid.NotAfter.IsZero() && now.After(svid.NotAfter) {
-		return Signature{}, errors.New("snapshot: svid is expired")
+		return Signature{}, errors.New("plansign: svid is expired")
 	}
 	algorithm, value, err := signPayload(svid.Key, payload)
 	if err != nil {
@@ -68,6 +68,6 @@ func signPayload(key crypto.Signer, payload []byte) (string, []byte, error) {
 		value, err := key.Sign(rand.Reader, sum[:], crypto.SHA256)
 		return "spiffe-x509-sha256-ecdsa", value, err
 	default:
-		return "", nil, fmt.Errorf("snapshot: unsupported svid key type %T", key.Public())
+		return "", nil, fmt.Errorf("plansign: unsupported svid key type %T", key.Public())
 	}
 }

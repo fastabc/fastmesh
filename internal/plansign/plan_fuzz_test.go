@@ -1,4 +1,4 @@
-package verify
+package plansign
 
 import (
 	"bytes"
@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
@@ -23,14 +22,14 @@ func FuzzVerifyPlanBody(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/controller", CertChain: [][]byte{leaf.Raw}, Value: ed25519.Sign(key, payload)}
+	sig := Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/controller", CertChain: [][]byte{leaf.Raw}, Value: ed25519.Sign(key, payload)}
 	if err := PlanBody(context.Background(), model.PlanTypeURL, body, sig, verifier); err != nil {
 		f.Fatal(err)
 	}
 	f.Add(model.PlanTypeURL, body)
 	f.Add(model.PlanTypeURL, append(bytes.Clone(body), ' '))
 	f.Add(model.PlanTypeURL, []byte(nil))
-	f.Add("fastmesh.plan.v2", body)
+	f.Add("fastmesh.plan.v0", body)
 	f.Add("example.snapshot.v1", body)
 	// Every byte position is exercised even by ordinary go test seed runs.
 	for i := range body {

@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/fastabc/fastmesh/internal/plansign"
 )
 
 func openState(t testing.TB, dir string) *Store {
@@ -35,17 +35,17 @@ func reopenState(t testing.TB, s *Store, dir string) *Store {
 	return openState(t, dir)
 }
 
-func sampleEnvelope(hash string) *snapshot.SignedEnvelope {
-	return &snapshot.SignedEnvelope{
-		Version:      snapshot.EnvelopeVersion,
+func sampleEnvelope(hash string) *plansign.SignedEnvelope {
+	return &plansign.SignedEnvelope{
+		Version:      plansign.EnvelopeVersion,
 		TypeURL:      model.PlanTypeURL,
 		TopologyHash: hash,
 		Body:         []byte(`{"header":{"topology_hash":"` + hash + `"}}`),
-		Signature:    snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/controller/a", Value: []byte("sig")},
+		Signature:    plansign.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/controller/a", Value: []byte("sig")},
 	}
 }
 
-func commitLastGood(t *testing.T, s *Store, env *snapshot.SignedEnvelope, rev int64) {
+func commitLastGood(t *testing.T, s *Store, env *plansign.SignedEnvelope, rev int64) {
 	t.Helper()
 	if err := s.SaveApplyPending(env, rev); err != nil {
 		t.Fatalf("SaveApplyPending: %v", err)
@@ -364,7 +364,7 @@ func TestStateDecodedSizeBoundary(t *testing.T) {
 		var b bytes.Buffer
 		gz := gzip.NewWriter(&b)
 		// Valid JSON with whitespace padding avoids expanding a giant string object.
-		prefix := `{"version":2,"input_revision":1,"envelope":{"version":1,"type_url":"fastmesh.plan.v2","topology_hash":"sha256:x"}}`
+		prefix := `{"version":2,"input_revision":1,"envelope":{"version":1,"type_url":"fastmesh.plan.v1","topology_hash":"sha256:x"}}`
 		_, _ = gz.Write([]byte(prefix))
 		chunk := bytes.Repeat([]byte(" "), 1<<20)
 		left := MaxStateDecodedBytes - len(prefix) + extra

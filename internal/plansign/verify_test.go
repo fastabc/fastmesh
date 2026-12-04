@@ -1,4 +1,4 @@
-package verify
+package plansign
 
 import (
 	"bytes"
@@ -16,14 +16,13 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func TestPayloadVerifierAcceptsSVIDSignature(t *testing.T) {
 	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
-	sig := snapshot.Signature{
+	sig := Signature{
 		Algorithm: "spiffe-x509-ed25519",
 		KeyID:     "spiffe://example.org/example/controller/a",
 		Value:     ed25519.Sign(key, payload),
@@ -44,7 +43,7 @@ func TestPayloadVerifierAcceptsSVIDSignature(t *testing.T) {
 func TestPayloadVerifierRejectsTamperedSVIDPayload(t *testing.T) {
 	payload := []byte("DSSEv1 test payload")
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
-	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
+	sig := Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
 
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
@@ -59,7 +58,7 @@ func TestPayloadVerifierRejectsUntrustedController(t *testing.T) {
 	root, leaf, key := testSVIDChain(t, "spiffe://example.org/example/controller/a", time.Now().UTC())
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
+	sig := Signature{Algorithm: "spiffe-x509-ed25519", KeyID: "spiffe://example.org/example/controller/a", Value: ed25519.Sign(key, payload), CertChain: [][]byte{leaf.Raw}}
 	err := (PayloadVerifier{
 		TrustDomain:          spiffeid.RequireTrustDomainFromString("example.org"),
 		Roots:                roots,
@@ -131,7 +130,7 @@ func errString(err error) string {
 func TestPayloadVerifierRejectsDigestSignatures(t *testing.T) {
 	payload := []byte("DSSEv1 test payload")
 	for _, algorithm := range []string{"", "sha256-content", "unknown"} {
-		if err := (PayloadVerifier{}).VerifyPayload(context.Background(), payload, snapshot.Signature{Algorithm: algorithm, Value: []byte("digest")}); err == nil {
+		if err := (PayloadVerifier{}).VerifyPayload(context.Background(), payload, Signature{Algorithm: algorithm, Value: []byte("digest")}); err == nil {
 			t.Fatalf("accepted %q", algorithm)
 		}
 	}
@@ -145,7 +144,7 @@ func TestPlanBodySigningPayloadGolden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlanBodySigningPayload failed: %v", err)
 	}
-	want := []byte("DSSEv1 16 fastmesh.plan.v2 39 " + `{"tenant":"default","node_id":"node-1"}`)
+	want := []byte("DSSEv1 16 fastmesh.plan.v1 39 " + `{"tenant":"default","node_id":"node-1"}`)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("signing payload = %q, want %q", got, want)
 	}
@@ -219,7 +218,7 @@ func TestStoredPlanVerificationOnlyRecoversExpiredLeaf(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: uri.String(), CertChain: append([][]byte{der}, intermediates...), Value: ed25519.Sign(key, payload)}
+			sig := Signature{Algorithm: "spiffe-x509-ed25519", KeyID: uri.String(), CertChain: append([][]byte{der}, intermediates...), Value: ed25519.Sign(key, payload)}
 			v := PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{uri.String()}}
 			ctx := context.Background()
 			switch kind {
@@ -253,10 +252,10 @@ func TestStoredPlanVerificationOnlyRecoversExpiredLeaf(t *testing.T) {
 	}
 }
 
-func TestRestoreRejectsV1Envelope(t *testing.T) {
-	v1TypeURL := strings.TrimSuffix(model.PlanTypeURL, ".v2") + ".v1"
-	if v1TypeURL == model.PlanTypeURL {
-		t.Fatalf("failed to derive legacy v1 typeURL from %q", model.PlanTypeURL)
+func TestRestoreRejectsUnsupportedPlanType(t *testing.T) {
+	unsupportedTypeURL := "fastmesh.plan.v0"
+	if unsupportedTypeURL == model.PlanTypeURL {
+		t.Fatalf("unexpected collision with current PlanTypeURL %q", model.PlanTypeURL)
 	}
 	body := []byte(`{"header":{"tenant":"default","node_id":"node-1","workload_id":"spiffe://example.org/workload/a","input_revision":1,"not_after":"2030-01-01T00:00:00Z","topology_hash":"sha256:abc"},"topology":{"inbound":[],"outbound":[]}}`)
 	controllerID := "spiffe://example.org/example/controller/a"
@@ -268,20 +267,20 @@ func TestRestoreRejectsV1Envelope(t *testing.T) {
 		Roots:                roots,
 		AllowedControllerIDs: []string{controllerID},
 	}
-	// Construct a legitimately signed v1 DSSE PAE payload so rejection is
-	// strictly caused by the unsupported v1 contract typeURL.
-	pae := append([]byte(fmt.Sprintf("DSSEv1 %d %s %d ", len(v1TypeURL), v1TypeURL, len(body))), body...)
-	sig := snapshot.Signature{
+	// Construct a legitimately signed DSSE PAE payload for an unsupported typeURL
+	// so rejection is strictly caused by the unsupported contract typeURL.
+	pae := append([]byte(fmt.Sprintf("DSSEv1 %d %s %d ", len(unsupportedTypeURL), unsupportedTypeURL, len(body))), body...)
+	sig := Signature{
 		Algorithm: "spiffe-x509-ed25519",
 		KeyID:     controllerID,
 		Value:     ed25519.Sign(key, pae),
 		CertChain: [][]byte{leaf.Raw},
 	}
-	if _, err := StoredPlanBody(context.Background(), v1TypeURL, body, sig, v); !errors.Is(err, ErrVerificationFailed) || !strings.Contains(err.Error(), "unsupported raw plan type") {
-		t.Fatalf("StoredPlanBody(%q) = %v, want ErrVerificationFailed containing %q", v1TypeURL, err, "unsupported raw plan type")
+	if _, err := StoredPlanBody(context.Background(), unsupportedTypeURL, body, sig, v); !errors.Is(err, ErrVerificationFailed) || !strings.Contains(err.Error(), "unsupported raw plan type") {
+		t.Fatalf("StoredPlanBody(%q) = %v, want ErrVerificationFailed containing %q", unsupportedTypeURL, err, "unsupported raw plan type")
 	}
-	if err := PlanBody(context.Background(), v1TypeURL, body, sig, v); !errors.Is(err, ErrVerificationFailed) || !strings.Contains(err.Error(), "unsupported raw plan type") {
-		t.Fatalf("PlanBody(%q) = %v, want ErrVerificationFailed containing %q", v1TypeURL, err, "unsupported raw plan type")
+	if err := PlanBody(context.Background(), unsupportedTypeURL, body, sig, v); !errors.Is(err, ErrVerificationFailed) || !strings.Contains(err.Error(), "unsupported raw plan type") {
+		t.Fatalf("PlanBody(%q) = %v, want ErrVerificationFailed containing %q", unsupportedTypeURL, err, "unsupported raw plan type")
 	}
 }
 

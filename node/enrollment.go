@@ -24,7 +24,7 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/state"
+	"github.com/fastabc/fastmesh/internal/node/state"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 

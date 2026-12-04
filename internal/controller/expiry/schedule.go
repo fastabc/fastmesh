@@ -46,7 +46,7 @@ func (s *Schedule) put(obj store.Object) {
 		if json.Unmarshal(obj.Data, &n) == nil && n.Ephemeral {
 			last := n.Status.LastContact
 			if last.IsZero() {
-				last = n.Status.JoinedAt
+				last = n.Status.OnboardedAt
 			}
 			if !last.IsZero() {
 				at, ok = last.Add(s.NodeTTL), true

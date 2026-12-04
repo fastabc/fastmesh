@@ -25,8 +25,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
-	"github.com/fastabc/fastmesh/policy/verify"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/election"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -439,7 +438,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := response.SnapshotSignature
-	if err := verify.PlanBody(ctx, model.PlanTypeURL, response.Snapshot, snapshot.Signature{Algorithm: sig.Algorithm, KeyID: sig.KeyId, Value: sig.Value, CertChain: sig.CertChain}, verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}); err != nil {
+	if err := plansign.PlanBody(ctx, model.PlanTypeURL, response.Snapshot, plansign.Signature{Algorithm: sig.Algorithm, KeyID: sig.KeyId, Value: sig.Value, CertChain: sig.CertChain}, plansign.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := planwire.DecodePlanBody(response.Snapshot)

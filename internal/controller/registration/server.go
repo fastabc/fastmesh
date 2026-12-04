@@ -82,7 +82,7 @@ func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterN
 		}
 		node.Status = model.NodeStatus{
 			ReportedLabels: req.GetLabels(), ReportedCapabilities: capabilities,
-			NodeVersion: req.GetNodeVersion(), Runtime: req.GetRuntime(), JoinedAt: s.now(), LastContact: s.now(),
+			NodeVersion: req.GetNodeVersion(), Runtime: req.GetRuntime(), OnboardedAt: s.now(), LastContact: s.now(),
 		}
 		return node, nil
 	})

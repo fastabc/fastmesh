@@ -252,7 +252,7 @@ func (c *Controller) registerEnrollment(ctx context.Context, req eproto.Request,
 		node := model.Node{
 			ID: "node-" + hex.EncodeToString(id[:]), Name: identity.NodeName, Tenant: tok.Tenant,
 			WorkloadID: workload, Ephemeral: tok.Ephemeral, Intent: model.IntentActive,
-			Status: model.NodeStatus{JoinedAt: now, LastContact: now, ReportedCapabilities: capabilities,
+			Status: model.NodeStatus{OnboardedAt: now, LastContact: now, ReportedCapabilities: capabilities,
 				ReportedLabels: req.Labels, NodeVersion: req.NodeVersion, Runtime: req.Runtime},
 		}
 		if c.cfg.Cell != "" {

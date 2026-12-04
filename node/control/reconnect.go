@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/backoff"
-	"github.com/fastabc/fastmesh/policy/apply"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	"google.golang.org/grpc"
 )
 
@@ -31,7 +31,7 @@ func (c *Client) Run(ctx context.Context, addrs []string) error {
 		if errors.As(err, &cfgErr) {
 			return cfgErr.Unwrap()
 		}
-		if errors.Is(err, apply.ErrRecoveryRequired) {
+		if errors.Is(err, pipeline.ErrRecoveryRequired) {
 			return err
 		}
 		if err := ctx.Err(); err != nil {

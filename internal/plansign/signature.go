@@ -1,6 +1,6 @@
-package snapshot
+package plansign
 
-// Signature carries detached snapshot authenticity metadata.
+// Signature carries detached plan authenticity metadata.
 type Signature struct {
 	Algorithm string   `json:"algorithm"`
 	KeyID     string   `json:"key_id,omitempty"`

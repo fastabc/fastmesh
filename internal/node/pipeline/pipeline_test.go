@@ -1,4 +1,4 @@
-package apply
+package pipeline
 
 import (
 	"context"
@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/node/state"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
-	"github.com/fastabc/fastmesh/policy/state"
 	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-func testPlan(rev int64, hash string) (*snapshot.SignedEnvelope, *model.Plan) {
+func testPlan(rev int64, hash string) (*plansign.SignedEnvelope, *model.Plan) {
 	p := &model.Plan{
 		Tenant:        "default",
 		NodeID:        "node-1",
@@ -24,8 +24,8 @@ func testPlan(rev int64, hash string) (*snapshot.SignedEnvelope, *model.Plan) {
 		NotAfter:      time.Now().Add(5 * time.Minute),
 		TopologyHash:  hash,
 	}
-	env := &snapshot.SignedEnvelope{
-		Version:      snapshot.EnvelopeVersion,
+	env := &plansign.SignedEnvelope{
+		Version:      plansign.EnvelopeVersion,
 		TypeURL:      model.PlanTypeURL,
 		TopologyHash: hash,
 		Body:         []byte(`{"header":{"topology_hash":"` + hash + `"}}`),
@@ -33,7 +33,7 @@ func testPlan(rev int64, hash string) (*snapshot.SignedEnvelope, *model.Plan) {
 	return env, p
 }
 
-func seedLastGood(t *testing.T, st *state.Store, env *snapshot.SignedEnvelope, rev int64) {
+func seedLastGood(t *testing.T, st *state.Store, env *plansign.SignedEnvelope, rev int64) {
 	t.Helper()
 	if err := st.SaveApplyPending(env, rev); err != nil {
 		t.Fatalf("SaveApplyPending: %v", err)
@@ -50,7 +50,7 @@ func TestCommitStoresCurrentAndPersistsLastGood(t *testing.T) {
 	dir := t.TempDir()
 	st := fixture.OpenState(t, dir)
 	var published string
-	p := NewPipeline(st, nil, func(_ context.Context, _ *snapshot.SignedEnvelope, plan *model.Plan, _ time.Time) error {
+	p := NewPipeline(st, nil, func(_ context.Context, _ *plansign.SignedEnvelope, plan *model.Plan, _ time.Time) error {
 		published = plan.TopologyHash
 		return nil
 	})
@@ -93,7 +93,7 @@ func TestCommitPublishFailureAfterDecisionRequiresForwardRecovery(t *testing.T) 
 	seedLastGood(t, st, oldEnv, oldPlan.InputRevision)
 
 	boom := errors.New("publish failed")
-	p := NewPipeline(st, nil, func(context.Context, *snapshot.SignedEnvelope, *model.Plan, time.Time) error {
+	p := NewPipeline(st, nil, func(context.Context, *plansign.SignedEnvelope, *model.Plan, time.Time) error {
 		return boom
 	})
 	targetEnv, targetPlan := testPlan(2, "sha256:target")
@@ -115,10 +115,10 @@ func TestCommitPublishFailureAfterDecisionRequiresForwardRecovery(t *testing.T) 
 	var restoredHash string
 	restored := NewPipeline(
 		fixture.OpenState(t, dir),
-		func(_ context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+		func(_ context.Context, env *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 			return targetPlan, time.Time{}, nil
 		},
-		func(_ context.Context, _ *snapshot.SignedEnvelope, plan *model.Plan, _ time.Time) error {
+		func(_ context.Context, _ *plansign.SignedEnvelope, plan *model.Plan, _ time.Time) error {
 			restoredHash = plan.TopologyHash
 			return nil
 		},
@@ -139,7 +139,7 @@ func TestCommitDoesNotExposePlanWhenPersistFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	published := 0
-	p := NewPipeline(st, nil, func(context.Context, *snapshot.SignedEnvelope, *model.Plan, time.Time) error {
+	p := NewPipeline(st, nil, func(context.Context, *plansign.SignedEnvelope, *model.Plan, time.Time) error {
 		published++
 		return nil
 	})
@@ -155,7 +155,7 @@ func TestCommitDoesNotExposePlanWhenPersistFails(t *testing.T) {
 func TestWaitBlocksUntilCommitFinishes(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	p := NewPipeline(fixture.OpenState(t, t.TempDir()), nil, func(context.Context, *snapshot.SignedEnvelope, *model.Plan, time.Time) error {
+	p := NewPipeline(fixture.OpenState(t, t.TempDir()), nil, func(context.Context, *plansign.SignedEnvelope, *model.Plan, time.Time) error {
 		close(started)
 		<-release
 		return nil
@@ -209,7 +209,7 @@ func TestRestoreSixStateMatrix(t *testing.T) {
 		if err := st.SaveApplyPending(pendingEnv, 2); err != nil {
 			t.Fatal(err)
 		}
-		p := NewPipeline(st, func(_ context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+		p := NewPipeline(st, func(_ context.Context, env *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 			if env.TopologyHash != oldEnv.TopologyHash {
 				t.Fatalf("verified %q, want old %q", env.TopologyHash, oldEnv.TopologyHash)
 			}
@@ -236,7 +236,7 @@ func TestRestoreSixStateMatrix(t *testing.T) {
 		if err := os.Remove(filepath.Join(dir, "plan-2.json.gz")); err != nil {
 			t.Fatal(err)
 		}
-		p := NewPipeline(st, func(_ context.Context, _ *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+		p := NewPipeline(st, func(_ context.Context, _ *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 			return oldPlan, time.Time{}, nil
 		}, nil)
 		got, err := p.Restore(context.Background())
@@ -254,7 +254,7 @@ func TestRestoreSixStateMatrix(t *testing.T) {
 		if err := st.CommitApply(); err != nil {
 			t.Fatal(err)
 		}
-		p := NewPipeline(st, func(_ context.Context, _ *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+		p := NewPipeline(st, func(_ context.Context, _ *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 			return targetPlan, time.Time{}, nil
 		}, nil)
 		got, err := p.Restore(context.Background())
@@ -309,10 +309,10 @@ func TestRestoreSixStateMatrix(t *testing.T) {
 		var gotDeadline time.Time
 		p := NewPipeline(
 			st,
-			func(_ context.Context, _ *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+			func(_ context.Context, _ *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 				return plan, expired, nil
 			},
-			func(_ context.Context, _ *snapshot.SignedEnvelope, _ *model.Plan, restoreNotAfter time.Time) error {
+			func(_ context.Context, _ *plansign.SignedEnvelope, _ *model.Plan, restoreNotAfter time.Time) error {
 				gotDeadline = restoreNotAfter
 				return nil
 			},
@@ -357,7 +357,7 @@ func TestRestoreSixStateMatrix(t *testing.T) {
 }
 
 func TestSentinelMessagesUsePackagePrefix(t *testing.T) {
-	for err, want := range map[error]string{ErrRecoveryRequired: "apply: committed revision requires recovery"} {
+	for err, want := range map[error]string{ErrRecoveryRequired: "pipeline: committed revision requires recovery"} {
 		if err.Error() != want {
 			t.Errorf("%q, want %q", err, want)
 		}

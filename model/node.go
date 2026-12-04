@@ -63,7 +63,7 @@ type NodeStatus struct {
 	ReportedCapabilities []string          `json:"reported_capabilities,omitempty"`
 	NodeVersion          string            `json:"node_version,omitempty"`
 	Runtime              string            `json:"runtime,omitempty"`
-	JoinedAt             time.Time         `json:"joined_at,omitempty"`
+	OnboardedAt          time.Time         `json:"onboarded_at,omitempty"`
 	ObservedIntent       string            `json:"observed_intent,omitempty"`
 	ObservedGeneration   uint64            `json:"observed_generation,omitempty"`
 	ObservedAt           time.Time         `json:"observed_at,omitempty"`

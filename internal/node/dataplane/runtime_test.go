@@ -17,8 +17,8 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/breaker"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
@@ -42,9 +42,9 @@ func installPlan(t *testing.T, r *Runtime, p model.Plan) {
 		}
 	}
 	p.TopologyHash = compiler.ComputeTopologyHash(p)
-	pipeline := apply.NewPipeline(nil, nil, r.Publish)
-	env := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
-	if err := pipeline.Commit(context.Background(), env, &p); err != nil {
+	pipe := pipeline.NewPipeline(nil, nil, r.Publish)
+	env := &plansign.SignedEnvelope{Version: plansign.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
+	if err := pipe.Commit(context.Background(), env, &p); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -13,8 +13,8 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/state"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/node/state"
 	"google.golang.org/grpc"
 )
 
@@ -45,7 +45,7 @@ type Node struct {
 	baseCancel        context.CancelFunc
 	state             *state.Store
 	runtime           *dataplane.Runtime
-	pipeline          *apply.Pipeline
+	pipeline          *pipeline.Pipeline
 	mu                sync.Mutex
 	starting          bool
 	started, closed   bool

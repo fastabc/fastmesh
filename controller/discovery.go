@@ -9,8 +9,7 @@ import (
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/plancache"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
-	"github.com/fastabc/fastmesh/policy/verify"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -42,7 +41,7 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 	}
 	observed := n.Status
 	capabilities := observed.ReportedCapabilities
-	return discovery.Session{Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, WorkloadID: n.WorkloadID}, Node: &discoveryv1.Node{Id: n.ID, SpiffeId: n.WorkloadID.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
+	return discovery.Session{Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, WorkloadID: n.WorkloadID}, Node: &discoveryv1.Node{Id: n.ID, WorkloadId: n.WorkloadID.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
 }
 
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {
@@ -74,12 +73,12 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 				return cached, nil
 			}
 		}
-		payload, err := verify.PlanBodySigningPayload(r.TypeURL, resource.Resource.Value)
+		payload, err := plansign.PlanBodySigningPayload(r.TypeURL, resource.Resource.Value)
 		if err != nil {
 			return nil, err
 		}
 		started := time.Now()
-		sig, err := snapshot.SignPayload(ctx, c.cfg.Identity, payload, nil)
+		sig, err := plansign.SignPayload(ctx, c.cfg.Identity, payload, nil)
 		if c.signatureObserver != nil {
 			c.signatureObserver.RecordPlanSignature(time.Since(started), err)
 		}

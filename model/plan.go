@@ -6,8 +6,8 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-const PlanTypeURL = "fastmesh.plan.v2"
-const PlanCapability = "mesh.plan.v2"
+const PlanTypeURL = "fastmesh.plan.v1"
+const PlanCapability = "mesh.plan.v1"
 
 type InboundAllow struct {
 	Source spiffeid.ID `json:"source"`

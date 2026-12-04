@@ -30,7 +30,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/registration"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/state"
+	"github.com/fastabc/fastmesh/internal/node/state"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/fastabc/fastmesh/test/fixture"
 	workloadpb "github.com/spiffe/go-spiffe/v2/proto/spiffe/workload"

@@ -8,11 +8,10 @@ import (
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/snapshot"
-	"github.com/fastabc/fastmesh/policy/verify"
 )
 
 // PlanApplierConfig connects the independent signed plan envelope to the
@@ -20,8 +19,8 @@ import (
 // call; HighWater reads the durable journal watermark, including after restart.
 type PlanApplierConfig struct {
 	Recipient model.NodeIdentity
-	Pipeline  apply.Applier
-	Verifier  func(context.Context) (verify.PayloadVerifier, error)
+	Pipeline  pipeline.Applier
+	Verifier  func(context.Context) (plansign.PayloadVerifier, error)
 	HighWater func() (int64, error)
 }
 
@@ -67,16 +66,16 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	if err != nil {
 		return err
 	}
-	sig := snapshot.Signature{Algorithm: signature.Algorithm, KeyID: signature.KeyId, Value: signature.Value, CertChain: signature.CertChain}
+	sig := plansign.Signature{Algorithm: signature.Algorithm, KeyID: signature.KeyId, Value: signature.Value, CertChain: signature.CertChain}
 	body := resources[0].GetResource().GetValue()
-	if err := verify.PlanBody(ctx, typeURL, body, sig, v); err != nil {
+	if err := plansign.PlanBody(ctx, typeURL, body, sig, v); err != nil {
 		return err
 	}
 	p, err := planwire.DecodePlan(resources[0])
 	if err != nil {
 		return err
 	}
-	if err := verify.PlanRecipient(p, a.cfg.Recipient, highWater, time.Now()); err != nil {
+	if err := plansign.PlanRecipient(p, a.cfg.Recipient, highWater, time.Now()); err != nil {
 		return err
 	}
 	if revision != p.TopologyHash {
@@ -84,8 +83,8 @@ func (a *PlanApplier) accept(ctx context.Context, typeURL, revision string, reso
 	}
 	sig.Value = append([]byte(nil), sig.Value...)
 	sig.CertChain = spiffe.CloneCertChain(sig.CertChain)
-	envelope := &snapshot.SignedEnvelope{
-		Version:      snapshot.EnvelopeVersion,
+	envelope := &plansign.SignedEnvelope{
+		Version:      plansign.EnvelopeVersion,
 		TypeURL:      typeURL,
 		TopologyHash: p.TopologyHash,
 		Body:         append([]byte(nil), body...),

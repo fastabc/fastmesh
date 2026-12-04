@@ -5,19 +5,22 @@ import (
 	"errors"
 	"net"
 
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/node/state"
 	"github.com/fastabc/fastmesh/model"
-
 	"github.com/fastabc/fastmesh/node/breaker"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/state"
 )
 
 var (
-	ErrPlanUnavailable    = model.ErrPlanUnavailable
-	ErrServiceUnavailable = model.ErrServiceUnavailable
-	ErrNoEndpoints        = model.ErrNoEndpoints
-	ErrCircuitOpen        = breaker.ErrOpen
-	ErrProtocolMismatch   = errors.New("node: service protocol mismatch")
+	ErrPlanUnavailable        = model.ErrPlanUnavailable
+	ErrServiceUnavailable     = model.ErrServiceUnavailable
+	ErrNoEndpoints            = model.ErrNoEndpoints
+	ErrCircuitOpen            = breaker.ErrOpen
+	ErrDenied                 = model.ErrDenied
+	ErrProtocolMismatch       = errors.New("node: service protocol mismatch")
+	ErrRecoveryRequired       = pipeline.ErrRecoveryRequired
+	ErrStateTooLarge          = state.ErrStateTooLarge
+	ErrUnsupportedStateFormat = state.ErrUnsupportedStateFormat
 )
 
 // Reason returns a bounded diagnostic vocabulary, suitable for metric labels.
@@ -31,12 +34,14 @@ func Reason(err error) string {
 		return "timeout"
 	case errors.Is(err, net.ErrClosed):
 		return "closed"
-	case errors.Is(err, apply.ErrRecoveryRequired):
+	case errors.Is(err, ErrRecoveryRequired):
 		return "recovery_required"
 	case errors.Is(err, model.ErrPlanTooLarge):
 		return "plan_too_large"
-	case errors.Is(err, state.ErrStateTooLarge):
+	case errors.Is(err, ErrStateTooLarge):
 		return "state_too_large"
+	case errors.Is(err, ErrUnsupportedStateFormat):
+		return "unsupported_state_format"
 	case errors.Is(err, ErrPlanUnavailable):
 		return "plan_unavailable"
 	case errors.Is(err, ErrServiceUnavailable):
@@ -56,5 +61,3 @@ func Reason(err error) string {
 	}
 	return "error"
 }
-
-var ErrDenied = model.ErrDenied

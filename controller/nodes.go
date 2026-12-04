@@ -133,7 +133,7 @@ func (c *Controller) expireNode(ctx context.Context, obj store.Object) error {
 	}
 	last := n.Status.LastContact
 	if last.IsZero() {
-		last = n.Status.JoinedAt
+		last = n.Status.OnboardedAt
 	}
 	if last.IsZero() || time.Since(last) < c.cfg.EphemeralTTL {
 		return nil

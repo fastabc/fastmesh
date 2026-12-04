@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/fastabc/fastmesh/internal/plansign"
 )
 
-func makePersistedEnvelope(env *snapshot.SignedEnvelope, inputRevision, highWater int64) (persistedEnvelope, error) {
+func makePersistedEnvelope(env *plansign.SignedEnvelope, inputRevision, highWater int64) (persistedEnvelope, error) {
 	if env == nil {
 		return persistedEnvelope{}, errors.New("state: signed envelope is nil")
 	}
@@ -25,7 +25,7 @@ func makePersistedEnvelope(env *snapshot.SignedEnvelope, inputRevision, highWate
 
 // LoadLastGood returns the persisted signed envelope, or ErrNotFound if none
 // exists. Only current versioned envelopes referenced by state.json are accepted.
-func (s *Store) LoadLastGood() (*snapshot.SignedEnvelope, error) {
+func (s *Store) LoadLastGood() (*plansign.SignedEnvelope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.loadPersistedState()
@@ -42,7 +42,7 @@ func (s *Store) LoadLastGood() (*snapshot.SignedEnvelope, error) {
 	return nil, ErrNotFound
 }
 
-func (s *Store) loadReferencedPayload(field, name string) (*snapshot.SignedEnvelope, error) {
+func (s *Store) loadReferencedPayload(field, name string) (*plansign.SignedEnvelope, error) {
 	env, err := s.loadEnvelopeFile(name)
 	if errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("%w: %s=%q", ErrMissingPayload, field, name)
@@ -50,7 +50,7 @@ func (s *Store) loadReferencedPayload(field, name string) (*snapshot.SignedEnvel
 	return env, err
 }
 
-func (s *Store) loadEnvelopeFile(name string) (*snapshot.SignedEnvelope, error) {
+func (s *Store) loadEnvelopeFile(name string) (*plansign.SignedEnvelope, error) {
 	if !isSafePayloadName(name) {
 		return nil, errors.New("state: invalid payload path")
 	}
@@ -69,7 +69,7 @@ func (s *Store) loadEnvelopeFile(name string) (*snapshot.SignedEnvelope, error) 
 	return decodePersistedEnvelope(record)
 }
 
-func decodePersistedEnvelope(record persistedEnvelope) (*snapshot.SignedEnvelope, error) {
+func decodePersistedEnvelope(record persistedEnvelope) (*plansign.SignedEnvelope, error) {
 	if record.Version != payloadVersion {
 		return nil, fmt.Errorf("%w: payload version %d", ErrUnsupportedStateFormat, record.Version)
 	}
@@ -82,5 +82,5 @@ func decodePersistedEnvelope(record persistedEnvelope) (*snapshot.SignedEnvelope
 type persistedEnvelope struct {
 	InputRevision int64                    `json:"input_revision,omitempty"`
 	Version       int                      `json:"version"`
-	Envelope      *snapshot.SignedEnvelope `json:"envelope"`
+	Envelope      *plansign.SignedEnvelope `json:"envelope"`
 }

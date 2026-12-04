@@ -7,12 +7,12 @@ import (
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/breaker"
-	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/fastabc/fastmesh/internal/plansign"
 )
 
 // Publish atomically installs a verified plan into the live data plane and
 // reconciles active connections and endpoint breakers.
-func (r *Runtime) Publish(_ context.Context, _ *snapshot.SignedEnvelope, input *model.Plan, restoreNotAfter time.Time) error {
+func (r *Runtime) Publish(_ context.Context, _ *plansign.SignedEnvelope, input *model.Plan, restoreNotAfter time.Time) error {
 	if input == nil || !input.InputValid() {
 		return model.ErrInvalid
 	}

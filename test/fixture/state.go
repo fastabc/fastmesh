@@ -3,7 +3,7 @@ package fixture
 import (
 	"testing"
 
-	"github.com/fastabc/fastmesh/policy/state"
+	"github.com/fastabc/fastmesh/internal/node/state"
 )
 
 // OpenState acquires a test-owned state directory and releases it at cleanup.

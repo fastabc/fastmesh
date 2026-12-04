@@ -1,4 +1,4 @@
-package verify
+package plansign
 
 import (
 	"bytes"
@@ -11,7 +11,6 @@ import (
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/snapshot"
 )
 
 // PlanBodySigningPayload implements DSSE PAE over the exact received bytes.
@@ -28,7 +27,7 @@ func PlanBodySigningPayload(typeURL string, body []byte) ([]byte, error) {
 }
 
 // PlanBody must precede any decoding of a plan body, including recovery.
-func PlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Signature, verifier PayloadVerifier) error {
+func PlanBody(ctx context.Context, typeURL string, body []byte, sig Signature, verifier PayloadVerifier) error {
 	if len(verifier.AllowedControllerIDs) == 0 {
 		return fmt.Errorf("%w: missing controller allowlist", ErrVerificationFailed)
 	}
@@ -43,7 +42,7 @@ func PlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Sig
 // expired. A nonzero deadline must bound the recovered serving copy; it never
 // grants validity to network input. Every non-leaf certificate remains subject
 // to current validity, including roots selected by chain verification.
-func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig snapshot.Signature, verifier PayloadVerifier) (time.Time, error) {
+func StoredPlanBody(ctx context.Context, typeURL string, body []byte, sig Signature, verifier PayloadVerifier) (time.Time, error) {
 	err := PlanBody(ctx, typeURL, body, sig, verifier)
 	if err == nil {
 		return time.Time{}, nil

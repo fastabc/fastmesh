@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/fastabc/fastmesh/internal/plansign"
 )
 
 // ApplyDecision records whether a prepared envelope is still safe to reject
@@ -18,12 +18,12 @@ type ApplyDecision string
 type ApplyJournal struct {
 	InputRevision int64
 	Decision      ApplyDecision
-	Envelope      *snapshot.SignedEnvelope
+	Envelope      *plansign.SignedEnvelope
 }
 
 // SaveApplyPending writes the immutable compressed signed envelope once and
 // records a lightweight pending state pointer before publication.
-func (s *Store) SaveApplyPending(env *snapshot.SignedEnvelope, inputRevision int64) error {
+func (s *Store) SaveApplyPending(env *plansign.SignedEnvelope, inputRevision int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {

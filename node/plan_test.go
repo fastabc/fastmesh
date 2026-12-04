@@ -28,9 +28,8 @@ import (
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/snapshot"
-	"github.com/fastabc/fastmesh/policy/verify"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -52,15 +51,15 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	controllerID, workloadID, roots := lifecycleIdentities(t)
 	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node-payments", WorkloadID: spiffeid.RequireFromString(workloadID.svid.ID.String())}
 	st := fixture.OpenState(t, t.TempDir())
-	verifier := func(context.Context) (verify.PayloadVerifier, error) {
-		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
+	verifier := func(context.Context) (plansign.PayloadVerifier, error) {
+		return plansign.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}
-	restoreVerify := func(ctx context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+	restoreVerify := func(ctx context.Context, env *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 		v, err := verifier(ctx)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		restoreNotAfter, err := verify.StoredPlanBody(ctx, env.TypeURL, env.Body, env.Signature, v)
+		restoreNotAfter, err := plansign.StoredPlanBody(ctx, env.TypeURL, env.Body, env.Signature, v)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -70,16 +69,16 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		}
 		return &decoded, restoreNotAfter, nil
 	}
-	pipeline := apply.NewPipeline(st, restoreVerify, nil)
-	newApplier := func(pipeline *apply.Pipeline) *control.PlanApplier {
+	pipe := pipeline.NewPipeline(st, restoreVerify, nil)
+	newApplier := func(p *pipeline.Pipeline) *control.PlanApplier {
 		t.Helper()
-		a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: recipient, Pipeline: pipeline, Verifier: verifier, HighWater: st.InputRevision})
+		a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: recipient, Pipeline: p, Verifier: verifier, HighWater: st.InputRevision})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return a
 	}
-	a := newApplier(pipeline)
+	a := newApplier(pipe)
 	if a.CurrentTopologyHash() != "" {
 		t.Fatal("unloaded plan reported topology hash")
 	}
@@ -91,11 +90,11 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload, err := verify.PlanBodySigningPayload(typeURL, resource.Resource.Value)
+		payload, err := plansign.PlanBodySigningPayload(typeURL, resource.Resource.Value)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sig, err := snapshot.SignPayload(ctx, controllerID, payload, nil)
+		sig, err := plansign.SignPayload(ctx, controllerID, payload, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,11 +110,11 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if got, err := st.InputRevision(); err != nil || got != 100 {
 		t.Fatalf("watermark=%d err=%v", got, err)
 	}
-	before := pipeline.Current()
+	before := pipe.Current()
 	if err := a.AcceptFull(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if pipeline.Current() != before {
+	if pipe.Current() != before {
 		t.Fatal("replay reapplied or extended deadline")
 	}
 	for name, mutate := range map[string]func(*model.Plan){
@@ -131,7 +130,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 			if err := a.AcceptFull(ctx, response(bad)); err == nil {
 				t.Fatal("invalid plan accepted")
 			}
-			if pipeline.Current() != before {
+			if pipe.Current() != before {
 				t.Fatal("invalid plan reached pipeline")
 			}
 		})
@@ -140,7 +139,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 		t.Fatal("empty heartbeat accepted")
 	}
 	bad := response(p)
-	bad.TypeUrl = "example.snapshot.v1"
+	bad.TypeUrl = "example.plansign.v1"
 	if err := a.AcceptFull(ctx, bad); err == nil {
 		t.Fatal("wrong type accepted")
 	}
@@ -155,10 +154,10 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if err := a.AcceptFull(ctx, renewal); err != nil {
 		t.Fatal(err)
 	}
-	if !pipeline.Current().Plan.NotAfter.Equal(p.NotAfter) {
+	if !pipe.Current().Plan.NotAfter.Equal(p.NotAfter) {
 		t.Fatal("signed renewal lost")
 	}
-	restarted := apply.NewPipeline(st, restoreVerify, nil)
+	restarted := pipeline.NewPipeline(st, restoreVerify, nil)
 	if _, err := restarted.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +217,7 @@ func historicalIdentities(t *testing.T) (lifecycleIdentity, lifecycleIdentity, l
 	return issue("controller", 2, now.Add(-time.Minute)), issue("controller", 3, ca.NotAfter), issue("orders", 4, ca.NotAfter)
 }
 
-func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, workload lifecycleIdentity) (*snapshot.SignedEnvelope, model.Plan, *discoveryv1.DiscoveryResponse) {
+func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, workload lifecycleIdentity) (*plansign.SignedEnvelope, model.Plan, *discoveryv1.DiscoveryResponse) {
 	t.Helper()
 	_, p := runtimePlans(controllerIDToID(workload), controllerIDToID(workload))
 	p.NodeID, p.TopologyHash = nodeID, "historical-topology"
@@ -227,12 +226,12 @@ func historicalRecord(t *testing.T, expired lifecycleIdentity, nodeID string, wo
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := verify.PlanBodySigningPayload(model.PlanTypeURL, body)
+	payload, err := plansign.PlanBodySigningPayload(model.PlanTypeURL, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig := snapshot.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: expired.svid.ID.String(), CertChain: expired.svid.CertChain, Value: ed25519.Sign(expired.svid.Key.(ed25519.PrivateKey), payload)}
-	envelope := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash, Body: body, Signature: sig}
+	sig := plansign.Signature{Algorithm: "spiffe-x509-ed25519", KeyID: expired.svid.ID.String(), CertChain: expired.svid.CertChain, Value: ed25519.Sign(expired.svid.Key.(ed25519.PrivateKey), payload)}
+	envelope := &plansign.SignedEnvelope{Version: plansign.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash, Body: body, Signature: sig}
 	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{{Name: nodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	return envelope, p, response
 }
@@ -297,11 +296,11 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 			envelope, origPlan, response := historicalRecord(t, expired, registration.NodeId, workload)
 			n.runtime.SetRecipient(model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, WorkloadID: controllerIDToID(workload)})
 			// The network receiver still rejects an expired signing credential.
-			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, WorkloadID: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.PayloadVerifier, error) { return n.verifier(ctx) }})
+			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, WorkloadID: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (plansign.PayloadVerifier, error) { return n.verifier(ctx) }})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := a.AcceptFull(ctx, response); !errors.Is(err, verify.ErrVerificationFailed) {
+			if err := a.AcceptFull(ctx, response); !errors.Is(err, plansign.ErrVerificationFailed) {
 				t.Fatalf("network accepted historical signer: %v", err)
 			}
 			if committed {
@@ -521,11 +520,11 @@ func TestPlanApplierUpdatesRevisionAcrossPlans(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload, err := verify.PlanBodySigningPayload(model.PlanTypeURL, body)
+		payload, err := plansign.PlanBodySigningPayload(model.PlanTypeURL, body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sig, err := snapshot.SignPayload(context.Background(), controllerID, payload, nil)
+		sig, err := plansign.SignPayload(context.Background(), controllerID, payload, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -548,13 +547,13 @@ func TestPlanApplierUpdatesRevisionAcrossPlans(t *testing.T) {
 
 	st := fixture.OpenState(t, t.TempDir())
 	rt := dataplane.New(testX509Source(identity), time.Second)
-	pipeline := apply.NewPipeline(st, nil, rt.Publish)
+	pipe := pipeline.NewPipeline(st, nil, rt.Publish)
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
 		Recipient: model.NodeIdentity{Tenant: p1.Tenant, NodeID: p1.NodeID, WorkloadID: p1.WorkloadID},
-		Pipeline:  pipeline,
+		Pipeline:  pipe,
 		HighWater: st.InputRevision,
-		Verifier: func(context.Context) (verify.PayloadVerifier, error) {
-			return verify.PayloadVerifier{
+		Verifier: func(context.Context) (plansign.PayloadVerifier, error) {
+			return plansign.PayloadVerifier{
 				Roots:                roots,
 				TrustDomain:          spiffeid.RequireTrustDomainFromString("test"),
 				AllowedControllerIDs: []string{controllerID.svid.ID.String()},
@@ -568,13 +567,13 @@ func TestPlanApplierUpdatesRevisionAcrossPlans(t *testing.T) {
 	if err := applier.AcceptFull(context.Background(), signResponse(p1)); err != nil {
 		t.Fatalf("apply p1: %v", err)
 	}
-	if got := pipeline.Current().TopologyHash; got != p1.TopologyHash {
+	if got := pipe.Current().TopologyHash; got != p1.TopologyHash {
 		t.Fatalf("after p1 TopologyHash=%q, want %q", got, p1.TopologyHash)
 	}
 	if err := applier.AcceptFull(context.Background(), signResponse(p2)); err != nil {
 		t.Fatalf("apply p2: %v", err)
 	}
-	if got := pipeline.Current().TopologyHash; got != p2.TopologyHash {
+	if got := pipe.Current().TopologyHash; got != p2.TopologyHash {
 		t.Fatalf("after p2 TopologyHash=%q, want %q", got, p2.TopologyHash)
 	}
 }
@@ -598,7 +597,7 @@ func TestVerifyStoredPlanRejectsTamperedEnvelopeBody(t *testing.T) {
 		t.Fatalf("unexpected decoded plan: hash=%q restoreNotAfter=%v", p.TopologyHash, restoreNotAfter)
 	}
 	envelope.Body[0] ^= 1
-	if _, _, err := n.verifyStoredPlan(ctx, envelope); !errors.Is(err, verify.ErrVerificationFailed) {
+	if _, _, err := n.verifyStoredPlan(ctx, envelope); !errors.Is(err, plansign.ErrVerificationFailed) {
 		t.Fatalf("tampered body bypassed raw signature verification: %v", err)
 	}
 }
@@ -624,11 +623,11 @@ func TestLivePlanApplierSkipsDuplicateVerifyWhileColdRestoreVerifies(t *testing.
 	n.runtime.SetRecipient(recipient)
 
 	var storedVerifyCalls atomic.Int32
-	verifyWrap := func(ctx context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+	verifyWrap := func(ctx context.Context, env *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 		storedVerifyCalls.Add(1)
 		return n.verifyStoredPlan(ctx, env)
 	}
-	n.pipeline = apply.NewPipeline(n.state, verifyWrap, n.runtime.Publish)
+	n.pipeline = pipeline.NewPipeline(n.state, verifyWrap, n.runtime.Publish)
 
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
 		Recipient: recipient,
@@ -647,7 +646,7 @@ func TestLivePlanApplierSkipsDuplicateVerifyWhileColdRestoreVerifies(t *testing.
 	}
 
 	// Simulate cold disk recovery with a fresh pipeline on the same state directory.
-	restored := apply.NewPipeline(n.state, verifyWrap, n.runtime.Publish)
+	restored := pipeline.NewPipeline(n.state, verifyWrap, n.runtime.Publish)
 	if _, err := restored.Restore(context.Background()); err != nil {
 		t.Fatalf("cold Restore: %v", err)
 	}
@@ -674,26 +673,26 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := verify.PlanBodySigningPayload(model.PlanTypeURL, body)
+	payload, err := plansign.PlanBodySigningPayload(model.PlanTypeURL, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := snapshot.SignPayload(context.Background(), controllerID, payload, nil)
+	sig, err := plansign.SignPayload(context.Background(), controllerID, payload, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	response := &discoveryv1.DiscoveryResponse{TypeUrl: model.PlanTypeURL, VersionInfo: p.TopologyHash, Resources: []*discoveryv1.Resource{{Name: p.NodeID, Version: p.TopologyHash, Resource: &anypb.Any{TypeUrl: model.PlanTypeURL, Value: body}}}, SnapshotSignature: &discoveryv1.SnapshotSignature{Algorithm: sig.Algorithm, KeyId: sig.KeyID, Value: sig.Value, CertChain: sig.CertChain}}
 	st := fixture.OpenState(t, t.TempDir())
 	runtime := dataplane.New(testX509Source(identity), time.Second)
-	verifier := func(context.Context) (verify.PayloadVerifier, error) {
-		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
+	verifier := func(context.Context) (plansign.PayloadVerifier, error) {
+		return plansign.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
 	}
-	restoreVerify := func(ctx context.Context, env *snapshot.SignedEnvelope) (*model.Plan, time.Time, error) {
+	restoreVerify := func(ctx context.Context, env *plansign.SignedEnvelope) (*model.Plan, time.Time, error) {
 		v, err := verifier(ctx)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		restoreNotAfter, err := verify.StoredPlanBody(ctx, env.TypeURL, env.Body, env.Signature, v)
+		restoreNotAfter, err := plansign.StoredPlanBody(ctx, env.TypeURL, env.Body, env.Signature, v)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -703,8 +702,8 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 		}
 		return &decoded, restoreNotAfter, nil
 	}
-	pipeline := apply.NewPipeline(st, restoreVerify, runtime.Publish)
-	config := control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, WorkloadID: p.WorkloadID}, Pipeline: pipeline, HighWater: st.InputRevision, Verifier: verifier}
+	pipe := pipeline.NewPipeline(st, restoreVerify, runtime.Publish)
+	config := control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, WorkloadID: p.WorkloadID}, Pipeline: pipe, HighWater: st.InputRevision, Verifier: verifier}
 	applier, err := control.NewPlanApplier(config)
 	if err != nil {
 		t.Fatal(err)
@@ -722,11 +721,11 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	if !dataplane.AllowedInbound(serving, ServiceRef{Service: "payments", Port: "api"}, controllerIDToID(controllerID), false, nil) {
 		t.Fatal("valid sibling denied")
 	}
-	if len(pipeline.Current().Plan.Inbound) != 2 || pipeline.Current().TopologyHash != p.TopologyHash || string(pipeline.Current().Envelope.Body) != string(body) {
+	if len(pipe.Current().Plan.Inbound) != 2 || pipe.Current().TopologyHash != p.TopologyHash || string(pipe.Current().Envelope.Body) != string(body) {
 		t.Fatal("signed journal envelope was altered or unknown protocol was not filtered")
 	}
 	restoredRuntime := dataplane.New(testX509Source(identity), time.Second)
-	restored := apply.NewPipeline(st, restoreVerify, restoredRuntime.Publish)
+	restored := pipeline.NewPipeline(st, restoreVerify, restoredRuntime.Publish)
 	if _, err := restored.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -734,11 +733,11 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 		t.Fatal("restart restored unsafe entries")
 	}
 	response.SnapshotSignature.Value[0] ^= 1
-	before := pipeline.Current()
+	before := pipe.Current()
 	if err := applier.AcceptFull(context.Background(), response); err == nil {
 		t.Fatal("forged signature accepted")
 	}
-	if pipeline.Current() != before {
+	if pipe.Current() != before {
 		t.Fatal("forged plan changed journal")
 	}
 }
@@ -786,11 +785,11 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	}
 	response := func(raw []byte) *discoveryv1.DiscoveryResponse {
 		t.Helper()
-		payload, err := verify.PlanBodySigningPayload(model.PlanTypeURL, raw)
+		payload, err := plansign.PlanBodySigningPayload(model.PlanTypeURL, raw)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sig, err := snapshot.SignPayload(ctx, controllerID, payload, nil)
+		sig, err := plansign.SignPayload(ctx, controllerID, payload, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -804,8 +803,8 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if err := n.state.SaveNodeID(p.NodeID); err != nil {
 		t.Fatal(err)
 	}
-	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, WorkloadID: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (verify.PayloadVerifier, error) {
-		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: cfg.AllowedControllerIDs}, nil
+	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, WorkloadID: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (plansign.PayloadVerifier, error) {
+		return plansign.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: cfg.AllowedControllerIDs}, nil
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -850,7 +849,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	r.Resources[0].Resource.Value[0] ^= 1
 	bad := response([]byte("{"))
 	bad.SnapshotSignature.Value[0] ^= 1
-	if err := a.AcceptFull(ctx, bad); !errors.Is(err, verify.ErrVerificationFailed) {
+	if err := a.AcceptFull(ctx, bad); !errors.Is(err, plansign.ErrVerificationFailed) {
 		t.Fatalf("untrusted malformed JSON parsed before verification: %v", err)
 	}
 	if n.pipeline.Current() != stored {
@@ -891,7 +890,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := restarted.pipeline.Restore(ctx); !errors.Is(err, verify.ErrVerificationFailed) {
+			if _, err := restarted.pipeline.Restore(ctx); !errors.Is(err, plansign.ErrVerificationFailed) {
 				t.Fatalf("tampered raw recovered: %v", err)
 			}
 			if restarted.runtime.CurrentPlan() != nil || restarted.pipeline.Current() != nil {

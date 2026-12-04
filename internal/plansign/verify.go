@@ -1,4 +1,4 @@
-package verify
+package plansign
 
 import (
 	"context"
@@ -14,11 +14,10 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-var ErrVerificationFailed = errors.New("verify: snapshot verification failed")
+var ErrVerificationFailed = errors.New("plansign: verification failed")
 
 // PayloadVerifier verifies detached controller payload signatures.
 type PayloadVerifier struct {
@@ -29,11 +28,11 @@ type PayloadVerifier struct {
 
 // VerifyPayload checks a detached asymmetric signature against trusted roots
 // and allowed controller IDs. Callers supply a domain-separated payload.
-func (v PayloadVerifier) VerifyPayload(ctx context.Context, payload []byte, sig snapshot.Signature) error {
+func (v PayloadVerifier) VerifyPayload(ctx context.Context, payload []byte, sig Signature) error {
 	return v.verifyPayloadAt(ctx, payload, sig, time.Time{})
 }
 
-func (v PayloadVerifier) verifyPayloadAt(ctx context.Context, payload []byte, sig snapshot.Signature, at time.Time) error {
+func (v PayloadVerifier) verifyPayloadAt(ctx context.Context, payload []byte, sig Signature, at time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/policy/apply"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 )
@@ -40,7 +40,7 @@ func (c *Client) afterApply(ctx context.Context, version string, node *discovery
 // attaches the failure detail so the controller stops re-pushing the bad one.
 func (c *Client) HandleFull(ctx context.Context, stream grpc.BidiStreamingClient[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse], resp *discoveryv1.DiscoveryResponse) error {
 	applyErr := c.applyFull(ctx, resp)
-	if errors.Is(applyErr, apply.ErrRecoveryRequired) {
+	if errors.Is(applyErr, pipeline.ErrRecoveryRequired) {
 		return applyErr
 	}
 	applyErr = c.afterApply(ctx, resp.GetVersionInfo(), resp.GetNode(), applyErr)

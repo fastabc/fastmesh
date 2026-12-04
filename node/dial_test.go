@@ -167,7 +167,10 @@ func TestErrorReasonsClassifyDenialsAndTransientErrors(t *testing.T) {
 			t.Fatalf("classification %v", err)
 		}
 	}
-	if Reason(context.Canceled) != "canceled" || Reason(ErrCircuitOpen) != "circuit_open" {
+	if Reason(context.Canceled) != "canceled" || Reason(ErrCircuitOpen) != "circuit_open" ||
+		Reason(ErrRecoveryRequired) != "recovery_required" ||
+		Reason(ErrStateTooLarge) != "state_too_large" ||
+		Reason(ErrUnsupportedStateFormat) != "unsupported_state_format" {
 		t.Fatal("wrong reason")
 	}
 }

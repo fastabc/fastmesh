@@ -11,8 +11,10 @@ const (
 )
 
 type ServicePort struct {
-	Name     string `json:"name"`
-	Number   uint16 `json:"number"`
+	Name string `json:"name"`
+	// Number is optional logical port metadata for operators and host UIs;
+	// actual bind and dial addresses are carried by registered Endpoint records.
+	Number   uint16 `json:"number,omitempty"`
 	Protocol string `json:"protocol"`
 }
 

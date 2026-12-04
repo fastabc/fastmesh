@@ -19,7 +19,7 @@ service Discovery {
 message DiscoveryRequest {
   string version_info = 1;
   Node node = 2;
-  repeated string resource_names = 3;
+  reserved 3;
   string type_url = 4;
   string response_nonce = 5;
   google.rpc.Status error_detail = 6;
@@ -66,7 +66,7 @@ message SnapshotSignature {
 
 message Node {
   string id = 1;
-  string spiffe_id = 2;
+  string workload_id = 2;
   map<string, string> labels = 3;
   repeated string capabilities = 4;
   string intent = 5;

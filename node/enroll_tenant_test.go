@@ -8,7 +8,7 @@ import (
 	"time"
 
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
-	"github.com/fastabc/fastmesh/policy/state"
+	"github.com/fastabc/fastmesh/internal/node/state"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"

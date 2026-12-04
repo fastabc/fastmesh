@@ -20,9 +20,9 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/snapshot"
-	"github.com/fastabc/fastmesh/policy/state"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/node/state"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/fastabc/fastmesh/test/fixture"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -53,12 +53,12 @@ func newPlanTestNode(t testing.TB, cfg Config, options ...Option) (*Node, error)
 	n, err := New(cfg, options...)
 	if err == nil {
 		n.state = fixture.OpenState(t, cfg.StateDir)
-		n.pipeline = apply.NewPipeline(n.state, n.verifyStoredPlan, n.runtime.Publish)
+		n.pipeline = pipeline.NewPipeline(n.state, n.verifyStoredPlan, n.runtime.Publish)
 	}
 	return n, err
 }
 
-func saveLastGood(t testing.TB, st *state.Store, env *snapshot.SignedEnvelope, rev int64) {
+func saveLastGood(t testing.TB, st *state.Store, env *plansign.SignedEnvelope, rev int64) {
 	t.Helper()
 	if err := st.SaveApplyPending(env, rev); err != nil {
 		t.Fatal(err)
@@ -90,9 +90,9 @@ func installPlan(t testing.TB, r *dataplane.Runtime, p model.Plan) {
 		}
 	}
 	p.TopologyHash = compiler.ComputeTopologyHash(p)
-	pipeline := apply.NewPipeline(nil, nil, r.Publish)
-	env := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
-	if err := pipeline.Commit(context.Background(), env, &p); err != nil {
+	pipe := pipeline.NewPipeline(nil, nil, r.Publish)
+	env := &plansign.SignedEnvelope{Version: plansign.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
+	if err := pipe.Commit(context.Background(), env, &p); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -8,7 +8,7 @@ import (
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/model"
-	"github.com/fastabc/fastmesh/policy/apply"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
 	"google.golang.org/grpc"
 )
 
@@ -74,8 +74,8 @@ func TestTypeDispatchAndContactFollowSuccessfulApply(t *testing.T) {
 	if contacts != 1 || stream.sent[2].ErrorDetail == nil || stream.sent[2].VersionInfo != "old" {
 		t.Fatal("rejected plan refreshed contact or advanced version")
 	}
-	applyErr = apply.ErrRecoveryRequired
-	if err := client.HandleFull(context.Background(), stream, response); !errors.Is(err, apply.ErrRecoveryRequired) {
+	applyErr = pipeline.ErrRecoveryRequired
+	if err := client.HandleFull(context.Background(), stream, response); !errors.Is(err, pipeline.ErrRecoveryRequired) {
 		t.Fatalf("recovery decision: %v", err)
 	}
 	if len(stream.sent) != 3 {

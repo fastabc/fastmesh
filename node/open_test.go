@@ -18,8 +18,8 @@ import (
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/snapshot"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
 	"google.golang.org/grpc"
@@ -198,11 +198,11 @@ func TestNewReadsRegistrationTokenFile(t *testing.T) {
 }
 
 type openLoadApplier struct {
-	apply.Applier
+	pipeline.Applier
 	metrics *measurementRecorder
 }
 
-func (p openLoadApplier) Commit(ctx context.Context, env *snapshot.SignedEnvelope, plan *model.Plan) error {
+func (p openLoadApplier) Commit(ctx context.Context, env *plansign.SignedEnvelope, plan *model.Plan) error {
 	if err := p.Applier.Commit(ctx, env, plan); err != nil {
 		return err
 	}

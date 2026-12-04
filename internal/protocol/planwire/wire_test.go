@@ -68,7 +68,7 @@ func TestPlanRejectsUnversionedBody(t *testing.T) {
 			t.Fatalf("accepted body: %s", raw)
 		}
 	}
-	if model.PlanTypeURL != "fastmesh.plan.v2" || model.PlanCapability != "mesh.plan.v2" {
+	if model.PlanTypeURL != "fastmesh.plan.v1" || model.PlanCapability != "mesh.plan.v1" {
 		t.Fatal("unexpected protocol identity")
 	}
 }

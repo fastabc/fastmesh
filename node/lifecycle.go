@@ -13,8 +13,8 @@ import (
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
-	"github.com/fastabc/fastmesh/policy/apply"
-	"github.com/fastabc/fastmesh/policy/state"
+	"github.com/fastabc/fastmesh/internal/node/pipeline"
+	"github.com/fastabc/fastmesh/internal/node/state"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 )
@@ -33,7 +33,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		return openErr
 	}
 	n.state = st
-	n.pipeline = apply.NewPipeline(st, n.verifyStoredPlan, n.runtime.Publish)
+	n.pipeline = pipeline.NewPipeline(st, n.verifyStoredPlan, n.runtime.Publish)
 	n.starting = true
 	n.controlState = "connecting"
 	n.ctx, n.cancel = context.WithCancel(ctx)
@@ -239,7 +239,7 @@ func (n *Node) runControl(cfg control.Config) {
 	err := control.New(cfg).Run(n.ctx, n.controllerAddrs())
 	n.mu.Lock()
 	n.runErr = err
-	if errors.Is(err, apply.ErrRecoveryRequired) {
+	if errors.Is(err, pipeline.ErrRecoveryRequired) {
 		n.lastApplyFailure = Reason(err)
 	}
 	n.mu.Unlock()
