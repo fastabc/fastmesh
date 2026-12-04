@@ -18,12 +18,20 @@ is used for initial registration (`fmreg.*`); pre-provisioned
 `RegistrationService.RegisterNode` returns the token's bound tenant so a
 mismatched `Tenant` configuration fails fast instead of waiting indefinitely.
 Give each Node its own dedicated `StateDir` (concurrent owners and extraneous
-unversioned files are rejected by `layout.json` validation).
+unversioned files are rejected by `layout.json` validation with
+`node.ErrUnsupportedStateFormat`; recovery and size bounds surface
+`node.ErrRecoveryRequired` and `node.ErrStateTooLarge`).
 
 Call `node.Open(ctx, identity, opts...)` (or `node.New(cfg, opts...)` followed by
 `Start(ctx)`). Both share a single `node.Option` type—for example
 `node.WithController(addr, allowedControllerID)`, `node.WithRegistrationTokenFile`,
-`node.WithStateDir`, and `node.WithObserver`. Select a `node.ServiceRef{Service: ..., Port: ...}`.
+`node.WithStateDir`, `node.WithObserver`, and `node.AuditObserver` for `AUDIT`
+authorization telemetry. Select a `node.ServiceRef{Service: ..., Port: ...}`.
+For SPIFFE multi-trust-domain federation, static bundles can be configured via
+`workloadapi.FileSource.FederatedBundlePaths` and SPIRE via
+`SPIRESource.FederatedTrustDomains`; control-plane `Plan.TrustBundles` are
+automatically pushed into `spiffe.X509Source.SetFederatedBundles` with strict
+per-domain CA isolation.
 Providers use `Listen`, `ServeHTTP`, `ServeGRPC` or `NewGRPCServer`; consumers
 use `Dial`, `HTTPClient` or `GRPCDialOptions`. Wait for availability with
 `WaitService` where needed. Always close the Node and client idle connections.
@@ -65,22 +73,34 @@ Import the backend in the host that creates it. The root module maintains the et
 adapter and tests together with the SDK. Applications can inspect their compiled
 package dependencies with `GOWORK=off go list -deps .`.
 
-Declare tenant services, `PrincipalGroup`s, providers (SPIFFE IDs or
-`ProviderGroups` / `"group:<name>"`), and authorization rules with
-`Apply(ctx, spec)` on the leader (which validates declared group and port
-references before writing and splits large changesets in safety order on
-bounded backends such as etcd), or manage individual objects with
-`PutService`, `PutPrincipalGroup`, `PutBindPolicy`, `PutAuthorizationPolicy`
-and `DeleteService` (which cascades endpoints, bind policies and authorization
-policies for that service). `BindPolicy` permits a workload or `PrincipalGroup`
-to publish a service; `AuthorizationPolicy` permits a caller or `PrincipalGroup`
-to consume it, with optional port and HTTP method/path rules. No matching
-permission means deny. Use `ExplainAccess(ctx, req)` to evaluate effective
-access against an atomic `store.Viewer` snapshot using the same rules as plan
-compilation (returning diagnostic reasons such as `allowed`,
-`missing_authorization_policy`, `missing_bind_policy`, `l7_rule_mismatch`). Provider
-endpoint leases bind to the onboarded Node and authenticated workload, and
-renew without changing topology.
+Declare tenant services (with optional logical `ServicePort.Number` and
+service- or port-level `RequiresL7`), `PrincipalGroup`s, providers (SPIFFE IDs
+or `ProviderGroups` / `"group:<name>"`), authorization rules, per-service /
+per-port traffic policies (`ServiceSpec.Traffic` / `PortTraffic`), and federated
+trust bundles (`MeshSpec.TrustBundles`) with `Apply(ctx, spec)` on the leader
+(which validates declared group and port references before writing and splits
+large changesets in safety order on bounded backends such as etcd), or manage
+individual objects with `PutService`, `PutPrincipalGroup`, `PutBindPolicy`,
+`PutAuthorizationPolicy`, `PutTrafficPolicy` / `DeleteTrafficPolicy`,
+`PutTrustBundle` / `DeleteTrustBundle`, and `DeleteService` (which cascades
+endpoints, bind policies, authorization policies, and traffic policies for that
+service). `BindPolicy` permits a workload or `PrincipalGroup` to publish a
+service; `AuthorizationPolicy` evaluates `ALLOW` / `AUDIT` / `DENY` rules
+(default deny, explicit `DENY` > `ALLOW`, pure observation `AUDIT` via
+`node.AuditObserver`, fail-closed L7-DENY on raw TCP) with optional port, HTTP
+method/path, or first-class `GRPCMatch` (`Service`, `Method`, `Methods`)
+predicates. `TrafficPolicy` configures `Timeout` (`Connect`, `Request`,
+`PerTry`), idempotent `Retry` (`MaxAttempts`, jittered backoff, `RetryOn`,
+`IdempotentOnly` default true), parameterized `OutlierDetection`, `CellAffinity`
+(`PreferLocalCell`, `FailoverMinHealthy`), and canary `Weights` (`Owner` /
+`MatchLabels`). Use follower-safe read-only queries (`ListServices`, `ListNodes`,
+`ListEndpoints`) for host UIs or gateways, and `ExplainAccess(ctx, req)` to
+evaluate effective HTTP or gRPC access against an atomic `store.Viewer` snapshot
+using the same rules as plan compilation (returning diagnostic reasons such as
+`allowed`, `denied_by_policy`, `missing_authorization_policy`,
+`missing_bind_policy`, `l7_rule_mismatch`, plus `Audited` and `DeniedByPolicy`).
+Provider endpoint leases (`Endpoint.Cell`, `Labels`) bind to the onboarded Node
+and authenticated workload, and renew without changing topology.
 
 For pre-provisioned mTLS nodes, issue a `fmreg.*` token on the leader with:
 
@@ -162,12 +182,13 @@ subsequent calls.
 
 ## Host extensions and observability
 
-`controller.WithDiscovery` and `controller.WithGRPCRegistrars` allow embedding
-applications to configure discovery limits or mount additional gRPC services on
-the controller server. Applications synchronizing custom business configuration
-build directly on the mesh transport (`Node.ServeHTTP` / `Node.HTTPClient`, see
-the [application configuration example](../../../examples/app-config/README.md)).
-Mesh plans always use the single signed `fastmesh.plan.v2` contract.
+`controller.WithDiscovery(controller.DiscoveryConfig{...})` and
+`controller.WithGRPCRegistrars` allow embedding applications to configure
+discovery limits or mount additional gRPC services on the controller server.
+Applications synchronizing custom business configuration build directly on the
+mesh transport (`Node.ServeHTTP` / `Node.HTTPClient`, see the
+[application configuration example](../../../examples/app-config/README.md)).
+Mesh plans always use the single signed `fastmesh.plan.v1` contract.
 
 Observer callbacks must return promptly. Hosts supply metrics exporters and
 product-specific status owners; see the [observer example](../../../examples/observability/README.md).

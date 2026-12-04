@@ -13,12 +13,17 @@
 `AllowedControllerIDs` 白名单、以及用于会话鉴权的 `TrustDomain` 和 `Tenant`。首次注册使用
 `RegistrationToken` 或 `RegistrationTokenFile`（`node.Open` 与 `node.New` 统一加载，`fmreg.*`）；
 预置注册的 `RegistrationService.RegisterNode` 会返回令牌绑定的租户，若本地配置的 `Tenant`
-不一致会立即快速失败，而不会无限期卡在启动阶段。每个 Node 必须使用独立的独占 `StateDir`
-（并发占用或混入无版本遗留文件会被 `layout.json` 校验拒绝）。
+不一致会立即快速失败，而不会无限期卡在启动阶段。每个 Node 必须使用独立的独占 `StateDir`（并发占用或混入无版本遗留文件会被 `layout.json`
+校验以 `node.ErrUnsupportedStateFormat` 拒绝；恢复与大小限制对应 `node.ErrRecoveryRequired`
+与 `node.ErrStateTooLarge`）。
 
 使用 `node.Open(ctx, identity, opts...)`（或 `node.New(cfg, opts...)` 加 `Start(ctx)`）启动节点。
 两者共享统一的 `node.Option` 类型（例如 `node.WithController`、`node.WithRegistrationTokenFile`、
-`node.WithStateDir`、`node.WithObserver`）。服务目标由 `node.ServiceRef{Service: ..., Port: ...}` 指定。
+`node.WithStateDir`、`node.WithObserver`，以及用于观测 `AUDIT` 策略命中的 `node.AuditObserver`）。
+服务目标由 `node.ServiceRef{Service: ..., Port: ...}` 指定。若需跨信任域 SPIFFE 联邦，可通过
+`workloadapi.FileSource.FederatedBundlePaths` 或 `SPIRESource.FederatedTrustDomains` 配置静态/SPIRE
+联邦信任根；控制面下发的 `Plan.TrustBundles` 会自动同步至 `spiffe.X509Source.SetFederatedBundles`
+并按信任域严格隔离 CA。
 提供方使用 `Listen`、`ServeHTTP`、`ServeGRPC` 或 `NewGRPCServer`；消费方使用 `Dial`、
 `HTTPClient` 或 `GRPCDialOptions`，按需通过 `WaitService` 等待端点可用。退出时务必关闭
 Node 与客户端空闲连接。
@@ -54,15 +59,25 @@ Leader 租约续约运行在独立 goroutine 中，与对账解耦。`memory` �
 请在创建存储的宿主应用中导入具体后端包；根模块保留 etcd 适配器与测试，但 `node` 与 `controller`
 生产依赖图不包含 etcd，可通过 `GOWORK=off go list -deps .` 检查。
 
-在 Leader 上可通过声明式 `Apply(ctx, spec)` 管理租户服务、`PrincipalGroup`（主体组）、提供方
-（SPIFFE ID 或 `ProviderGroups` / `"group:<name>"`）与授权规则（提交前校验主体组与端口引用，
+在 Leader 上可通过声明式 `Apply(ctx, spec)` 管理租户服务（含可选逻辑 `ServicePort.Number`
+与服务/端口级 `RequiresL7`）、`PrincipalGroup`（主体组）、提供方（SPIFFE ID 或
+`ProviderGroups` / `"group:<name>"`）、授权规则、流量策略（`ServiceSpec.Traffic` /
+`PortTraffic`）与联邦信任包（`MeshSpec.TrustBundles`）（提交前校验主体组与端口引用，
 超出后端事务上限时按安全顺序分批提交），也可使用 `PutService`、`PutPrincipalGroup`、
-`PutBindPolicy`、`PutAuthorizationPolicy` 与 `DeleteService`（级联删除该服务的端点、
-发布策略与授权策略）细粒度管理。`BindPolicy` 控制发布权限，`AuthorizationPolicy` 控制消费权限
-（支持端口及 HTTP 方法/路径规则），默认拒绝。可通过 `ExplainAccess(ctx, req)` 基于与计划编译
-一致的原子 `View` 规则进行访问诊断（返回 `allowed`、`missing_authorization_policy`、
-`missing_bind_policy`、`l7_rule_mismatch` 等原因码）。提供方端点租约绑定到已入网 Node 与认证
-工作负载，续期不改变拓扑。
+`PutBindPolicy`、`PutAuthorizationPolicy`、`PutTrafficPolicy` / `DeleteTrafficPolicy`、
+`PutTrustBundle` / `DeleteTrustBundle` 与 `DeleteService`（级联删除该服务的端点、发布策略、
+授权策略与流量策略）细粒度管理。`BindPolicy` 控制发布权限；`AuthorizationPolicy` 支持
+`ALLOW` / `AUDIT` / `DENY`（默认拒绝、显式 `DENY` 优先于 `ALLOW`、`AUDIT` 通过
+`node.AuditObserver` 纯观测、原始 TCP 上 L7-DENY 按 fail-closed 拒绝），支持端口、HTTP
+方法/路径及一等 `GRPCMatch`（`Service`、`Method`、`Methods`）。`TrafficPolicy` 配置
+`Timeout`（`Connect`/`Request`/`PerTry`）、幂等 `Retry`（`MaxAttempts`、抖动退避、`RetryOn`、
+`IdempotentOnly` 默认 true）、参数化 `OutlierDetection`、`CellAffinity`（`PreferLocalCell`、
+`FailoverMinHealthy`）与灰度 `Weights`（`Owner`/`MatchLabels`）。宿主 UI 或网关可直接调用
+Follower 安全的只读查询 `ListServices`、`ListNodes`、`ListEndpoints`，并通过
+`ExplainAccess(ctx, req)` 基于与计划编译一致的原子 `View` 规则进行 HTTP / gRPC 访问诊断
+（返回 `allowed`、`denied_by_policy`、`missing_authorization_policy`、`missing_bind_policy`、
+`l7_rule_mismatch` 及 `Audited` / `DeniedByPolicy` 字段）。提供方端点租约（含 `Endpoint.Cell`、
+`Labels`）绑定到已入网 Node 与认证工作负载，续期不改变拓扑。
 
 针对预置 mTLS 节点，在 Leader 上签发 `fmreg.*` 注册令牌：
 
@@ -125,10 +140,11 @@ HTTPS 客户端默认使用系统根证书，私有 HTTPS CA 请传入 `ServerRo
 
 ## 宿主扩展与可观测性
 
-`controller.WithDiscovery` 与 `controller.WithGRPCRegistrars` 允许宿主配置发现流限额或在
-Controller 的 gRPC 服务器上挂载自定义服务。业务配置同步建议直接构建在 Mesh 传输之上
-（`Node.ServeHTTP` / `Node.HTTPClient`，见[应用配置示例](../../../examples/app-config/README.zh.md)），
-Mesh 计划始终使用单一签名 `fastmesh.plan.v2` 契约。
+`controller.WithDiscovery(controller.DiscoveryConfig{...})` 与
+`controller.WithGRPCRegistrars` 允许宿主配置发现流限额或在 Controller 的 gRPC 服务器上挂载
+自定义服务。业务配置同步建议直接构建在 Mesh 传输之上（`Node.ServeHTTP` / `Node.HTTPClient`，
+见[应用配置示例](../../../examples/app-config/README.zh.md)），Mesh 计划始终使用单一签名
+`fastmesh.plan.v1` 契约。
 
 Observer 回调必须尽快返回；指标导出器与业务状态由宿主应用提供，见
 [观测示例](../../../examples/observability/README.zh.md)。

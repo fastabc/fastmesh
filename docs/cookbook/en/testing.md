@@ -47,8 +47,10 @@ Without the environment variable, backend integration tests skip. Release
 validation must run them with no skips. CI retains JSON results and requires
 the large-transaction conformance, backpressured revision-watch, batched fenced
 bulk delete, registration atomicity and server lease expiry scenarios to
-execute. Production dependency tests also reject etcd imports from
-`node`/`controller`.
+execute. Production dependency tests (`test/release`) also reject etcd imports from
+`node`/`controller`, enforce `model` zero intra-repo imports, guard the exact
+16-package exported public surface (`TestPublicPackageSurface`), and validate
+documentation links, README parity, and stale-term rules.
 
 ## Fuzz and generated code
 

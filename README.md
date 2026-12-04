@@ -6,8 +6,8 @@ FastMesh is an embeddable Go SDK for authenticated TCP, HTTP and gRPC between
 services. Controllers distribute signed authorization and discovery plans;
 application traffic travels directly between Nodes.
 
-The current version is **v0.4.0**, with one plan contract: `fastmesh.plan.v2`
-(capability `mesh.plan.v2`). Upgrading from `v0.3.0` requires a clean reset of
+The current version is **v0.4.0**, with one plan contract: `fastmesh.plan.v1`
+(capability `mesh.plan.v1`). Upgrading from `v0.3.0` requires a clean reset of
 both the Controller store and Node `StateDir`s; see the
 [v0.4.0 migration guide](docs/migration-v0.4.0.md). This checkout is the source
 of truth. Use the Go toolchain declared in [go.mod](go.mod), and inspect the
@@ -38,8 +38,8 @@ flowchart LR
     end
 
     subgraph D3["3. Topology & Policy"]
-        T["Topology<br/>Service"]
-        P["Policy<br/>PrincipalGroup · BindPolicy · AuthorizationPolicy"]
+        T["Topology<br/>Service · TrustBundle"]
+        P["Policy<br/>PrincipalGroup · BindPolicy · AuthorizationPolicy · TrafficPolicy"]
     end
 
     subgraph D4["4. Endpoint Registry"]
@@ -47,7 +47,7 @@ flowchart LR
     end
 
     subgraph D5["5. Compilation & Discovery"]
-        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v2) + DSSE Snapshot"]
+        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v1) + DSSE Snapshot"]
         DS["discovery.v1.Discovery<br/>StreamAggregatedResources / FetchSnapshot"]
     end
 
@@ -69,7 +69,7 @@ flowchart LR
         direction TB
         subgraph Write["Write & State"]
             direction LR
-            Admin["Host / Operator<br/>Apply · Put* · ExplainAccess"] --> Ctrl["Controller<br/>Election · Reconcile · Enroll HTTP"] --> Store["Store<br/>memory · file · etcd"]
+            Admin["Host / Operator<br/>Apply · Put* · List* · ExplainAccess"] --> Ctrl["Controller<br/>Election · Reconcile · Enroll HTTP"] --> Store["Store<br/>memory · file · etcd"]
         end
         subgraph Serve["Compile & Serve"]
             direction LR
@@ -86,8 +86,8 @@ flowchart LR
         N1 <-- "Direct SPIFFE mTLS<br/>TCP / HTTP / gRPC" --> N2
     end
 
-    RPC -- "Signed fastmesh.plan.v2" --> N1
-    RPC -- "Signed fastmesh.plan.v2" --> N2
+    RPC -- "Signed fastmesh.plan.v1" --> N1
+    RPC -- "Signed fastmesh.plan.v1" --> N2
     N2 -- "Endpoint Leases" --> RPC
 ```
 
@@ -100,14 +100,15 @@ policy updates reconcile their owner permissions.
 
 | Capability | Current behavior |
 | --- | --- |
-| TCP | Authenticated direct connections, P2C endpoint selection, circuit breaking and circuit-aware draining fallback |
-| HTTP | Per-request method/path authorization, including segment-aware prefixes |
-| gRPC | Method authorization for unary and streaming RPCs |
-| Discovery | Complete signed `fastmesh.plan.v2` plans, ACK/NACK (heartbeats skip NACKed versions), endpoint leases and reconnect backoff |
+| Identity | SPIFFE X.509-SVID mTLS with multi-trust-domain federation (`spiffe.BundleSet`, `FederatedBundles`, `TrustBundle` least-privilege projection) |
+| TCP | Authenticated direct connections, P2C endpoint selection (cell affinity & canary weights), parameterized outlier detection / circuit breaking, connect timeouts, and circuit-aware draining fallback |
+| HTTP | Per-request method/path authorization (`ALLOW` / `AUDIT` / `DENY`, segment-aware prefixes), request/per-try timeouts, and idempotent retries |
+| gRPC | First-class `GRPCMatch` (`Service`/`Method`/`Methods`) authorization (`ALLOW` / `AUDIT` / `DENY`) for unary and streaming RPCs, timeouts, and idempotent retries |
+| Discovery | Complete signed `fastmesh.plan.v1` plans, ACK/NACK (heartbeats skip NACKed versions), endpoint leases, follower-safe read-only queries (`ListServices`/`ListNodes`/`ListEndpoints`), and reconnect backoff |
 | Storage | Memory for volatile state; exclusively owned file store for one Controller; shared etcd for HA (`TransactionLimiter`, backpressured watches, `StoreSchema` version guard) |
-| Observability | Status and observer hooks; applications supply exporters |
+| Observability | Status, `AuditObserver`, and observer hooks; applications supply exporters |
 
-The mesh uses `fastmesh.plan.v2` over a single full signed discovery stream
+The mesh uses `fastmesh.plan.v1` over a single full signed discovery stream
 (`StreamAggregatedResources`) with `FetchSnapshot` as pull fallback; unsupported
 plan types return `codes.Unimplemented`.
 The `node` and `controller` production package dependency graphs do not include
@@ -122,7 +123,9 @@ fast. Managed enrollment (`node.Enroll` / `node.RenewEnrollment`) rotates the
 local P-256 private key on every renewal and enforces trust bundle overlap.
 Controllers validate a `StoreSchema` marker on startup and Nodes validate a
 `layout.json` marker in their dedicated `StateDir`, failing closed with
-`clean reset required` if unversioned or incompatible state is present.
+`node.ErrUnsupportedStateFormat` (`clean reset required`) if unversioned or
+incompatible state is present (alongside `node.ErrRecoveryRequired` and
+`node.ErrStateTooLarge` for recovery and size guards).
 The signed plan body is limited to 3 MiB, the complete mesh protobuf response to
 4 MiB, and decoded local snapshot/journal JSON to 64 MiB. Oversized plans fail
 closed; existing last-good policy keeps its original expiry. Compiler cache retention
@@ -137,12 +140,14 @@ defaults to 64 MiB of serialized topology; this is not a process memory limit.
 | **EnrollmentToken (`fmenroll.*`)** | `system` tenant | Short-lived, single-use credential issued via `CreateEnrollmentToken(EnrollmentTokenRequest)` for managed HTTPS CSR enrollment (`node.Enroll`). |
 | **RegistrationToken (`fmreg.*`)** | `system` tenant | One-time or bounded-use credential issued via `CreateRegistrationToken(RegistrationTokenRequest)` for pre-provisioned mTLS node registration (`RegistrationService.RegisterNode`). |
 | **Node** | `system` tenant | Registered process-level mesh client binding `NodeID` to its authenticated SPIFFE `WorkloadID`, `Tenant`, `Cell`, `Intent` (`active`/`disabled`), and managed `EnrollmentKey` (with `PreviousEnrollmentKey` during rotation). |
-| **Service** | Tenant | Logical service definition declaring named ports (`tcp`, `http`, `grpc`) and whether L7 inspection is required (`RequiresL7`). |
+| **Service** | Tenant | Logical service definition declaring named ports (`tcp`, `http`, `grpc`), optional logical `Number` (`omitempty`), and service- or port-level `RequiresL7`. |
 | **PrincipalGroup** | Tenant | Named explicit set of SPIFFE `WorkloadID`s in the Policy domain, referenced by `BindPolicy` or `AuthorizationPolicy` rules and expanded at compile time. |
 | **BindPolicy** | Tenant | Authorizes a specific SPIFFE `Principal` (single `WorkloadID` or `PrincipalGroup`) to publish endpoints for a `Service`. Removed automatically by `DeleteService`. |
-| **AuthorizationPolicy** | Tenant | Authorizes a source `Principal` to consume a `Service` (optionally scoped by port and HTTP method/path predicates). Default is deny; removed automatically by `DeleteService`. |
-| **Endpoint** | Tenant | Independent lease-backed instance registration (`Owner`, `InstanceID`, `Generation`, `Address`, `Serving`, `Terminating`, `LeaseExpiresAt`) managed via `EndpointRegistry`, with retained generation tombstones. Renewals do not advance `TopologyEpoch`. |
-| **Plan (`fastmesh.plan.v2`)** | Per-Node | Recipient-specific signed JSON header/topology projection containing inbound allow rules, outbound owners and live endpoints, verified over raw DSSE bytes before execution. |
+| **AuthorizationPolicy** | Tenant | Authorizes or audits/denies a source `Principal` consuming a `Service` (scoped by port, HTTP method/path, or `GRPCMatch` `Service`/`Method`/`Methods`). Supports `Action` (`ALLOW` / `AUDIT` / `DENY`, default deny, explicit `DENY` > `ALLOW`, pure observation `AUDIT` via `node.AuditObserver`, fail-closed L7-DENY on raw TCP). Removed automatically by `DeleteService`. |
+| **TrafficPolicy** | Tenant | Orthogonal per-service / per-port dataplane policy covering `Timeout` (`Connect`, `Request`, `PerTry`), idempotent `Retry` (`MaxAttempts`, jittered backoff, `RetryOn`, `IdempotentOnly` default true), parameterized `OutlierDetection`, `CellAffinity` (`PreferLocalCell`, `FailoverMinHealthy` P2C), and canary `Weights` (`Owner` / `MatchLabels`). |
+| **TrustBundle** | Control plane | Federated remote SPIFFE trust-domain CA roots managed via `PutTrustBundle` / `DeleteTrustBundle` or `MeshSpec.TrustBundles`, projected with least privilege into `Plan.TrustBundles` with strict per-domain CA isolation. |
+| **Endpoint** | Tenant | Independent lease-backed instance registration (`Owner`, `InstanceID`, `Generation`, `Address`, `Cell`, `Labels`, `Serving`, `Terminating`, `LeaseExpiresAt`) managed via `EndpointRegistry`, with retained generation tombstones. Renewals do not advance `TopologyEpoch`. |
+| **Plan (`fastmesh.plan.v1`)** | Per-Node | Recipient-specific signed JSON header/topology projection containing `Cell`, least-privilege `TrustBundles`, inbound rules, outbound owners, traffic policies, and live endpoints, verified over raw DSSE bytes before execution. |
 
 ## Quick start
 
@@ -220,9 +225,11 @@ and `node.WithRegistrationToken`), or construct `node.New` followed by `Start` t
 connect over SPIFFE mTLS and apply a signed plan. Bind a service with `Listen`,
 `ServeHTTP`, `ServeGRPC` or `NewGRPCServer`; clients use `Dial`, `HTTPClient` or
 `GRPCDialOptions`. Always call `Close`.
-The Controller owns Services, `PrincipalGroup`s, `BindPolicy` rules and
-`AuthorizationPolicy` rules (via declarative `Apply` or individual `Put*` calls)
-and supports `ExplainAccess` diagnostics. Providers register independent Endpoint
+The Controller owns Services, `PrincipalGroup`s, `BindPolicy`, `AuthorizationPolicy`,
+`TrafficPolicy`, and federated `TrustBundle` resources (via declarative `Apply` or
+individual `Put*` / `Delete*` calls), provides follower-safe read-only queries
+(`ListServices`, `ListNodes`, `ListEndpoints`), and supports `ExplainAccess`
+diagnostics (including `Audited` and `DeniedByPolicy` / `denied_by_policy`). Providers register independent Endpoint
 leases through the authenticated `EndpointRegistry` API. Close client idle
 connections when finished, and close a shared identity Source after the Nodes
 using it have stopped. Observer callbacks must return promptly.
@@ -249,13 +256,16 @@ using it have stopped. Observer callbacks must return promptly.
 
 ## Boundaries
 
-FastMesh requires explicit Go SDK integration. It provides method/path HTTP
-predicates, including segment-aware prefixes; it does not provide header/query/body
-predicates or transparent interception. Controller HA uses shared etcd. Memory is
-volatile; file storage has a single exclusive owner. Applications own business
-configuration validation, persistence and rollout acknowledgements.
-SDK upgrades ship with applications. Transparent cross-language interception,
-general traffic routing and header/query/body policy are outside the current scope.
+FastMesh requires explicit Go SDK integration. It provides HTTP method/path
+predicates (including segment-aware prefixes), first-class gRPC service/method
+matching (`GRPCMatch`), and per-service/per-port traffic policies (timeouts,
+idempotent retries, outlier detection, cell affinity, and canary weights); it
+does not provide header/query/body predicates or transparent interception.
+Controller HA uses shared etcd. Memory is volatile; file storage has a single
+exclusive owner. Applications own business configuration validation, persistence
+and rollout acknowledgements. SDK upgrades ship with applications. Transparent
+cross-language interception and header/query/body routing or policy are outside
+the current scope.
 Deployment checks are in the [testing guide](docs/cookbook/en/testing.md). Release criteria are in the [release guide](docs/cookbook/en/release.md).
 
 ## Development
