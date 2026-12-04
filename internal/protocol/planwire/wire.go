@@ -24,8 +24,9 @@ type Header struct {
 
 // Topology is the inbound/outbound graph payload on the wire.
 type Topology struct {
-	Inbound  []model.InboundService  `json:"inbound"`
-	Outbound []model.OutboundService `json:"outbound"`
+	Inbound      []model.InboundService  `json:"inbound"`
+	Outbound     []model.OutboundService `json:"outbound"`
+	TrustBundles []model.PlanTrustBundle `json:"trust_bundles,omitempty"`
 }
 
 // WirePlan is the raw-body wire contract; model.Plan remains the execution model.
@@ -47,8 +48,9 @@ func FromPlan(p model.Plan) WirePlan {
 			TopologyHash:  p.TopologyHash,
 		},
 		Topology: Topology{
-			Inbound:  p.Inbound,
-			Outbound: p.Outbound,
+			Inbound:      p.Inbound,
+			Outbound:     p.Outbound,
+			TrustBundles: p.TrustBundles,
 		},
 	}
 }
@@ -65,12 +67,13 @@ func (w WirePlan) Plan() model.Plan {
 		TopologyHash:  w.Header.TopologyHash,
 		Inbound:       w.Topology.Inbound,
 		Outbound:      w.Topology.Outbound,
+		TrustBundles:  w.Topology.TrustBundles,
 	}
 }
 
 // MarshalTopology encodes the topology segment and enforces the plan body limit.
 func MarshalTopology(p model.Plan) ([]byte, error) {
-	b, err := json.Marshal(Topology{Inbound: p.Inbound, Outbound: p.Outbound})
+	b, err := json.Marshal(Topology{Inbound: p.Inbound, Outbound: p.Outbound, TrustBundles: p.TrustBundles})
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +113,9 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 	var wire struct {
 		Header   Header `json:"header"`
 		Topology struct {
-			Inbound  []json.RawMessage `json:"inbound"`
-			Outbound []json.RawMessage `json:"outbound"`
+			Inbound      []json.RawMessage `json:"inbound"`
+			Outbound     []json.RawMessage `json:"outbound"`
+			TrustBundles []json.RawMessage `json:"trust_bundles"`
 		} `json:"topology"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
@@ -177,6 +181,32 @@ func DecodePlanBody(body []byte) (model.Plan, error) {
 		if out.ValidFor(p.Tenant) {
 			p.Outbound = append(p.Outbound, out)
 		}
+	}
+	if len(wire.Topology.TrustBundles) > 0 {
+		seenTD := make(map[spiffeid.TrustDomain]bool, len(wire.Topology.TrustBundles))
+		localTD := p.WorkloadID.TrustDomain()
+		bundles := make([]model.PlanTrustBundle, 0, len(wire.Topology.TrustBundles))
+		for _, raw := range wire.Topology.TrustBundles {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(raw, &fields) != nil {
+				return p, model.ErrInvalid
+			}
+			for key := range fields {
+				if key != "trust_domain" && key != "roots" {
+					return p, model.ErrInvalid
+				}
+			}
+			var tb model.PlanTrustBundle
+			if json.Unmarshal(raw, &tb) != nil {
+				return p, model.ErrInvalid
+			}
+			if tb.TrustDomain == localTD || seenTD[tb.TrustDomain] || tb.Validate() != nil {
+				return p, model.ErrInvalid
+			}
+			seenTD[tb.TrustDomain] = true
+			bundles = append(bundles, tb)
+		}
+		p.TrustBundles = bundles
 	}
 	return p, nil
 }

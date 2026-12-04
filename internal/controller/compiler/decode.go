@@ -23,6 +23,7 @@ func Ranges(tenant string) []store.Range {
 		{Tenant: tenant, Kind: model.BindPolicyKind},
 		{Tenant: tenant, Kind: model.AuthorizationPolicyKind},
 		{Tenant: tenant, Kind: model.TrafficPolicyKind},
+		{Tenant: tenant, Kind: model.TrustBundleKind},
 		{Tenant: tenant, Kind: model.EndpointKind},
 		{Tenant: tenant, Kind: model.PrincipalGroupKind},
 	}
@@ -38,6 +39,7 @@ type State struct {
 	BindPolicies          []model.BindPolicy
 	AuthorizationPolicies []model.AuthorizationPolicy
 	TrafficPolicies       []model.TrafficPolicy
+	TrustBundles          map[spiffeid.TrustDomain]model.TrustBundle
 	Groups                map[string]model.PrincipalGroup
 	accessByService       map[string][]model.AuthorizationPolicy
 	trafficByService      map[string][]model.TrafficPolicy
@@ -51,7 +53,11 @@ type State struct {
 // are isolated so they cannot prevent unrelated services and policies from
 // being compiled.
 func Decode(view store.View, tenant string) (State, error) {
-	c := State{Services: map[string]CompiledService{}, Groups: map[string]model.PrincipalGroup{}}
+	c := State{
+		Services:     map[string]CompiledService{},
+		Groups:       map[string]model.PrincipalGroup{},
+		TrustBundles: map[spiffeid.TrustDomain]model.TrustBundle{},
+	}
 	endpoints := make(map[store.ObjectKey]model.Endpoint)
 	for _, r := range Ranges(tenant) {
 		objects, ok := view.Objects[r]
@@ -143,6 +149,23 @@ func Decode(view store.View, tenant string) (State, error) {
 					record.Spec.Name = obj.Key.Name
 				}
 				c.TrafficPolicies = append(c.TrafficPolicies, record.Spec)
+			case model.TrustBundleKind:
+				var record struct {
+					Spec model.TrustBundle `json:"spec"`
+				}
+				if err := json.Unmarshal(obj.Data, &record); err != nil {
+					slog.Warn("compiler: ignoring malformed trust bundle", "key", obj.Key, "error", err)
+					continue
+				}
+				if err := record.Spec.Validate(); err != nil {
+					slog.Warn("compiler: ignoring invalid trust bundle", "key", obj.Key, "error", err)
+					continue
+				}
+				if record.Spec.Tenant != tenant || record.Spec.TrustDomain.String() != obj.Key.Name {
+					slog.Warn("compiler: ignoring trust bundle with mismatched key", "key", obj.Key)
+					continue
+				}
+				c.TrustBundles[record.Spec.TrustDomain] = record.Spec
 			}
 		}
 	}
@@ -305,6 +328,7 @@ type canonicalPlanForHash struct {
 	NotAfter      time.Time               `json:"not_after"`
 	Inbound       []model.InboundService  `json:"inbound"`
 	Outbound      []model.OutboundService `json:"outbound"`
+	TrustBundles  []model.PlanTrustBundle `json:"trust_bundles,omitempty"`
 	Hash          string                  `json:"hash"`
 }
 
@@ -312,13 +336,14 @@ type canonicalPlanForHash struct {
 // excluding deadlines, endpoint lease expirations, and the input watermark.
 func ComputeTopologyHash(p model.Plan) string {
 	c := canonicalPlanForHash{
-		TypeURL:    model.PlanTypeURL,
-		Tenant:     p.Tenant,
-		WorkloadID: p.WorkloadID,
-		NodeID:     p.NodeID,
-		Cell:       p.Cell,
-		Inbound:    append([]model.InboundService(nil), p.Inbound...),
-		Outbound:   append([]model.OutboundService(nil), p.Outbound...),
+		TypeURL:      model.PlanTypeURL,
+		Tenant:       p.Tenant,
+		WorkloadID:   p.WorkloadID,
+		NodeID:       p.NodeID,
+		Cell:         p.Cell,
+		Inbound:      append([]model.InboundService(nil), p.Inbound...),
+		Outbound:     append([]model.OutboundService(nil), p.Outbound...),
+		TrustBundles: append([]model.PlanTrustBundle(nil), p.TrustBundles...),
 	}
 	if p.Inbound != nil && len(p.Inbound) == 0 {
 		c.Inbound = []model.InboundService{}
@@ -379,6 +404,11 @@ func ComputeTopologyHash(p model.Plan) string {
 	sort.Slice(c.Outbound, func(i, j int) bool {
 		return c.Outbound[i].Service+"/"+c.Outbound[i].Port.Name < c.Outbound[j].Service+"/"+c.Outbound[j].Port.Name
 	})
+	if len(c.TrustBundles) > 1 {
+		sort.Slice(c.TrustBundles, func(i, j int) bool {
+			return c.TrustBundles[i].TrustDomain.String() < c.TrustBundles[j].TrustDomain.String()
+		})
+	}
 	data, _ := json.Marshal(c)
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])

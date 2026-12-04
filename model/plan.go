@@ -43,6 +43,7 @@ type Plan struct {
 	NotAfter      time.Time         `json:"not_after"`
 	Inbound       []InboundService  `json:"inbound"`
 	Outbound      []OutboundService `json:"outbound"`
+	TrustBundles  []PlanTrustBundle `json:"trust_bundles,omitempty"`
 	TopologyHash  string            `json:"topology_hash"`
 }
 
@@ -134,6 +135,14 @@ func (p Plan) Valid() bool {
 			return false
 		}
 		seen[key] = true
+	}
+	seenTD := make(map[spiffeid.TrustDomain]bool, len(p.TrustBundles))
+	localTD := p.WorkloadID.TrustDomain()
+	for _, tb := range p.TrustBundles {
+		if tb.TrustDomain == localTD || seenTD[tb.TrustDomain] || tb.Validate() != nil {
+			return false
+		}
+		seenTD[tb.TrustDomain] = true
 	}
 	return true
 }

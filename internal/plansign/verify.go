@@ -23,6 +23,7 @@ var ErrVerificationFailed = errors.New("plansign: verification failed")
 type PayloadVerifier struct {
 	TrustDomain          spiffeid.TrustDomain
 	Roots                *x509.CertPool
+	RootsForTrustDomain  func(spiffeid.TrustDomain) (*x509.CertPool, error)
 	AllowedControllerIDs []string
 }
 
@@ -42,16 +43,36 @@ func (v PayloadVerifier) verifyPayloadAt(ctx context.Context, payload []byte, si
 	if len(sig.Value) == 0 {
 		return fmt.Errorf("%w: missing signature value", ErrVerificationFailed)
 	}
-	if v.Roots == nil {
+	if v.Roots == nil && v.RootsForTrustDomain == nil {
 		return fmt.Errorf("%w: missing trusted roots", ErrVerificationFailed)
 	}
 	certs, err := spiffe.ParseCertChain(sig.CertChain)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrVerificationFailed, err)
 	}
+	roots := v.Roots
+	verifyTD := v.TrustDomain
+	if v.RootsForTrustDomain != nil {
+		leafID, idErr := spiffe.IDFromURIs(certs[0].URIs)
+		if idErr != nil {
+			return fmt.Errorf("%w: %w", ErrVerificationFailed, idErr)
+		}
+		if len(v.AllowedControllerIDs) > 0 && !allowedController(v.AllowedControllerIDs, leafID.String()) {
+			return fmt.Errorf("%w: controller identity %q is not allowed", ErrVerificationFailed, leafID.String())
+		}
+		if len(v.AllowedControllerIDs) == 0 && !v.TrustDomain.IsZero() && leafID.TrustDomain() != v.TrustDomain {
+			return fmt.Errorf("%w: %w", ErrVerificationFailed, spiffe.ErrTrustDomainMismatch)
+		}
+		tdRoots, tdErr := v.RootsForTrustDomain(leafID.TrustDomain())
+		if tdErr != nil {
+			return fmt.Errorf("%w: %w", ErrVerificationFailed, tdErr)
+		}
+		roots = tdRoots
+		verifyTD = leafID.TrustDomain()
+	}
 	id, _, err := spiffe.VerifySVIDChain(certs, spiffe.VerifyOptions{
-		TrustDomain: v.TrustDomain,
-		Roots:       v.Roots,
+		TrustDomain: verifyTD,
+		Roots:       roots,
 		CurrentTime: at,
 	})
 	if err != nil {

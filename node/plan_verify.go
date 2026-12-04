@@ -2,12 +2,14 @@ package node
 
 import (
 	"context"
+	"crypto/x509"
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/plansign"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func (n *Node) verifier(ctx context.Context) (plansign.PayloadVerifier, error) {
@@ -29,7 +31,30 @@ func (n *Node) payloadVerifier(ctx context.Context) (plansign.PayloadVerifier, s
 	if err != nil {
 		return plansign.PayloadVerifier{}, spiffe.SVID{}, err
 	}
-	return plansign.PayloadVerifier{Roots: roots, TrustDomain: svid.ID.TrustDomain(), AllowedControllerIDs: n.cfg.AllowedControllerIDs}, svid, nil
+	var rootsForTD func(spiffeid.TrustDomain) (*x509.CertPool, error)
+	if len(svid.FederatedBundles) > 0 {
+		bundleSet, err := spiffe.BundleSet(svid)
+		if err != nil {
+			return plansign.PayloadVerifier{}, spiffe.SVID{}, err
+		}
+		rootsForTD = func(td spiffeid.TrustDomain) (*x509.CertPool, error) {
+			b, err := bundleSet.GetX509BundleForTrustDomain(td)
+			if err != nil {
+				return nil, err
+			}
+			pool := x509.NewCertPool()
+			for _, cert := range b.X509Authorities() {
+				pool.AddCert(cert)
+			}
+			return pool, nil
+		}
+	}
+	return plansign.PayloadVerifier{
+		Roots:                roots,
+		RootsForTrustDomain:  rootsForTD,
+		TrustDomain:          svid.ID.TrustDomain(),
+		AllowedControllerIDs: n.cfg.AllowedControllerIDs,
+	}, svid, nil
 }
 
 // verifyStoredPlan reconstructs execution state solely from the persisted

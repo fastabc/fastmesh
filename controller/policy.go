@@ -5,6 +5,7 @@ import (
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 func (c *Controller) PutBindPolicy(ctx context.Context, policy model.BindPolicy) error {
@@ -49,4 +50,15 @@ func (c *Controller) DeleteTrafficPolicy(ctx context.Context, tenant, name strin
 		return model.ErrInvalid
 	}
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.TrafficPolicyKind, Name: name})
+}
+
+func (c *Controller) PutTrustBundle(ctx context.Context, bundle model.TrustBundle) error {
+	return putSpec(ctx, c.objects, bundle.Tenant, model.TrustBundleKind, bundle.TrustDomain.String(), bundle)
+}
+
+func (c *Controller) DeleteTrustBundle(ctx context.Context, tenant string, trustDomain spiffeid.TrustDomain) error {
+	if !model.ExactName(tenant) || trustDomain.IsZero() {
+		return model.ErrInvalid
+	}
+	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.TrustBundleKind, Name: trustDomain.String()})
 }

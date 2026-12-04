@@ -103,11 +103,60 @@ func CompileWithOptions(c State, revision int64, recipient model.NodeIdentity, n
 			p.Outbound = append(p.Outbound, out)
 		}
 	}
+	p.TrustBundles = projectTrustBundles(c.TrustBundles, recipient.WorkloadID.TrustDomain(), p.Inbound, p.Outbound)
 	if !p.Valid() {
 		return p, model.ErrInvalid
 	}
 	p.TopologyHash = ComputeTopologyHash(p)
 	return p, nil
+}
+
+func projectTrustBundles(bundles map[spiffeid.TrustDomain]model.TrustBundle, localTD spiffeid.TrustDomain, inbound []model.InboundService, outbound []model.OutboundService) []model.PlanTrustBundle {
+	if len(bundles) == 0 {
+		return nil
+	}
+	needed := map[spiffeid.TrustDomain]struct{}{}
+	addForeign := func(id spiffeid.ID) {
+		td := id.TrustDomain()
+		if !td.IsZero() && td != localTD {
+			needed[td] = struct{}{}
+		}
+	}
+	for _, in := range inbound {
+		for _, rule := range in.Allow {
+			addForeign(rule.Source)
+		}
+	}
+	for _, out := range outbound {
+		for _, owner := range out.Owners {
+			addForeign(owner)
+		}
+	}
+	if len(needed) == 0 {
+		return nil
+	}
+	var projected []model.PlanTrustBundle
+	for td := range needed {
+		tb, ok := bundles[td]
+		if !ok || len(tb.Roots) == 0 {
+			continue
+		}
+		roots := make([][]byte, len(tb.Roots))
+		for i, der := range tb.Roots {
+			roots[i] = append([]byte(nil), der...)
+		}
+		projected = append(projected, model.PlanTrustBundle{
+			TrustDomain: td,
+			Roots:       roots,
+		})
+	}
+	if len(projected) == 0 {
+		return nil
+	}
+	sort.Slice(projected, func(i, j int) bool {
+		return projected[i].TrustDomain.String() < projected[j].TrustDomain.String()
+	})
+	return projected
 }
 
 func (c State) trafficPoliciesFor(tenant, service string) []model.TrafficPolicy {

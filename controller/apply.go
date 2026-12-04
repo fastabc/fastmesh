@@ -22,9 +22,10 @@ import (
 // authorization policies, and principal groups for the target tenant and prunes
 // objects of those kinds omitted from the spec.
 type MeshSpec struct {
-	Tenant   string                 `json:"tenant,omitempty" yaml:"tenant,omitempty"`
-	Groups   []model.PrincipalGroup `json:"groups,omitempty" yaml:"groups,omitempty"`
-	Services []ServiceSpec          `json:"services,omitempty" yaml:"services,omitempty"`
+	Tenant       string                 `json:"tenant,omitempty" yaml:"tenant,omitempty"`
+	Groups       []model.PrincipalGroup `json:"groups,omitempty" yaml:"groups,omitempty"`
+	TrustBundles []model.TrustBundle    `json:"trust_bundles,omitempty" yaml:"trust_bundles,omitempty"`
+	Services     []ServiceSpec          `json:"services,omitempty" yaml:"services,omitempty"`
 }
 
 // ServiceSpec declares a service, its bind providers (compiled to model.BindPolicy),
@@ -86,6 +87,24 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			return fmt.Errorf("controller: apply: duplicate group %q: %w", g.Name, model.ErrInvalid)
 		}
 		desiredGroups[g.Name] = g
+	}
+
+	desiredTrustBundles := make(map[string]model.TrustBundle, len(spec.TrustBundles))
+	for _, tb := range spec.TrustBundles {
+		if tb.Tenant == "" {
+			tb.Tenant = tenant
+		}
+		if tb.Tenant != tenant {
+			return fmt.Errorf("controller: apply: trust bundle %q tenant mismatch: %w", tb.TrustDomain, model.ErrInvalid)
+		}
+		if err := tb.Validate(); err != nil {
+			return fmt.Errorf("controller: apply: invalid trust bundle %q: %w", tb.TrustDomain, err)
+		}
+		tdName := tb.TrustDomain.String()
+		if _, dup := desiredTrustBundles[tdName]; dup {
+			return fmt.Errorf("controller: apply: duplicate trust bundle %q: %w", tdName, model.ErrInvalid)
+		}
+		desiredTrustBundles[tdName] = tb
 	}
 
 	desiredServices := make(map[string]model.Service, len(spec.Services))
@@ -243,7 +262,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		return err
 	}
 
-	desiredBytes, err := marshalDesiredObjects(tenant, desiredGroups, desiredServices, desiredBindPolicies, desiredAuthzPolicies, desiredTrafficPolicies)
+	desiredBytes, err := marshalDesiredObjects(tenant, desiredGroups, desiredTrustBundles, desiredServices, desiredBindPolicies, desiredAuthzPolicies, desiredTrafficPolicies)
 	if err != nil {
 		return err
 	}
@@ -289,18 +308,26 @@ func validateReferences(
 func marshalDesiredObjects(
 	tenant string,
 	groups map[string]model.PrincipalGroup,
+	trustBundles map[string]model.TrustBundle,
 	services map[string]model.Service,
 	bindPolicies map[string]model.BindPolicy,
 	authzPolicies map[string]model.AuthorizationPolicy,
 	trafficPolicies map[string]model.TrafficPolicy,
 ) (map[store.ObjectKey][]byte, error) {
-	out := make(map[store.ObjectKey][]byte, len(groups)+len(services)+len(bindPolicies)+len(authzPolicies)+len(trafficPolicies))
+	out := make(map[store.ObjectKey][]byte, len(groups)+len(trustBundles)+len(services)+len(bindPolicies)+len(authzPolicies)+len(trafficPolicies))
 	for name, g := range groups {
 		data, err := json.Marshal(storedSpec[model.PrincipalGroup]{Spec: g})
 		if err != nil {
 			return nil, err
 		}
 		out[store.ObjectKey{Tenant: tenant, Kind: model.PrincipalGroupKind, Name: name}] = data
+	}
+	for name, tb := range trustBundles {
+		data, err := json.Marshal(storedSpec[model.TrustBundle]{Spec: tb})
+		if err != nil {
+			return nil, err
+		}
+		out[store.ObjectKey{Tenant: tenant, Kind: model.TrustBundleKind, Name: name}] = data
 	}
 	for name, svc := range services {
 		data, err := json.Marshal(storedSpec[model.Service]{Spec: svc})
@@ -337,6 +364,7 @@ func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenan
 	ranges := compiler.Ranges(tenant)
 	managedKinds := []string{
 		model.PrincipalGroupKind,
+		model.TrustBundleKind,
 		model.ServiceKind,
 		model.BindPolicyKind,
 		model.AuthorizationPolicyKind,

@@ -5,9 +5,10 @@ import (
 	"net"
 	"time"
 
-	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/internal/node/breaker"
 	"github.com/fastabc/fastmesh/internal/plansign"
+	"github.com/fastabc/fastmesh/model"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
 // Publish atomically installs a verified plan into the live data plane and
@@ -21,6 +22,16 @@ func (r *Runtime) Publish(_ context.Context, _ *plansign.SignedEnvelope, input *
 		return model.ErrDenied
 	}
 	p := r.ExecutionPlan(input, restoreNotAfter)
+	if r.x509Source != nil {
+		var fedMap map[spiffeid.TrustDomain][][]byte
+		if len(p.TrustBundles) > 0 {
+			fedMap = make(map[spiffeid.TrustDomain][][]byte, len(p.TrustBundles))
+			for _, tb := range p.TrustBundles {
+				fedMap[tb.TrustDomain] = tb.Roots
+			}
+		}
+		r.x509Source.SetFederatedBundles(fedMap)
+	}
 	r.mu.Lock()
 	r.plan.Store(input, p)
 	r.mu.Unlock()
