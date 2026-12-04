@@ -28,6 +28,7 @@ type cacheKey struct {
 	tenant        string
 	topologyEpoch uint64
 	recipient     model.NodeIdentity
+	cell          string
 }
 
 type cachedResource struct {
@@ -101,10 +102,16 @@ func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient mod
 // ResourceWithSignature behaves like Resource and also returns a per-resource
 // signature cache slot shared across callers hitting the same quantized second.
 func (c *Cache) ResourceWithSignature(ctx context.Context, s *index.TenantView, recipient model.NodeIdentity, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, *atomic.Pointer[discoveryv1.SnapshotSignature], error) {
+	return c.ResourceWithCellAndSignature(ctx, s, recipient, "", typeURL, now, validity, record)
+}
+
+// ResourceWithCellAndSignature compiles or reuses a plan projection scoped to
+// recipient and its authoritative control-plane cell.
+func (c *Cache) ResourceWithCellAndSignature(ctx context.Context, s *index.TenantView, recipient model.NodeIdentity, cell string, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, *atomic.Pointer[discoveryv1.SnapshotSignature], error) {
 	if err := ctx.Err(); err != nil {
 		return nil, model.Plan{}, nil, err
 	}
-	key := cacheKey{tenant: s.Tenant, topologyEpoch: s.TopologyEpoch, recipient: recipient}
+	key := cacheKey{tenant: s.Tenant, topologyEpoch: s.TopologyEpoch, recipient: recipient, cell: cell}
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = make(map[cacheKey]*pendingProjection)
@@ -220,7 +227,10 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 				var decoded compiler.State
 				decoded, err = view.DecodedState()
 				if err == nil {
-					p.plan, err = compiler.CompileWithDeadlines(decoded, view.Revision, key.recipient, now, validity, view.EndpointDeadline)
+					p.plan, err = compiler.CompileWithOptions(decoded, view.Revision, key.recipient, now, validity, compiler.CompileOptions{
+						Cell:     key.cell,
+						Deadline: view.EndpointDeadline,
+					})
 				}
 				if err == nil {
 					p.topology, err = planwire.MarshalTopology(p.plan)

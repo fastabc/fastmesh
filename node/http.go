@@ -3,8 +3,14 @@ package node
 import (
 	"context"
 	"errors"
+	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
@@ -111,19 +117,240 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if out == nil {
 		return nil, ErrServiceUnavailable
 	}
+	var tr *http.Transport
 	switch out.Port.Protocol {
 	case model.ProtocolHTTP:
 		if t.ver == HTTP2 {
 			return nil, ErrProtocolMismatch
 		}
-		return t.h1.RoundTrip(req)
+		tr = t.h1
 	case model.ProtocolGRPC:
 		if t.ver == HTTP1 {
 			return nil, ErrProtocolMismatch
 		}
-		return t.h2.RoundTrip(req)
+		tr = t.h2
 	default:
 		return nil, ErrProtocolMismatch
+	}
+
+	traffic := out.Traffic
+	var reqTimeout, perTryTimeout time.Duration
+	if traffic != nil && traffic.Timeout != nil {
+		reqTimeout = traffic.Timeout.Request
+		perTryTimeout = traffic.Timeout.PerTry
+	}
+	maxAttempts := 1
+	var retryPolicy *model.RetryPolicy
+	if traffic != nil && traffic.Retry != nil && traffic.Retry.MaxAttempts > 1 {
+		retryPolicy = traffic.Retry
+		canRetry := (!retryPolicy.IsIdempotentOnly() || isIdempotentHTTPMethod(req.Method)) &&
+			(req.Body == nil || req.Body == http.NoBody || req.GetBody != nil)
+		if canRetry {
+			maxAttempts = retryPolicy.MaxAttempts
+		}
+	}
+
+	parentCtx := req.Context()
+	baseCtx := parentCtx
+	var cancelReq context.CancelFunc
+	if reqTimeout > 0 {
+		baseCtx, cancelReq = context.WithTimeout(parentCtx, reqTimeout)
+	}
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		tryCtx := baseCtx
+		var cancelTry context.CancelFunc
+		if perTryTimeout > 0 {
+			tryCtx, cancelTry = context.WithTimeout(baseCtx, perTryTimeout)
+		}
+
+		attemptReq := req.Clone(tryCtx)
+		if attempt > 1 && req.Body != nil && req.Body != http.NoBody {
+			body, err := req.GetBody()
+			if err != nil {
+				if cancelTry != nil {
+					cancelTry()
+				}
+				if cancelReq != nil {
+					cancelReq()
+				}
+				return nil, err
+			}
+			attemptReq.Body = body
+		}
+
+		var epMu sync.Mutex
+		var usedEP model.Endpoint
+		var hasEP atomic.Bool
+		trace := &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				if mc, ok := info.Conn.(*dataplane.Conn); ok {
+					epMu.Lock()
+					usedEP = mc.Endpoint()
+					epMu.Unlock()
+					hasEP.Store(true)
+				}
+			},
+		}
+		attemptReq = attemptReq.WithContext(httptrace.WithClientTrace(attemptReq.Context(), trace))
+
+		resp, err := tr.RoundTrip(attemptReq)
+		if hasEP.Load() {
+			epMu.Lock()
+			ep := usedEP
+			epMu.Unlock()
+			if err != nil || resp.StatusCode >= http.StatusInternalServerError {
+				if parentCtx.Err() == nil {
+					t.node.runtime.RecordEndpointResult(t.ref, ep, false)
+				}
+			} else {
+				t.node.runtime.RecordEndpointResult(t.ref, ep, true)
+			}
+		}
+
+		if attempt < maxAttempts && baseCtx.Err() == nil && shouldRetryHTTP(retryPolicy, resp, err) {
+			if resp != nil && resp.Body != nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+				_ = resp.Body.Close()
+			}
+			if cancelTry != nil {
+				cancelTry()
+			}
+			if waitErr := waitRetryBackoff(baseCtx, retryPolicy, attempt); waitErr != nil {
+				if cancelReq != nil {
+					cancelReq()
+				}
+				return nil, waitErr
+			}
+			continue
+		}
+
+		if err != nil {
+			if cancelTry != nil {
+				cancelTry()
+			}
+			if cancelReq != nil {
+				cancelReq()
+			}
+			return nil, err
+		}
+		if resp != nil && (cancelTry != nil || cancelReq != nil) {
+			resp.Body = &cancelOnCloseReadCloser{
+				ReadCloser: resp.Body,
+				cancelTry:  cancelTry,
+				cancelReq:  cancelReq,
+			}
+		}
+		return resp, nil
+	}
+	if cancelReq != nil {
+		cancelReq()
+	}
+	return nil, baseCtx.Err()
+}
+
+type cancelOnCloseReadCloser struct {
+	io.ReadCloser
+	once      sync.Once
+	cancelTry context.CancelFunc
+	cancelReq context.CancelFunc
+}
+
+func (c *cancelOnCloseReadCloser) Close() error {
+	err := c.ReadCloser.Close()
+	c.once.Do(func() {
+		if c.cancelTry != nil {
+			c.cancelTry()
+		}
+		if c.cancelReq != nil {
+			c.cancelReq()
+		}
+	})
+	return err
+}
+
+func isIdempotentHTTPMethod(method string) bool {
+	switch method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldRetryHTTP(rp *model.RetryPolicy, resp *http.Response, err error) bool {
+	if rp == nil {
+		return false
+	}
+	if len(rp.RetryOn) == 0 {
+		return err != nil || (resp != nil && resp.StatusCode >= http.StatusInternalServerError && resp.StatusCode <= 599)
+	}
+	for _, cond := range rp.RetryOn {
+		switch cond {
+		case "connect-failure":
+			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				return true
+			}
+		case "deadline-exceeded":
+			if errors.Is(err, context.DeadlineExceeded) {
+				return true
+			}
+		case "5xx":
+			if resp != nil && resp.StatusCode >= http.StatusInternalServerError && resp.StatusCode <= 599 {
+				return true
+			}
+		case "502":
+			if resp != nil && resp.StatusCode == http.StatusBadGateway {
+				return true
+			}
+		case "503":
+			if resp != nil && resp.StatusCode == http.StatusServiceUnavailable {
+				return true
+			}
+		case "504":
+			if resp != nil && resp.StatusCode == http.StatusGatewayTimeout {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func waitRetryBackoff(ctx context.Context, rp *model.RetryPolicy, attempt int) error {
+	base := 25 * time.Millisecond
+	maxBackoff := 250 * time.Millisecond
+	if rp != nil {
+		if rp.Backoff > 0 {
+			base = rp.Backoff
+		}
+		if rp.MaxBackoff > 0 {
+			maxBackoff = rp.MaxBackoff
+		} else if base > maxBackoff {
+			maxBackoff = base
+		}
+	}
+	delay := base
+	for i := 1; i < attempt; i++ {
+		if delay >= maxBackoff/2 {
+			delay = maxBackoff
+			break
+		}
+		delay *= 2
+	}
+	if delay > maxBackoff {
+		delay = maxBackoff
+	}
+	if delay > 1 {
+		half := delay / 2
+		delay = half + time.Duration(rand.Int64N(int64(delay-half)+1))
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 

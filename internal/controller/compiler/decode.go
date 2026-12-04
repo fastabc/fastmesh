@@ -18,7 +18,14 @@ import (
 )
 
 func Ranges(tenant string) []store.Range {
-	return []store.Range{{Tenant: tenant, Kind: model.ServiceKind}, {Tenant: tenant, Kind: model.BindPolicyKind}, {Tenant: tenant, Kind: model.AuthorizationPolicyKind}, {Tenant: tenant, Kind: model.EndpointKind}, {Tenant: tenant, Kind: model.PrincipalGroupKind}}
+	return []store.Range{
+		{Tenant: tenant, Kind: model.ServiceKind},
+		{Tenant: tenant, Kind: model.BindPolicyKind},
+		{Tenant: tenant, Kind: model.AuthorizationPolicyKind},
+		{Tenant: tenant, Kind: model.TrafficPolicyKind},
+		{Tenant: tenant, Kind: model.EndpointKind},
+		{Tenant: tenant, Kind: model.PrincipalGroupKind},
+	}
 }
 
 type CompiledService struct {
@@ -30,8 +37,10 @@ type State struct {
 	Services              map[string]CompiledService
 	BindPolicies          []model.BindPolicy
 	AuthorizationPolicies []model.AuthorizationPolicy
+	TrafficPolicies       []model.TrafficPolicy
 	Groups                map[string]model.PrincipalGroup
 	accessByService       map[string][]model.AuthorizationPolicy
+	trafficByService      map[string][]model.TrafficPolicy
 	ownersByService       map[string][]spiffeid.ID
 	ownerSet              map[string]map[spiffeid.ID]struct{}
 }
@@ -114,6 +123,26 @@ func Decode(view store.View, tenant string) (State, error) {
 					continue
 				}
 				c.AuthorizationPolicies = append(c.AuthorizationPolicies, record.Spec)
+			case model.TrafficPolicyKind:
+				var record struct {
+					Spec model.TrafficPolicy `json:"spec"`
+				}
+				if err := json.Unmarshal(obj.Data, &record); err != nil {
+					slog.Warn("compiler: ignoring malformed traffic policy", "key", obj.Key, "error", err)
+					continue
+				}
+				if err := record.Spec.Validate(); err != nil {
+					slog.Warn("compiler: ignoring invalid traffic policy", "key", obj.Key, "error", err)
+					continue
+				}
+				if record.Spec.Tenant != tenant {
+					slog.Warn("compiler: ignoring traffic policy with mismatched tenant", "key", obj.Key)
+					continue
+				}
+				if record.Spec.Name == "" {
+					record.Spec.Name = obj.Key.Name
+				}
+				c.TrafficPolicies = append(c.TrafficPolicies, record.Spec)
 			}
 		}
 	}
@@ -146,6 +175,18 @@ func (c *State) buildIndexes(tenant string) {
 			if rule.Tenant == tenant {
 				c.accessByService[rule.Service] = append(c.accessByService[rule.Service], rule)
 			}
+		}
+	}
+	if len(c.TrafficPolicies) > 0 {
+		c.trafficByService = make(map[string][]model.TrafficPolicy, len(c.Services))
+		for _, tp := range c.TrafficPolicies {
+			if tp.Tenant == tenant {
+				c.trafficByService[tp.Service] = append(c.trafficByService[tp.Service], tp)
+			}
+		}
+		for service, list := range c.trafficByService {
+			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+			c.trafficByService[service] = list
 		}
 	}
 	if len(c.BindPolicies) > 0 {
@@ -259,6 +300,7 @@ type canonicalPlanForHash struct {
 	Tenant        string                  `json:"tenant"`
 	WorkloadID    spiffeid.ID             `json:"workload_id"`
 	NodeID        string                  `json:"node_id"`
+	Cell          string                  `json:"cell,omitempty"`
 	InputRevision int64                   `json:"input_revision"`
 	NotAfter      time.Time               `json:"not_after"`
 	Inbound       []model.InboundService  `json:"inbound"`
@@ -274,6 +316,7 @@ func ComputeTopologyHash(p model.Plan) string {
 		Tenant:     p.Tenant,
 		WorkloadID: p.WorkloadID,
 		NodeID:     p.NodeID,
+		Cell:       p.Cell,
 		Inbound:    append([]model.InboundService(nil), p.Inbound...),
 		Outbound:   append([]model.OutboundService(nil), p.Outbound...),
 	}
@@ -322,6 +365,13 @@ func ComputeTopologyHash(p model.Plan) string {
 			x, y := c.Outbound[i].Endpoints[a], c.Outbound[i].Endpoints[b]
 			return x.Owner.String()+"/"+x.InstanceID < y.Owner.String()+"/"+y.InstanceID
 		})
+		if c.Outbound[i].Traffic != nil {
+			tc := c.Outbound[i].Traffic.Clone()
+			if tc.Retry != nil && len(tc.Retry.RetryOn) > 1 {
+				sort.Strings(tc.Retry.RetryOn)
+			}
+			c.Outbound[i].Traffic = tc
+		}
 	}
 	sort.Slice(c.Inbound, func(i, j int) bool {
 		return c.Inbound[i].Service+"/"+c.Inbound[i].Port.Name < c.Inbound[j].Service+"/"+c.Inbound[j].Port.Name

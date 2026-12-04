@@ -141,7 +141,9 @@ func (c *Controller) ListEndpoints(ctx context.Context, tenant, service string) 
 		if service != "" && rec.Endpoint.Service != service {
 			continue
 		}
-		out = append(out, rec.Endpoint)
+		ep := rec.Endpoint
+		ep.Labels = maps.Clone(ep.Labels)
+		out = append(out, ep)
 	}
 	slices.SortFunc(out, func(a, b model.Endpoint) int {
 		if d := cmp.Compare(a.Tenant, b.Tenant); d != 0 {

@@ -1,0 +1,237 @@
+package model
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
+)
+
+const (
+	TrafficPolicyKind = "mesh.TrafficPolicy"
+
+	MaxRetryAttempts     = 10
+	MaxConsecutiveErrors = 1000
+	MaxWeight            = 10000
+)
+
+// TimeoutPolicy bounds connection, per-attempt, and overall request durations.
+type TimeoutPolicy struct {
+	Connect time.Duration `json:"connect,omitempty"`
+	Request time.Duration `json:"request,omitempty"`
+	PerTry  time.Duration `json:"per_try,omitempty"`
+}
+
+func (t *TimeoutPolicy) Validate() error {
+	if t == nil {
+		return nil
+	}
+	if t.Connect < 0 || t.Request < 0 || t.PerTry < 0 {
+		return ErrInvalid
+	}
+	if t.Request > 0 && t.PerTry > 0 && t.PerTry > t.Request {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// RetryPolicy configures bounded jittered retries on outbound HTTP/gRPC calls.
+type RetryPolicy struct {
+	MaxAttempts    int           `json:"max_attempts,omitempty"`
+	Backoff        time.Duration `json:"backoff,omitempty"`
+	MaxBackoff     time.Duration `json:"max_backoff,omitempty"`
+	RetryOn        []string      `json:"retry_on,omitempty"`
+	IdempotentOnly *bool         `json:"idempotent_only,omitempty"`
+}
+
+// IsIdempotentOnly reports whether retries are restricted to idempotent requests
+// (defaults to true when IdempotentOnly is nil).
+func (r *RetryPolicy) IsIdempotentOnly() bool {
+	return r == nil || r.IdempotentOnly == nil || *r.IdempotentOnly
+}
+
+func validRetryOn(cond string) bool {
+	switch cond {
+	case "connect-failure", "5xx", "502", "503", "504", "unavailable", "resource-exhausted", "deadline-exceeded":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *RetryPolicy) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.MaxAttempts < 0 || r.MaxAttempts > MaxRetryAttempts {
+		return ErrInvalid
+	}
+	if r.Backoff < 0 || r.MaxBackoff < 0 {
+		return ErrInvalid
+	}
+	if r.Backoff > 0 && r.MaxBackoff > 0 && r.MaxBackoff < r.Backoff {
+		return ErrInvalid
+	}
+	for _, cond := range r.RetryOn {
+		if !validRetryOn(cond) {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+// OutlierDetection parameterizes per-endpoint circuit breaking and ejection caps.
+type OutlierDetection struct {
+	ConsecutiveErrors  int           `json:"consecutive_errors,omitempty"`
+	BaseEjectionTime   time.Duration `json:"base_ejection_time,omitempty"`
+	MaxEjectionPercent int           `json:"max_ejection_percent,omitempty"`
+}
+
+func (o *OutlierDetection) Validate() error {
+	if o == nil {
+		return nil
+	}
+	if o.ConsecutiveErrors < 0 || o.ConsecutiveErrors > MaxConsecutiveErrors {
+		return ErrInvalid
+	}
+	if o.BaseEjectionTime < 0 {
+		return ErrInvalid
+	}
+	if o.MaxEjectionPercent < 0 || o.MaxEjectionPercent > 100 {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// CellAffinityPolicy prefers endpoints in the caller's own cell before failing
+// over to remote cells.
+type CellAffinityPolicy struct {
+	PreferLocalCell    bool `json:"prefer_local_cell,omitempty"`
+	FailoverMinHealthy int  `json:"failover_min_healthy,omitempty"`
+}
+
+func (c *CellAffinityPolicy) Validate() error {
+	if c == nil {
+		return nil
+	}
+	if c.FailoverMinHealthy < 0 {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// WeightedTarget assigns relative traffic weight to endpoints matching Owner
+// and/or MatchLabels.
+type WeightedTarget struct {
+	Owner       spiffeid.ID       `json:"owner,omitzero"`
+	MatchLabels map[string]string `json:"match_labels,omitempty"`
+	Weight      uint32            `json:"weight"`
+}
+
+func (w WeightedTarget) Validate() error {
+	if w.Weight < 1 || w.Weight > MaxWeight {
+		return ErrInvalid
+	}
+	if w.Owner.IsZero() && len(w.MatchLabels) == 0 {
+		return ErrInvalid
+	}
+	for k, v := range w.MatchLabels {
+		if k == "" || strings.ContainsAny(k, " \t\r\n") || strings.ContainsAny(v, "\t\r\n") {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+// TrafficConfig holds the orthogonal traffic governance knobs projected onto
+// OutboundService entries.
+type TrafficConfig struct {
+	Timeout          *TimeoutPolicy      `json:"timeout,omitempty"`
+	Retry            *RetryPolicy        `json:"retry,omitempty"`
+	OutlierDetection *OutlierDetection   `json:"outlier_detection,omitempty"`
+	CellAffinity     *CellAffinityPolicy `json:"cell_affinity,omitempty"`
+	Weights          []WeightedTarget    `json:"weights,omitempty"`
+}
+
+func (c *TrafficConfig) Validate() error {
+	if c == nil {
+		return nil
+	}
+	if err := c.Timeout.Validate(); err != nil {
+		return err
+	}
+	if err := c.Retry.Validate(); err != nil {
+		return err
+	}
+	if err := c.OutlierDetection.Validate(); err != nil {
+		return err
+	}
+	if err := c.CellAffinity.Validate(); err != nil {
+		return err
+	}
+	for _, w := range c.Weights {
+		if err := w.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Clone returns a deep copy of c (or nil if c is nil).
+func (c *TrafficConfig) Clone() *TrafficConfig {
+	if c == nil {
+		return nil
+	}
+	out := &TrafficConfig{}
+	if c.Timeout != nil {
+		cp := *c.Timeout
+		out.Timeout = &cp
+	}
+	if c.Retry != nil {
+		cp := *c.Retry
+		cp.RetryOn = slices.Clone(c.Retry.RetryOn)
+		if c.Retry.IdempotentOnly != nil {
+			v := *c.Retry.IdempotentOnly
+			cp.IdempotentOnly = &v
+		}
+		out.Retry = &cp
+	}
+	if c.OutlierDetection != nil {
+		cp := *c.OutlierDetection
+		out.OutlierDetection = &cp
+	}
+	if c.CellAffinity != nil {
+		cp := *c.CellAffinity
+		out.CellAffinity = &cp
+	}
+	if len(c.Weights) > 0 {
+		out.Weights = make([]WeightedTarget, len(c.Weights))
+		for i, w := range c.Weights {
+			out.Weights[i] = WeightedTarget{
+				Owner:       w.Owner,
+				MatchLabels: maps.Clone(w.MatchLabels),
+				Weight:      w.Weight,
+			}
+		}
+	}
+	return out
+}
+
+// TrafficPolicy attaches orthogonal traffic governance rules to a Service (all
+// ports when Port is empty, or a specific named port when Port is set).
+type TrafficPolicy struct {
+	Tenant  string `json:"tenant"`
+	Name    string `json:"name,omitempty"`
+	Service string `json:"service"`
+	Port    string `json:"port,omitempty"`
+	TrafficConfig
+}
+
+func (p TrafficPolicy) Validate() error {
+	if !ExactName(p.Tenant) || !ExactName(p.Service) || (p.Port != "" && !ExactName(p.Port)) {
+		return ErrInvalid
+	}
+	return p.TrafficConfig.Validate()
+}

@@ -2,7 +2,9 @@ package endpoint
 
 import (
 	"context"
+	"maps"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
@@ -14,6 +16,8 @@ type Registration struct {
 	Address                   netip.AddrPort
 	Ready                     bool
 	Serving, Terminating      bool
+	Cell                      string
+	Labels                    map[string]string
 }
 
 func (m *Manager) Register(ctx context.Context, session model.NodeIdentity, req Registration) (model.Endpoint, error) {
@@ -22,6 +26,12 @@ func (m *Manager) Register(ctx context.Context, session model.NodeIdentity, req 
 	if !model.ExactName(req.InstanceID) || req.Generation == 0 || !req.Address.IsValid() || req.Address.Addr().IsUnspecified() || req.Address.Addr().IsMulticast() || req.Address.Port() == 0 {
 		return model.Endpoint{}, model.ErrInvalid
 	}
+	for k, v := range req.Labels {
+		if k == "" || strings.ContainsAny(k, " \t\r\n") || strings.ContainsAny(v, "\t\r\n") {
+			return model.Endpoint{}, model.ErrInvalid
+		}
+	}
+	labels := maps.Clone(req.Labels)
 	return m.updateEndpoint(ctx, session, req.Service, req.InstanceID, func(record *Record, service model.Service, now time.Time) error {
 		if _, ok := service.Port(req.Port); !ok {
 			return model.ErrInvalid
@@ -31,12 +41,26 @@ func (m *Manager) Register(ctx context.Context, session model.NodeIdentity, req 
 			return ErrGeneration
 		}
 		if req.Generation == old.Generation {
-			if !record.RemovedAt.IsZero() || !now.Before(old.LeaseExpiresAt) || old.Address != req.Address || old.Port != req.Port || old.Ready != req.Ready || (old.Serving || old.Ready) != req.Serving || old.Terminating != req.Terminating {
+			if !record.RemovedAt.IsZero() || !now.Before(old.LeaseExpiresAt) || old.Address != req.Address || old.Port != req.Port || old.Ready != req.Ready || (old.Serving || old.Ready) != req.Serving || old.Terminating != req.Terminating || old.Cell != req.Cell || !maps.Equal(old.Labels, labels) {
 				return ErrGeneration
 			}
 			return nil
 		}
-		*record = Record{NodeID: session.NodeID, Endpoint: model.Endpoint{Tenant: session.Tenant, Service: req.Service, Port: req.Port, InstanceID: req.InstanceID, Owner: session.WorkloadID, Address: req.Address, Ready: req.Ready, Serving: req.Serving, Terminating: req.Terminating, Generation: req.Generation, LeaseExpiresAt: now.Add(m.ttl())}}
+		*record = Record{NodeID: session.NodeID, Endpoint: model.Endpoint{
+			Tenant:         session.Tenant,
+			Service:        req.Service,
+			Port:           req.Port,
+			InstanceID:     req.InstanceID,
+			Owner:          session.WorkloadID,
+			Address:        req.Address,
+			Ready:          req.Ready,
+			Serving:        req.Serving,
+			Terminating:    req.Terminating,
+			Generation:     req.Generation,
+			LeaseExpiresAt: now.Add(m.ttl()),
+			Cell:           req.Cell,
+			Labels:         maps.Clone(labels),
+		}}
 		return nil
 	})
 }

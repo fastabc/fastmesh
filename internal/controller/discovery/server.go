@@ -22,6 +22,8 @@ const defaultCoalesceWindow = 50 * time.Millisecond
 
 type Session struct {
 	Identity model.NodeIdentity
+	Cell     string
+	Labels   map[string]string
 	Node     *discoveryv1.Node
 }
 type BuildRequest struct {

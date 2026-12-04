@@ -86,6 +86,7 @@ func PeerID(conn net.Conn) (spiffeid.ID, bool) {
 
 func (c *Conn) Service() model.ServiceRef          { return c.ref }
 func (c *Conn) Outbound() bool                     { return c.outbound }
+func (c *Conn) Endpoint() model.Endpoint           { return c.endpoint }
 func (c *Conn) Read(b []byte) (int, error)         { return c.conn.Read(b) }
 func (c *Conn) Write(b []byte) (int, error)        { return c.conn.Write(b) }
 func (c *Conn) LocalAddr() net.Addr                { return c.conn.LocalAddr() }

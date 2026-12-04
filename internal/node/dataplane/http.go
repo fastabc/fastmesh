@@ -74,8 +74,9 @@ func PeerFromContext(ctx context.Context) (spiffeid.ID, bool) {
 
 type AuthInfo struct {
 	credentials.CommonAuthInfo
-	ID      spiffeid.ID
-	Service model.ServiceRef
+	ID       spiffeid.ID
+	Service  model.ServiceRef
+	Endpoint model.Endpoint
 }
 
 func (AuthInfo) AuthType() string { return "fastmesh" }

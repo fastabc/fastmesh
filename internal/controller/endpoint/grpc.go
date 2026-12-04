@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"maps"
 	"net/netip"
 
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
@@ -13,18 +14,36 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// SessionInfo carries the authenticated node identity plus authoritative
+// control-plane cell and node-reported labels.
+type SessionInfo struct {
+	Identity model.NodeIdentity
+	Cell     string
+	Labels   map[string]string
+}
+
 // Server adapts Manager to the endpoint.v1.EndpointRegistry gRPC service.
 type Server struct {
 	endpointv1.UnimplementedEndpointRegistryServer
 	Manager          *Manager
-	AuthorizeSession func(context.Context, string) (model.NodeIdentity, error)
+	AuthorizeSession func(context.Context, string) (SessionInfo, error)
 }
 
-func (s *Server) session(ctx context.Context, nodeID string) (model.NodeIdentity, error) {
+func (s *Server) session(ctx context.Context, nodeID string) (SessionInfo, error) {
 	if s.AuthorizeSession == nil {
-		return model.NodeIdentity{}, status.Error(codes.Unauthenticated, "endpoint registry unavailable")
+		return SessionInfo{}, status.Error(codes.Unauthenticated, "endpoint registry unavailable")
 	}
 	return s.AuthorizeSession(ctx, nodeID)
+}
+
+func mergeEndpointLabels(nodeLabels, reqLabels map[string]string) map[string]string {
+	if len(nodeLabels) == 0 && len(reqLabels) == 0 {
+		return nil
+	}
+	merged := make(map[string]string, len(nodeLabels)+len(reqLabels))
+	maps.Copy(merged, nodeLabels)
+	maps.Copy(merged, reqLabels)
+	return merged
 }
 
 func (s *Server) RegisterEndpoint(ctx context.Context, req *endpointv1.RegisterEndpointRequest) (*endpointv1.EndpointLease, error) {
@@ -36,7 +55,18 @@ func (s *Server) RegisterEndpoint(ctx context.Context, req *endpointv1.RegisterE
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid endpoint address")
 	}
-	ep, err := s.Manager.Register(ctx, session, Registration{Service: req.GetService(), Port: req.GetPort(), InstanceID: req.GetInstanceId(), Generation: req.GetGeneration(), Address: addr, Ready: req.GetReady(), Serving: req.GetServing(), Terminating: req.GetTerminating()})
+	ep, err := s.Manager.Register(ctx, session.Identity, Registration{
+		Service:     req.GetService(),
+		Port:        req.GetPort(),
+		InstanceID:  req.GetInstanceId(),
+		Generation:  req.GetGeneration(),
+		Address:     addr,
+		Ready:       req.GetReady(),
+		Serving:     req.GetServing(),
+		Terminating: req.GetTerminating(),
+		Cell:        session.Cell,
+		Labels:      mergeEndpointLabels(session.Labels, req.GetLabels()),
+	})
 	if err != nil {
 		return nil, grpcerr.FromError(err)
 	}
@@ -48,7 +78,7 @@ func (s *Server) RenewEndpoint(ctx context.Context, req *endpointv1.EndpointRequ
 	if err != nil {
 		return nil, err
 	}
-	ep, err := s.Manager.Renew(ctx, session, req.GetService(), req.GetInstanceId(), req.GetGeneration())
+	ep, err := s.Manager.Renew(ctx, session.Identity, req.GetService(), req.GetInstanceId(), req.GetGeneration())
 	if err != nil {
 		return nil, grpcerr.FromError(err)
 	}
@@ -60,7 +90,7 @@ func (s *Server) DeregisterEndpoint(ctx context.Context, req *endpointv1.Endpoin
 	if err != nil {
 		return nil, err
 	}
-	if err = s.Manager.Deregister(ctx, session, req.GetService(), req.GetInstanceId(), req.GetGeneration()); err != nil {
+	if err = s.Manager.Deregister(ctx, session.Identity, req.GetService(), req.GetInstanceId(), req.GetGeneration()); err != nil {
 		return nil, grpcerr.FromError(err)
 	}
 	return &emptypb.Empty{}, nil
@@ -75,7 +105,7 @@ func (s *Server) SetEndpointServing(ctx context.Context, req *endpointv1.Endpoin
 	if err != nil {
 		return nil, err
 	}
-	ep, err := s.Manager.SetServing(ctx, session, req.GetService(), req.GetInstanceId(), req.GetGeneration(), req.GetServing())
+	ep, err := s.Manager.SetServing(ctx, session.Identity, req.GetService(), req.GetInstanceId(), req.GetGeneration(), req.GetServing())
 	if err != nil {
 		return nil, grpcerr.FromError(err)
 	}

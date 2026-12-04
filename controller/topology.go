@@ -51,6 +51,7 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 		{Tenant: tenant, Kind: model.EndpointKind},
 		{Tenant: tenant, Kind: model.BindPolicyKind},
 		{Tenant: tenant, Kind: model.AuthorizationPolicyKind},
+		{Tenant: tenant, Kind: model.TrafficPolicyKind},
 	}
 	targetKey := store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name}
 	for range 8 {
@@ -79,6 +80,10 @@ func (c *Controller) DeleteService(ctx context.Context, tenant, name string) err
 		})
 		changes = appendDeletes(changes, view.Objects[ranges[3]], func(o store.Object) bool {
 			var r storedSpec[model.AuthorizationPolicy]
+			return json.Unmarshal(o.Data, &r) == nil && r.Spec.Service == name
+		})
+		changes = appendDeletes(changes, view.Objects[ranges[4]], func(o store.Object) bool {
+			var r storedSpec[model.TrafficPolicy]
 			return json.Unmarshal(o.Data, &r) == nil && r.Spec.Service == name
 		})
 		err = c.commitChanges(ctx, changes)

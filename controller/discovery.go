@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
@@ -41,7 +42,13 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 	}
 	observed := n.Status
 	capabilities := observed.ReportedCapabilities
-	return discovery.Session{Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, WorkloadID: n.WorkloadID}, Node: &discoveryv1.Node{Id: n.ID, WorkloadId: n.WorkloadID.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
+	cell := n.ManagedLabels[c.enrollmentCellLabel()]
+	return discovery.Session{
+		Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, WorkloadID: n.WorkloadID},
+		Cell:     cell,
+		Labels:   maps.Clone(observed.ReportedLabels),
+		Node:     &discoveryv1.Node{Id: n.ID, WorkloadId: n.WorkloadID.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration},
+	}, nil
 }
 
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {
@@ -60,7 +67,7 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 		recorder = c.compileObserver.RecordPlanCompile
 	}
 	now := time.Now().Truncate(time.Second)
-	resource, p, sigCache, err := c.plans.ResourceWithSignature(ctx, captured, r.Session.Identity, r.TypeURL, now, c.cfg.PlanValidity, recorder)
+	resource, p, sigCache, err := c.plans.ResourceWithCellAndSignature(ctx, captured, r.Session.Identity, r.Session.Cell, r.TypeURL, now, c.cfg.PlanValidity, recorder)
 	if errors.Is(err, plancache.ErrCapacity) || errors.Is(err, model.ErrPlanTooLarge) {
 		return discovery.Artifact{}, status.Error(codes.ResourceExhausted, err.Error())
 	}

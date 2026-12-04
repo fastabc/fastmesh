@@ -39,3 +39,14 @@ func (c *Controller) DeletePrincipalGroup(ctx context.Context, tenant, name stri
 	}
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.PrincipalGroupKind, Name: name})
 }
+
+func (c *Controller) PutTrafficPolicy(ctx context.Context, policy model.TrafficPolicy) error {
+	return putSpec(ctx, c.objects, policy.Tenant, model.TrafficPolicyKind, policy.Name, policy)
+}
+
+func (c *Controller) DeleteTrafficPolicy(ctx context.Context, tenant, name string) error {
+	if !model.ExactName(tenant) || !model.ExactName(name) {
+		return model.ErrInvalid
+	}
+	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.TrafficPolicyKind, Name: name})
+}

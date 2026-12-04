@@ -11,15 +11,27 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
+// CompileOptions configures optional per-recipient plan compilation inputs.
+type CompileOptions struct {
+	Cell     string
+	Deadline func(service string, key store.ObjectKey) (time.Time, bool)
+}
+
 // Compile projects an already decoded immutable tenant state.
 func Compile(c State, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration) (model.Plan, error) {
-	return CompileWithDeadlines(c, revision, recipient, now, validity, nil)
+	return CompileWithOptions(c, revision, recipient, now, validity, CompileOptions{})
 }
 
 // CompileWithDeadlines projects an immutable tenant state while overriding
 // endpoint lease deadlines from an optional lightweight deadline view.
 func CompileWithDeadlines(c State, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration, deadline func(service string, key store.ObjectKey) (time.Time, bool)) (model.Plan, error) {
-	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, WorkloadID: recipient.WorkloadID, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
+	return CompileWithOptions(c, revision, recipient, now, validity, CompileOptions{Deadline: deadline})
+}
+
+// CompileWithOptions projects an immutable tenant state for recipient with
+// optional cell metadata and lightweight endpoint lease deadline overrides.
+func CompileWithOptions(c State, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration, opts CompileOptions) (model.Plan, error) {
+	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, WorkloadID: recipient.WorkloadID, Cell: opts.Cell, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
 	if recipient.WorkloadID.IsZero() || recipient.NodeID == "" || validity <= 0 {
 		return p, model.ErrInvalid
 	}
@@ -70,10 +82,17 @@ func CompileWithDeadlines(c State, revision int64, recipient model.NodeIdentity,
 			if !hasAllow || hasUnconditionalDeny {
 				continue
 			}
-			out := model.OutboundService{Service: name, Port: port, RequiresL7: effectiveRequiresL7, Owners: owners, Endpoints: []model.Endpoint{}}
+			out := model.OutboundService{
+				Service:    name,
+				Port:       port,
+				RequiresL7: effectiveRequiresL7,
+				Owners:     owners,
+				Endpoints:  []model.Endpoint{},
+				Traffic:    c.trafficFor(recipient.Tenant, name, port.Name),
+			}
 			for _, e := range record.Endpoints {
-				if deadline != nil {
-					if updated, ok := deadline(e.Service, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {
+				if opts.Deadline != nil {
+					if updated, ok := opts.Deadline(e.Service, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {
 						e.LeaseExpiresAt = updated
 					}
 				}
@@ -89,6 +108,60 @@ func CompileWithDeadlines(c State, revision int64, recipient model.NodeIdentity,
 	}
 	p.TopologyHash = ComputeTopologyHash(p)
 	return p, nil
+}
+
+func (c State) trafficPoliciesFor(tenant, service string) []model.TrafficPolicy {
+	if c.trafficByService != nil {
+		return c.trafficByService[service]
+	}
+	var out []model.TrafficPolicy
+	for _, tp := range c.TrafficPolicies {
+		if tp.Tenant == tenant && tp.Service == service {
+			out = append(out, tp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (c State) trafficFor(tenant, service, port string) *model.TrafficConfig {
+	policies := c.trafficPoliciesFor(tenant, service)
+	if len(policies) == 0 {
+		return nil
+	}
+	var merged *model.TrafficConfig
+	overlay := func(src model.TrafficConfig) {
+		cloned := src.Clone()
+		if merged == nil {
+			merged = &model.TrafficConfig{}
+		}
+		if cloned.Timeout != nil {
+			merged.Timeout = cloned.Timeout
+		}
+		if cloned.Retry != nil {
+			merged.Retry = cloned.Retry
+		}
+		if cloned.OutlierDetection != nil {
+			merged.OutlierDetection = cloned.OutlierDetection
+		}
+		if cloned.CellAffinity != nil {
+			merged.CellAffinity = cloned.CellAffinity
+		}
+		if len(cloned.Weights) > 0 {
+			merged.Weights = cloned.Weights
+		}
+	}
+	for _, tp := range policies {
+		if tp.Port == "" {
+			overlay(tp.TrafficConfig)
+		}
+	}
+	for _, tp := range policies {
+		if tp.Port != "" && tp.Port == port {
+			overlay(tp.TrafficConfig)
+		}
+	}
+	return merged
 }
 
 func (c State) accessRulesFor(tenant, service string) []model.AuthorizationPolicy {

@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"errors"
 	"net"
+	"time"
 
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
@@ -42,13 +44,116 @@ func (n *Node) NewGRPCServer(ctx context.Context, service ServiceRef) (*grpc.Ser
 	return server, listener, nil
 }
 
-// GRPCDialOptions uses the mesh's authenticated connection as gRPC transport.
+// GRPCDialOptions uses the mesh's authenticated connection as gRPC transport
+// and installs unary traffic governance (timeouts, retries, outlier reporting).
 func (n *Node) GRPCDialOptions(service ServiceRef) []grpc.DialOption {
 	return []grpc.DialOption{
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return n.Dial(ctx, service) }),
 		grpc.WithTransportCredentials(meshCredentials{service: service}),
 		grpc.WithAuthority(service.Service + ".mesh"),
+		grpc.WithChainUnaryInterceptor(n.grpcUnaryClientInterceptor(service)),
 	}
+}
+
+func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		p := n.runtime.CurrentPlan()
+		out := n.runtime.Outbound(p, service)
+		var traffic *model.TrafficConfig
+		if out != nil {
+			traffic = out.Traffic
+		}
+		var reqTimeout, perTryTimeout time.Duration
+		if traffic != nil && traffic.Timeout != nil {
+			reqTimeout = traffic.Timeout.Request
+			perTryTimeout = traffic.Timeout.PerTry
+		}
+		maxAttempts := 1
+		var retryPolicy *model.RetryPolicy
+		if traffic != nil && traffic.Retry != nil && traffic.Retry.MaxAttempts > 1 {
+			retryPolicy = traffic.Retry
+			maxAttempts = retryPolicy.MaxAttempts
+		}
+
+		baseCtx := ctx
+		if reqTimeout > 0 {
+			var cancelReq context.CancelFunc
+			baseCtx, cancelReq = context.WithTimeout(ctx, reqTimeout)
+			defer cancelReq()
+		}
+
+		var lastErr error
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			tryCtx := baseCtx
+			var cancelTry context.CancelFunc
+			if perTryTimeout > 0 {
+				tryCtx, cancelTry = context.WithTimeout(baseCtx, perTryTimeout)
+			}
+
+			var pr peer.Peer
+			callOpts := make([]grpc.CallOption, len(opts)+1)
+			copy(callOpts, opts)
+			callOpts[len(opts)] = grpc.Peer(&pr)
+
+			err := invoker(tryCtx, method, req, reply, cc, callOpts...)
+			if cancelTry != nil {
+				cancelTry()
+			}
+
+			if info, ok := pr.AuthInfo.(dataplane.AuthInfo); ok && info.Endpoint.Address.IsValid() {
+				if err == nil {
+					n.runtime.RecordEndpointResult(service, info.Endpoint, true)
+				} else if ctx.Err() == nil {
+					switch status.Code(err) {
+					case codes.Unavailable, codes.ResourceExhausted, codes.Internal, codes.DeadlineExceeded:
+						n.runtime.RecordEndpointResult(service, info.Endpoint, false)
+					default:
+						n.runtime.RecordEndpointResult(service, info.Endpoint, true)
+					}
+				}
+			}
+
+			if err == nil {
+				return nil
+			}
+			lastErr = err
+			if attempt < maxAttempts && baseCtx.Err() == nil && shouldRetryGRPC(retryPolicy, err) {
+				if waitErr := waitRetryBackoff(baseCtx, retryPolicy, attempt); waitErr != nil {
+					return lastErr
+				}
+				continue
+			}
+			return lastErr
+		}
+		return lastErr
+	}
+}
+
+func shouldRetryGRPC(rp *model.RetryPolicy, err error) bool {
+	if rp == nil || err == nil {
+		return false
+	}
+	code := status.Code(err)
+	if len(rp.RetryOn) == 0 {
+		return code == codes.Unavailable
+	}
+	for _, cond := range rp.RetryOn {
+		switch cond {
+		case "unavailable", "connect-failure":
+			if code == codes.Unavailable {
+				return true
+			}
+		case "resource-exhausted":
+			if code == codes.ResourceExhausted {
+				return true
+			}
+		case "deadline-exceeded":
+			if code == codes.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
+				return true
+			}
+		}
+	}
+	return false
 }
 func (n *Node) GRPCServerCredentials() credentials.TransportCredentials {
 	return meshCredentials{server: true}
@@ -65,7 +170,7 @@ func (c meshCredentials) authenticate(conn net.Conn) (net.Conn, credentials.Auth
 	if !ok || !verified || m.Outbound() == c.server || (!c.server && m.Service() != c.service) {
 		return nil, nil, ErrDenied
 	}
-	return conn, dataplane.AuthInfo{CommonAuthInfo: credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity}, ID: id, Service: m.Service()}, nil
+	return conn, dataplane.AuthInfo{CommonAuthInfo: credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity}, ID: id, Service: m.Service(), Endpoint: m.Endpoint()}, nil
 }
 func (c meshCredentials) ClientHandshake(_ context.Context, _ string, conn net.Conn) (net.Conn, credentials.AuthInfo, error) {
 	return c.authenticate(conn)

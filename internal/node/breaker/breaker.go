@@ -70,6 +70,25 @@ func New(cfg Config) *Breaker {
 	return &Breaker{cfg: cfg, now: time.Now}
 }
 
+// Configure updates the breaker thresholds dynamically. Zero values apply
+// defaults (5 consecutive failures, 30s cooldown). If closed and the current
+// consecutive failure count already meets the new threshold, the breaker opens.
+func (b *Breaker) Configure(cfg Config) {
+	if cfg.FailureThreshold <= 0 {
+		cfg.FailureThreshold = 5
+	}
+	if cfg.Cooldown <= 0 {
+		cfg.Cooldown = 30 * time.Second
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cfg = cfg
+	if b.state == StateClosed && b.consecFailures >= b.cfg.FailureThreshold {
+		b.state = StateOpen
+		b.openedAt = b.now()
+	}
+}
+
 // State returns the current state.
 func (b *Breaker) State() State {
 	b.mu.Lock()
@@ -151,12 +170,20 @@ func (b *Breaker) OnSuccess() {
 // OnFailure records a failed call. In Closed it bumps the consecutive-failure
 // counter and opens at the threshold; in HalfOpen any failure re-opens.
 func (b *Breaker) OnFailure() {
+	b.OnFailureWithCap(true)
+}
+
+// OnFailureWithCap records a failed call while respecting an external ejection
+// cap. The consecutive failure counter always increments, but a Closed breaker
+// only transitions to Open when allowOpen is true. HalfOpen probes always
+// re-open on failure.
+func (b *Breaker) OnFailureWithCap(allowOpen bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch b.state {
 	case StateClosed:
 		b.consecFailures++
-		if b.consecFailures >= b.cfg.FailureThreshold {
+		if allowOpen && b.consecFailures >= b.cfg.FailureThreshold {
 			b.state = StateOpen
 			b.openedAt = b.now()
 		}

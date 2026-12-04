@@ -30,12 +30,14 @@ type MeshSpec struct {
 // ServiceSpec declares a service, its bind providers (compiled to model.BindPolicy),
 // and its inbound allow rules (compiled to model.AuthorizationPolicy).
 type ServiceSpec struct {
-	Name           string              `json:"name" yaml:"name"`
-	Ports          []model.ServicePort `json:"ports" yaml:"ports"`
-	RequiresL7     bool                `json:"requires_l7,omitempty" yaml:"requires_l7,omitempty"`
-	Providers      []string            `json:"providers,omitempty" yaml:"providers,omitempty"`
-	ProviderGroups []string            `json:"provider_groups,omitempty" yaml:"provider_groups,omitempty"`
-	Allow          []AllowRule         `json:"allow,omitempty" yaml:"allow,omitempty"`
+	Name           string                          `json:"name" yaml:"name"`
+	Ports          []model.ServicePort             `json:"ports" yaml:"ports"`
+	RequiresL7     bool                            `json:"requires_l7,omitempty" yaml:"requires_l7,omitempty"`
+	Providers      []string                        `json:"providers,omitempty" yaml:"providers,omitempty"`
+	ProviderGroups []string                        `json:"provider_groups,omitempty" yaml:"provider_groups,omitempty"`
+	Allow          []AllowRule                     `json:"allow,omitempty" yaml:"allow,omitempty"`
+	Traffic        *model.TrafficConfig            `json:"traffic,omitempty" yaml:"traffic,omitempty"`
+	PortTraffic    map[string]*model.TrafficConfig `json:"port_traffic,omitempty" yaml:"port_traffic,omitempty"`
 }
 
 // AllowRule authorizes a workload SPIFFE ID or principal group to call a service.
@@ -89,6 +91,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 	desiredServices := make(map[string]model.Service, len(spec.Services))
 	desiredBindPolicies := make(map[string]model.BindPolicy)
 	desiredAuthzPolicies := make(map[string]model.AuthorizationPolicy)
+	desiredTrafficPolicies := make(map[string]model.TrafficPolicy)
 
 	for _, svcSpec := range spec.Services {
 		svc := model.Service{
@@ -200,13 +203,47 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			}
 			desiredAuthzPolicies[authzName] = authzPolicy
 		}
+
+		if svcSpec.Traffic != nil {
+			tpName := deterministicName(svc.Name, "traffic")
+			tp := model.TrafficPolicy{
+				Tenant:        tenant,
+				Name:          tpName,
+				Service:       svc.Name,
+				TrafficConfig: *svcSpec.Traffic.Clone(),
+			}
+			if err := tp.Validate(); err != nil {
+				return fmt.Errorf("controller: apply: service %q traffic policy: %w", svc.Name, err)
+			}
+			desiredTrafficPolicies[tpName] = tp
+		}
+		for portName, cfg := range svcSpec.PortTraffic {
+			if cfg == nil {
+				return fmt.Errorf("controller: apply: service %q port_traffic %q: %w", svc.Name, portName, model.ErrInvalid)
+			}
+			if _, ok := svc.Port(portName); !ok {
+				return fmt.Errorf("controller: apply: service %q port_traffic references unknown port %q: %w", svc.Name, portName, model.ErrInvalid)
+			}
+			tpName := deterministicName(svc.Name, "traffic", portName)
+			tp := model.TrafficPolicy{
+				Tenant:        tenant,
+				Name:          tpName,
+				Service:       svc.Name,
+				Port:          portName,
+				TrafficConfig: *cfg.Clone(),
+			}
+			if err := tp.Validate(); err != nil {
+				return fmt.Errorf("controller: apply: service %q port_traffic %q: %w", svc.Name, portName, err)
+			}
+			desiredTrafficPolicies[tpName] = tp
+		}
 	}
 
 	if err := validateReferences(desiredGroups, desiredServices, desiredBindPolicies, desiredAuthzPolicies); err != nil {
 		return err
 	}
 
-	desiredBytes, err := marshalDesiredObjects(tenant, desiredGroups, desiredServices, desiredBindPolicies, desiredAuthzPolicies)
+	desiredBytes, err := marshalDesiredObjects(tenant, desiredGroups, desiredServices, desiredBindPolicies, desiredAuthzPolicies, desiredTrafficPolicies)
 	if err != nil {
 		return err
 	}
@@ -255,8 +292,9 @@ func marshalDesiredObjects(
 	services map[string]model.Service,
 	bindPolicies map[string]model.BindPolicy,
 	authzPolicies map[string]model.AuthorizationPolicy,
+	trafficPolicies map[string]model.TrafficPolicy,
 ) (map[store.ObjectKey][]byte, error) {
-	out := make(map[store.ObjectKey][]byte, len(groups)+len(services)+len(bindPolicies)+len(authzPolicies))
+	out := make(map[store.ObjectKey][]byte, len(groups)+len(services)+len(bindPolicies)+len(authzPolicies)+len(trafficPolicies))
 	for name, g := range groups {
 		data, err := json.Marshal(storedSpec[model.PrincipalGroup]{Spec: g})
 		if err != nil {
@@ -285,6 +323,13 @@ func marshalDesiredObjects(
 		}
 		out[store.ObjectKey{Tenant: tenant, Kind: model.AuthorizationPolicyKind, Name: name}] = data
 	}
+	for name, tp := range trafficPolicies {
+		data, err := json.Marshal(storedSpec[model.TrafficPolicy]{Spec: tp})
+		if err != nil {
+			return nil, err
+		}
+		out[store.ObjectKey{Tenant: tenant, Kind: model.TrafficPolicyKind, Name: name}] = data
+	}
 	return out, nil
 }
 
@@ -295,6 +340,7 @@ func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenan
 		model.ServiceKind,
 		model.BindPolicyKind,
 		model.AuthorizationPolicyKind,
+		model.TrafficPolicyKind,
 	}
 	for range 8 {
 		view, err := viewer.View(ctx, ranges)

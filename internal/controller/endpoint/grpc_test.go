@@ -62,11 +62,11 @@ func TestEndpointRPCSharesDiscoveryServerAndSessionAuth(t *testing.T) {
 			return false, err
 		}
 		return c.CanBind(tenant, service, workload), nil
-	}}, AuthorizeSession: func(_ context.Context, node string) (model.NodeIdentity, error) {
+	}}, AuthorizeSession: func(_ context.Context, node string) (endpoint.SessionInfo, error) {
 		if node != session.NodeID {
-			return model.NodeIdentity{}, status.Error(codes.PermissionDenied, "node not bound to peer")
+			return endpoint.SessionInfo{}, status.Error(codes.PermissionDenied, "node not bound to peer")
 		}
-		return session, nil
+		return endpoint.SessionInfo{Identity: session}, nil
 	}}
 	server := grpc.NewServer()
 	discoveryv1.RegisterDiscoveryServer(server, discoveryv1.UnimplementedDiscoveryServer{})
@@ -128,7 +128,7 @@ func TestRegisterRPCAdditiveConditions(t *testing.T) {
 		}
 		return c.CanBind(tenant, service, workload), nil
 	}}
-	rpc := endpoint.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (model.NodeIdentity, error) { return session, nil }}
+	rpc := endpoint.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (endpoint.SessionInfo, error) { return endpoint.SessionInfo{Identity: session}, nil }}
 	for _, terminating := range []bool{false, true} {
 		_, err := rpc.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{NodeId: session.NodeID, Service: req.Service, Port: req.Port, InstanceId: req.InstanceID, Generation: req.Generation, Address: req.Address.String(), Serving: true, Terminating: terminating})
 		if err != nil {
@@ -147,5 +147,56 @@ func TestRegisterRPCAdditiveConditions(t *testing.T) {
 			t.Fatalf("conditions=%+v", e)
 		}
 		req.Generation++
+	}
+}
+
+func TestRegisterRPCAuthoritativeCellAndMergedLabels(t *testing.T) {
+	s := memory.New()
+	session, req := seed(t, s)
+	m := &endpoint.Manager{Objects: s, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		v, err := s.View(ctx, compiler.Ranges(tenant))
+		if err != nil {
+			return false, err
+		}
+		c, err := compiler.Decode(v, tenant)
+		if err != nil {
+			return false, err
+		}
+		return c.CanBind(tenant, service, workload), nil
+	}}
+	rpc := endpoint.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (endpoint.SessionInfo, error) {
+		return endpoint.SessionInfo{
+			Identity: session,
+			Cell:     "us-east-1",
+			Labels:   map[string]string{"env": "prod", "track": "stable"},
+		}, nil
+	}}
+	_, err := rpc.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{
+		NodeId:     session.NodeID,
+		Service:    req.Service,
+		Port:       req.Port,
+		InstanceId: req.InstanceID,
+		Generation: req.Generation,
+		Address:    req.Address.String(),
+		Serving:    true,
+		Labels:     map[string]string{"track": "canary", "zone": "a"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.View(ctx, compiler.Ranges(session.Tenant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := compiler.Decode(v, session.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := c.Services[req.Service].Endpoints[0]
+	if e.Cell != "us-east-1" {
+		t.Fatalf("Endpoint.Cell = %q, want us-east-1", e.Cell)
+	}
+	if e.Labels["env"] != "prod" || e.Labels["track"] != "canary" || e.Labels["zone"] != "a" {
+		t.Fatalf("Endpoint.Labels = %+v, want env=prod track=canary zone=a", e.Labels)
 	}
 }

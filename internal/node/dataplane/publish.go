@@ -49,12 +49,17 @@ func (r *Runtime) Reconcile() error {
 	}
 	circuits := map[endpointKey]*breaker.Breaker{}
 	if p != nil {
-		for _, out := range p.Outbound {
+		for i := range p.Outbound {
+			out := &p.Outbound[i]
+			hasOutlier := out.Traffic != nil && out.Traffic.OutlierDetection != nil
+			cfg := breakerConfigFor(out)
 			for _, endpoint := range out.Endpoints {
 				key := keyOf(endpoint)
 				circuit := r.circuits[key]
 				if circuit == nil {
-					circuit = breaker.New(breaker.Config{})
+					circuit = breaker.New(cfg)
+				} else if hasOutlier {
+					circuit.Configure(cfg)
 				}
 				circuits[key] = circuit
 			}

@@ -26,17 +26,19 @@ type InboundService struct {
 }
 
 type OutboundService struct {
-	Service    string        `json:"service"`
-	Port       ServicePort   `json:"port"`
-	RequiresL7 bool          `json:"requires_l7,omitempty"`
-	Owners     []spiffeid.ID `json:"owners,omitempty"`
-	Endpoints  []Endpoint    `json:"endpoints"`
+	Service    string         `json:"service"`
+	Port       ServicePort    `json:"port"`
+	RequiresL7 bool           `json:"requires_l7,omitempty"`
+	Owners     []spiffeid.ID  `json:"owners,omitempty"`
+	Endpoints  []Endpoint     `json:"endpoints"`
+	Traffic    *TrafficConfig `json:"traffic,omitempty"`
 }
 
 type Plan struct {
 	Tenant        string            `json:"tenant"`
 	WorkloadID    spiffeid.ID       `json:"workload_id"`
 	NodeID        string            `json:"node_id"`
+	Cell          string            `json:"cell,omitempty"`
 	InputRevision int64             `json:"input_revision"`
 	NotAfter      time.Time         `json:"not_after"`
 	Inbound       []InboundService  `json:"inbound"`
@@ -101,6 +103,9 @@ func (out OutboundService) ValidFor(tenant string) bool {
 			return false
 		}
 		instances[instance] = true
+	}
+	if out.Traffic != nil && out.Traffic.Validate() != nil {
+		return false
 	}
 	return true
 }
