@@ -1,6 +1,6 @@
 // Package devmesh provides a one-line in-memory FastMesh cluster for local
 // development and integration tests, with automatic ephemeral SPIFFE CA,
-// controller startup, join token issuance, and node lifecycle management.
+// controller startup, registration token issuance, and node lifecycle management.
 package devmesh
 
 import (
@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node"
@@ -215,7 +214,7 @@ func (c *Cluster) Apply(ctx context.Context, spec controller.MeshSpec) error {
 	return c.Controller.Apply(ctx, spec)
 }
 
-// OpenNode issues an identity and join token for workloadName, starts a ready
+// OpenNode issues an identity and registration token for workloadName, starts a ready
 // Node with an isolated temporary state directory, and tracks it for Close.
 func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...node.Option) (*node.Node, error) {
 	src, err := c.Identity(workloadName)
@@ -235,7 +234,7 @@ func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...nod
 	if tenant == "" {
 		tenant = model.DefaultTenant
 	}
-	token, err := c.Controller.CreateRegistrationToken(ctx, enrollment.CreateRequest{
+	token, err := c.Controller.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{
 		Tenant: tenant,
 		TTL:    time.Hour,
 	})

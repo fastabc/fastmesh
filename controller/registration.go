@@ -3,17 +3,28 @@ package controller
 import (
 	"context"
 
-	"github.com/fastabc/fastmesh/controller/enrollment"
+	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 )
 
 // CreateRegistrationToken issues a registration token (fmreg.*) for nodes that
 // already hold a pre-provisioned mTLS SVID. Applications exposing remote
 // management must authorize callers before invoking it.
-func (c *Controller) CreateRegistrationToken(ctx context.Context, req enrollment.CreateRequest) (enrollment.CreateResponse, error) {
-	return c.enrollment.Create(ctx, req)
+func (c *Controller) CreateRegistrationToken(ctx context.Context, req RegistrationTokenRequest) (IssuedToken, error) {
+	issued, err := c.onboarding.CreateRegistration(ctx, onboarding.RegistrationTokenRequest{
+		Tenant:      req.Tenant,
+		Description: req.Description,
+		Labels:      req.Labels,
+		TTL:         req.TTL,
+		MaxUses:     req.MaxUses,
+		Ephemeral:   req.Ephemeral,
+	})
+	if err != nil {
+		return IssuedToken{}, err
+	}
+	return issuedTokenFromOnboarding(issued), nil
 }
 
 // RevokeRegistrationToken revokes an existing registration token by ID.
 func (c *Controller) RevokeRegistrationToken(ctx context.Context, id string) error {
-	return c.enrollment.Revoke(ctx, id)
+	return c.onboarding.RevokeRegistration(ctx, id)
 }

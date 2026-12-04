@@ -1,4 +1,4 @@
-package enrollment
+package onboarding
 
 import (
 	"context"
@@ -19,7 +19,7 @@ func TestSharedTokenConcurrentJoin64(t *testing.T) {
 	defer cancel()
 	backing := memory.New()
 	m := New(backing)
-	created, err := m.Create(ctx, CreateRequest{Tenant: "default", MaxUses: 64})
+	created, err := m.CreateRegistration(ctx, RegistrationTokenRequest{Tenant: "default", MaxUses: 64})
 	if err != nil {
 		t.Fatal(err)
 	}

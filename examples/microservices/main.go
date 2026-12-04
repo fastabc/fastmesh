@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node"
 	"github.com/fastabc/fastmesh/store/file"
@@ -166,7 +165,7 @@ func runController(ctx context.Context, dir, address string, source fileIdentity
 		return err
 	}
 
-	token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: model.DefaultTenant, TTL: time.Hour})
+	token, err := c.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{Tenant: model.DefaultTenant, TTL: time.Hour})
 	if err != nil {
 		return err
 	}

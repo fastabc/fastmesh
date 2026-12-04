@@ -110,14 +110,3 @@ func belongsToService(obj store.Object, tenant, service string) bool {
 	var record compiler.EndpointRecord
 	return json.Unmarshal(obj.Data, &record) == nil && record.Endpoint.Service == service
 }
-
-func (c *Controller) PutWorkloadGroup(ctx context.Context, group model.WorkloadGroup) error {
-	return putSpec(ctx, c.objects, group.Tenant, model.WorkloadGroupKind, group.Name, group)
-}
-
-func (c *Controller) DeleteWorkloadGroup(ctx context.Context, tenant, name string) error {
-	if !model.ExactName(tenant) || !model.ExactName(name) {
-		return model.ErrInvalid
-	}
-	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.WorkloadGroupKind, Name: name})
-}

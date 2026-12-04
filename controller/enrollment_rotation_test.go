@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	eproto "github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/node"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -70,7 +69,7 @@ func setupManagedEnrollmentServer(t *testing.T) (*controller.Controller, spiffei
 
 func TestRenewEnrollmentRotatesKey(t *testing.T) {
 	c, workloadID, server, roots, ctx := setupManagedEnrollmentServer(t)
-	token, err := c.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+	token, err := c.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
 		Tenant: "acme", NodeName: "edge", WorkloadID: workloadID.String(),
 	})
 	if err != nil {
@@ -134,7 +133,7 @@ func TestRenewEnrollmentRotatesKey(t *testing.T) {
 
 func TestRenewEnrollmentReplayAfterResponseLoss(t *testing.T) {
 	c, workloadID, _, _, ctx := setupManagedEnrollmentServer(t)
-	token, err := c.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+	token, err := c.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
 		Tenant: "acme", NodeName: "edge", WorkloadID: workloadID.String(),
 	})
 	if err != nil {
@@ -192,7 +191,7 @@ func TestRenewEnrollmentReplayAfterResponseLoss(t *testing.T) {
 
 func TestRenewEnrollmentRejectsDisjointBundle(t *testing.T) {
 	c, workloadID, server, roots, ctx := setupManagedEnrollmentServer(t)
-	token, err := c.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+	token, err := c.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
 		Tenant: "acme", NodeName: "edge", WorkloadID: workloadID.String(),
 	})
 	if err != nil {
@@ -251,7 +250,7 @@ func TestRenewEnrollmentRejectsDisjointBundle(t *testing.T) {
 
 func TestRenewEnrollmentRejectsRogueRootAppendedToPriorBundle(t *testing.T) {
 	c, workloadID, server, roots, ctx := setupManagedEnrollmentServer(t)
-	token, err := c.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+	token, err := c.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
 		Tenant: "acme", NodeName: "edge", WorkloadID: workloadID.String(),
 	})
 	if err != nil {

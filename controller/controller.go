@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/controller/discovery"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
+	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/internal/controller/plancache"
 	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
 	"github.com/fastabc/fastmesh/model"
@@ -67,7 +67,7 @@ type Controller struct {
 	elector           *election.Elector
 	ownsElection      bool
 	sessionauth       *sessionauth.Authenticator
-	enrollment        *enrollment.Manager
+	onboarding        *onboarding.Manager
 	endpoints         *endpoint.Manager
 	index             *index.Index
 	plans             plancache.Cache
@@ -148,7 +148,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 		CellLabelKey:    cfg.CellLabelKey,
 		ContactInterval: min(time.Second, cfg.EphemeralTTL/3),
 	}
-	c.enrollment = enrollment.New(c.objects)
+	c.onboarding = onboarding.New(c.objects)
 	c.endpoints = &endpoint.Manager{
 		Objects: c.objects,
 		TTL:     cfg.EndpointTTL,

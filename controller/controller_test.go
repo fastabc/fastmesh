@@ -20,7 +20,6 @@ import (
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller/discovery"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
@@ -240,7 +239,7 @@ func TestBootstrapReadsDynamicControllerAddresses(t *testing.T) {
 	c.cfg.ControllerAddrs = []string{lis.Addr().String()}
 	c.addressesMu.Unlock()
 
-	tok, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+	tok, err := c.CreateRegistrationToken(ctx, RegistrationTokenRequest{Tenant: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +398,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "acme"})
+	token, err := c.CreateRegistrationToken(ctx, RegistrationTokenRequest{Tenant: "acme"})
 	if err != nil {
 		t.Fatal(err)
 	}

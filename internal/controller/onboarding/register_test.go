@@ -1,4 +1,4 @@
-package enrollment
+package onboarding
 
 import (
 	"context"
@@ -71,7 +71,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 			fault := &registrationFault{ObjectStore: objects}
 			m := New(fault)
 			ctx := context.Background()
-			token, err := m.Create(ctx, CreateRequest{Tenant: "acme", MaxUses: 1})
+			token, err := m.CreateRegistration(ctx, RegistrationTokenRequest{Tenant: "acme", MaxUses: 1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,7 +112,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 			if _, err := m.Register(ctx, token.Raw, "spiffe://test/other", id, build); !errors.Is(err, ErrExhaustedToken) {
 				t.Fatalf("cross workload replay: %v", err)
 			}
-			if err := m.Revoke(ctx, tok.ID); err != nil {
+			if err := m.RevokeRegistration(ctx, tok.ID); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := m.Register(ctx, token.Raw, workload, id, build); !errors.Is(err, ErrRevokedToken) {
@@ -125,7 +125,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 func TestRegistrationConcurrentReplays(t *testing.T) {
 	m := New(memory.New())
 	ctx := context.Background()
-	token, err := m.Create(ctx, CreateRequest{MaxUses: 1})
+	token, err := m.CreateRegistration(ctx, RegistrationTokenRequest{MaxUses: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestRegistrationDistinctAttemptsCannotExceedTokenUses(t *testing.T) {
 	objects := memory.New()
 	m := New(objects)
 	ctx := context.Background()
-	token, err := m.Create(ctx, CreateRequest{MaxUses: 1})
+	token, err := m.CreateRegistration(ctx, RegistrationTokenRequest{MaxUses: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestRegistrationReplayFailsClosed(t *testing.T) {
 			now := time.Now()
 			objects := memory.New()
 			m := New(objects, WithClock(func() time.Time { return now }))
-			token, err := m.Create(ctx, CreateRequest{TTL: time.Minute, MaxUses: 1})
+			token, err := m.CreateRegistration(ctx, RegistrationTokenRequest{TTL: time.Minute, MaxUses: 1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -237,7 +237,7 @@ func TestRegistrationRejectsLostFence(t *testing.T) {
 			}
 			fenced := store.Fenced(objects, leases, "leader", "old", first.Token)
 			m := New(fenced)
-			token, err := m.Create(ctx, CreateRequest{MaxUses: 1})
+			token, err := m.CreateRegistration(ctx, RegistrationTokenRequest{MaxUses: 1})
 			if err != nil {
 				t.Fatal(err)
 			}

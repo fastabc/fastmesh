@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"google.golang.org/grpc/codes"
@@ -34,10 +34,10 @@ func TestFromError(t *testing.T) {
 		{"deadline", context.DeadlineExceeded, codes.DeadlineExceeded},
 		{"model_denied", model.ErrDenied, codes.PermissionDenied},
 		{"endpoint_denied", endpoint.ErrDenied, codes.PermissionDenied},
-		{"invalid_token", enrollment.ErrInvalidToken, codes.PermissionDenied},
-		{"revoked_token", enrollment.ErrRevokedToken, codes.PermissionDenied},
-		{"expired_token", enrollment.ErrExpiredToken, codes.PermissionDenied},
-		{"exhausted_token", enrollment.ErrExhaustedToken, codes.PermissionDenied},
+		{"invalid_token", onboarding.ErrInvalidToken, codes.PermissionDenied},
+		{"revoked_token", onboarding.ErrRevokedToken, codes.PermissionDenied},
+		{"expired_token", onboarding.ErrExpiredToken, codes.PermissionDenied},
+		{"exhausted_token", onboarding.ErrExhaustedToken, codes.PermissionDenied},
 		{"stale_generation", endpoint.ErrGeneration, codes.FailedPrecondition},
 		{"invalid", model.ErrInvalid, codes.InvalidArgument},
 		{"not_found", store.ErrNotFound, codes.NotFound},
@@ -63,7 +63,7 @@ func TestFromStoreErrorAndEnrollmentHTTPStatus(t *testing.T) {
 	if got := EnrollmentHTTPStatus(model.ErrInvalid); got != http.StatusBadRequest {
 		t.Fatalf("EnrollmentHTTPStatus(ErrInvalid) = %d", got)
 	}
-	if got := EnrollmentHTTPStatus(enrollment.ErrExpiredToken); got != http.StatusForbidden {
+	if got := EnrollmentHTTPStatus(onboarding.ErrExpiredToken); got != http.StatusForbidden {
 		t.Fatalf("EnrollmentHTTPStatus(ErrExpiredToken) = %d", got)
 	}
 	if got := EnrollmentHTTPStatus(errors.New("transient")); got != http.StatusServiceUnavailable {

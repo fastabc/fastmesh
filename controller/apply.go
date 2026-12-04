@@ -18,12 +18,12 @@ import (
 
 // MeshSpec is a declarative, service-centric topology specification for one tenant.
 // Calling Controller.Apply idempotently reconciles services, bind grants,
-// service access rules, and workload groups for the target tenant and prunes
+// service access rules, and principal groups for the target tenant and prunes
 // objects of those kinds omitted from the spec.
 type MeshSpec struct {
-	Tenant   string                `json:"tenant,omitempty" yaml:"tenant,omitempty"`
-	Groups   []model.WorkloadGroup `json:"groups,omitempty" yaml:"groups,omitempty"`
-	Services []ServiceSpec         `json:"services,omitempty" yaml:"services,omitempty"`
+	Tenant   string                 `json:"tenant,omitempty" yaml:"tenant,omitempty"`
+	Groups   []model.PrincipalGroup `json:"groups,omitempty" yaml:"groups,omitempty"`
+	Services []ServiceSpec          `json:"services,omitempty" yaml:"services,omitempty"`
 }
 
 // ServiceSpec declares a service, its bind providers (compiled to model.BindPolicy),
@@ -37,7 +37,7 @@ type ServiceSpec struct {
 	Allow          []AllowRule         `json:"allow,omitempty" yaml:"allow,omitempty"`
 }
 
-// AllowRule grants a workload SPIFFE ID or workload group access to a service.
+// AllowRule grants a workload SPIFFE ID or principal group access to a service.
 type AllowRule struct {
 	Name       string   `json:"name,omitempty" yaml:"name,omitempty"`
 	From       string   `json:"from,omitempty" yaml:"from,omitempty"`
@@ -64,7 +64,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		return model.ErrInvalid
 	}
 
-	desiredGroups := make(map[string]model.WorkloadGroup, len(spec.Groups))
+	desiredGroups := make(map[string]model.PrincipalGroup, len(spec.Groups))
 	for _, g := range spec.Groups {
 		if g.Tenant == "" {
 			g.Tenant = tenant
@@ -198,7 +198,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 }
 
 func validateReferences(
-	groups map[string]model.WorkloadGroup,
+	groups map[string]model.PrincipalGroup,
 	services map[string]model.Service,
 	grants map[string]model.BindPolicy,
 	access map[string]model.AuthorizationPolicy,
@@ -230,18 +230,18 @@ func validateReferences(
 
 func marshalDesiredCatalog(
 	tenant string,
-	groups map[string]model.WorkloadGroup,
+	groups map[string]model.PrincipalGroup,
 	services map[string]model.Service,
 	grants map[string]model.BindPolicy,
 	access map[string]model.AuthorizationPolicy,
 ) (map[store.ObjectKey][]byte, error) {
 	out := make(map[store.ObjectKey][]byte, len(groups)+len(services)+len(grants)+len(access))
 	for name, g := range groups {
-		data, err := json.Marshal(storedSpec[model.WorkloadGroup]{Spec: g})
+		data, err := json.Marshal(storedSpec[model.PrincipalGroup]{Spec: g})
 		if err != nil {
 			return nil, err
 		}
-		out[store.ObjectKey{Tenant: tenant, Kind: model.WorkloadGroupKind, Name: name}] = data
+		out[store.ObjectKey{Tenant: tenant, Kind: model.PrincipalGroupKind, Name: name}] = data
 	}
 	for name, svc := range services {
 		data, err := json.Marshal(storedSpec[model.Service]{Spec: svc})
@@ -270,7 +270,7 @@ func marshalDesiredCatalog(
 func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenant string, desired map[store.ObjectKey][]byte) error {
 	ranges := compiler.Ranges(tenant)
 	managedKinds := []string{
-		model.WorkloadGroupKind,
+		model.PrincipalGroupKind,
 		model.ServiceKind,
 		model.BindPolicyKind,
 		model.AuthorizationPolicyKind,

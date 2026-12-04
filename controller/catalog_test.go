@@ -136,8 +136,8 @@ func TestDeleteServiceAndAdminDeletesRejectInvalidInputWithoutSideEffects(t *tes
 		if err := c.DeleteAuthorizationPolicy(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
 			t.Fatalf("DeleteAuthorizationPolicy(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
 		}
-		if err := c.DeleteWorkloadGroup(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
-			t.Fatalf("DeleteWorkloadGroup(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
+		if err := c.DeletePrincipalGroup(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("DeletePrincipalGroup(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
 		}
 	}
 

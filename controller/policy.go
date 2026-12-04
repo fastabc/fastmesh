@@ -28,3 +28,14 @@ func (c *Controller) DeleteAuthorizationPolicy(ctx context.Context, tenant, name
 	}
 	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.AuthorizationPolicyKind, Name: name})
 }
+
+func (c *Controller) PutPrincipalGroup(ctx context.Context, group model.PrincipalGroup) error {
+	return putSpec(ctx, c.objects, group.Tenant, model.PrincipalGroupKind, group.Name, group)
+}
+
+func (c *Controller) DeletePrincipalGroup(ctx context.Context, tenant, name string) error {
+	if !model.ExactName(tenant) || !model.ExactName(name) {
+		return model.ErrInvalid
+	}
+	return c.objects.DeleteObject(ctx, store.ObjectKey{Tenant: tenant, Kind: model.PrincipalGroupKind, Name: name})
+}

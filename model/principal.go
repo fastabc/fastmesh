@@ -8,7 +8,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-const WorkloadGroupKind = "mesh.WorkloadGroup"
+const PrincipalGroupKind = "mesh.PrincipalGroup"
 
 // Principal is exactly one authenticated SPIFFE ID or an administrator-owned group.
 type Principal struct {
@@ -35,13 +35,15 @@ func (p Principal) String() string {
 	return p.ID.String()
 }
 
-type WorkloadGroup struct {
+// PrincipalGroup is an administrator-owned named set of SPIFFE workload IDs
+// referenced by BindPolicy and AuthorizationPolicy rules.
+type PrincipalGroup struct {
 	Tenant  string        `json:"tenant"`
 	Name    string        `json:"name"`
 	Members []spiffeid.ID `json:"members"`
 }
 
-func (g WorkloadGroup) Validate() error {
+func (g PrincipalGroup) Validate() error {
 	if !ExactName(g.Tenant) || !ExactName(g.Name) {
 		return ErrInvalid
 	}

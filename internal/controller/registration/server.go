@@ -9,8 +9,8 @@ import (
 	"time"
 
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
+	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -21,7 +21,7 @@ import (
 
 type Server struct {
 	registrationv1.UnimplementedRegistrationServiceServer
-	Tokens              *enrollment.Manager
+	Tokens              *onboarding.Manager
 	DevInsecure         bool
 	Cell, TrustDomain   string
 	CellLabelKey        string
@@ -61,7 +61,7 @@ func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterN
 	if label == "" {
 		label = model.CellLabel
 	}
-	node, err := s.Tokens.Register(ctx, req.GetRegistrationToken(), peerID.String(), req.GetRequestId(), func(tok enrollment.Token) (model.Node, error) {
+	node, err := s.Tokens.Register(ctx, req.GetRegistrationToken(), peerID.String(), req.GetRequestId(), func(tok onboarding.Token) (model.Node, error) {
 		if expectedTenant != "" && expectedTenant != tok.Tenant {
 			return model.Node{}, status.Error(codes.PermissionDenied, "tenant does not match registration token")
 		}

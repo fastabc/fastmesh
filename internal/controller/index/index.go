@@ -71,7 +71,7 @@ func (b *BindOwners) CanBind(service string, workload spiffeid.ID) bool {
 	return b.grouped.matches(service, workload)
 }
 
-func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[string]model.WorkloadGroup) *BindOwners {
+func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[string]model.PrincipalGroup) *BindOwners {
 	if len(grants) == 0 {
 		return &BindOwners{}
 	}
@@ -135,7 +135,7 @@ func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[str
 // TenantView is an immutable per-tenant snapshot of the control-plane index.
 // Revision tracks the store revision watermark (including lease-only renewals),
 // while TopologyEpoch advances only when services, grants, access rules,
-// workload groups, or endpoint membership/serving state change.
+// principal groups, or endpoint membership/serving state change.
 type TenantView struct {
 	Revision      int64
 	TopologyEpoch uint64
@@ -145,7 +145,7 @@ type TenantView struct {
 	// EndpointDeadline for current lease expirations and never use View() for CAS.
 	objects    map[store.ObjectKey]store.Object
 	grants     map[store.ObjectKey]model.BindPolicy
-	groups     map[string]model.WorkloadGroup
+	groups     map[string]model.PrincipalGroup
 	bindOwners *BindOwners
 	deadlines  deadlineShards
 	cat        *sharedCatalog
@@ -708,10 +708,10 @@ func (i *Index) consume(ctx context.Context, batches <-chan store.RevisionBatch)
 }
 
 func (s *TenantView) loadGroups() {
-	s.groups = map[string]model.WorkloadGroup{}
+	s.groups = map[string]model.PrincipalGroup{}
 	for _, obj := range s.objects {
-		if obj.Key.Kind == model.WorkloadGroupKind {
-			if g, err := compiler.DecodeWorkloadGroup(obj); err == nil {
+		if obj.Key.Kind == model.PrincipalGroupKind {
+			if g, err := compiler.DecodePrincipalGroup(obj); err == nil {
 				s.groups[g.Name] = g
 			}
 		}
@@ -720,7 +720,7 @@ func (s *TenantView) loadGroups() {
 
 func groupChanged(events []store.Event, tenant string) bool {
 	for _, e := range events {
-		if e.Object.Key.Tenant == tenant && e.Object.Key.Kind == model.WorkloadGroupKind {
+		if e.Object.Key.Tenant == tenant && e.Object.Key.Kind == model.PrincipalGroupKind {
 			return true
 		}
 	}

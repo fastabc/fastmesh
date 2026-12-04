@@ -52,7 +52,7 @@ func TestApplyDeclarativeReconcileAndPrune(t *testing.T) {
 	billingID := "spiffe://test/workload/billing"
 
 	spec1 := MeshSpec{
-		Groups: []model.WorkloadGroup{
+		Groups: []model.PrincipalGroup{
 			{Name: "callers", Members: []spiffeid.ID{spiffeid.RequireFromString(ordersID)}},
 		},
 		Services: []ServiceSpec{
@@ -123,7 +123,7 @@ func TestApplyDeclarativeReconcileAndPrune(t *testing.T) {
 	svcs, _ = backing.ListObjects(ctx, model.DefaultTenant, model.ServiceKind)
 	grants, _ := backing.ListObjects(ctx, model.DefaultTenant, model.BindPolicyKind)
 	access, _ := backing.ListObjects(ctx, model.DefaultTenant, model.AuthorizationPolicyKind)
-	groups, _ := backing.ListObjects(ctx, model.DefaultTenant, model.WorkloadGroupKind)
+	groups, _ := backing.ListObjects(ctx, model.DefaultTenant, model.PrincipalGroupKind)
 	if len(svcs) != 1 || len(grants) != 1 || len(access) != 1 || len(groups) != 0 {
 		t.Fatalf("after prune: svcs=%d grants=%d access=%d groups=%d, want 1/1/1/0", len(svcs), len(grants), len(access), len(groups))
 	}
@@ -231,7 +231,7 @@ func TestApplySupportsProviderGroupsAndGroupPrefix(t *testing.T) {
 	caller := spiffeid.RequireFromString("spiffe://test/workload/orders")
 
 	if err := c.Apply(ctx, MeshSpec{
-		Groups: []model.WorkloadGroup{
+		Groups: []model.PrincipalGroup{
 			{Name: "pay-backends", Members: []spiffeid.ID{provider1}},
 			{Name: "pay-canary", Members: []spiffeid.ID{provider2}},
 		},

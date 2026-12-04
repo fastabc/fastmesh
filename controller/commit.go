@@ -37,7 +37,7 @@ func orderBySafety(changes []store.ObjectChange) [][]store.ObjectChange {
 		switch {
 		case ch.Delete && (kind == model.AuthorizationPolicyKind || kind == model.BindPolicyKind):
 			revoke = append(revoke, ch)
-		case !ch.Delete && (kind == model.WorkloadGroupKind || kind == model.ServiceKind):
+		case !ch.Delete && (kind == model.PrincipalGroupKind || kind == model.ServiceKind):
 			base = append(base, ch)
 		case !ch.Delete:
 			grant = append(grant, ch)

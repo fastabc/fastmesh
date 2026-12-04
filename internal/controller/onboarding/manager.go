@@ -1,4 +1,4 @@
-package enrollment
+package onboarding
 
 import (
 	"context"
@@ -34,10 +34,10 @@ func tokenKindAndPrefix(managed bool) (kind, prefix string) {
 }
 
 var (
-	ErrInvalidToken   = errors.New("enrollment: invalid token")
-	ErrRevokedToken   = errors.New("enrollment: revoked token")
-	ErrExhaustedToken = errors.New("enrollment: exhausted token")
-	ErrExpiredToken   = errors.New("enrollment: expired token")
+	ErrInvalidToken   = errors.New("onboarding: invalid token")
+	ErrRevokedToken   = errors.New("onboarding: revoked token")
+	ErrExhaustedToken = errors.New("onboarding: exhausted token")
+	ErrExpiredToken   = errors.New("onboarding: expired token")
 )
 
 // Manager persists token metadata and validates presented tokens.
@@ -122,8 +122,8 @@ type storedToken struct {
 	Managed    *ManagedIdentity `json:"managed,omitempty"`
 }
 
-// CreateRequest describes one token creation.
-type CreateRequest struct {
+// RegistrationTokenRequest describes one registration token creation.
+type RegistrationTokenRequest struct {
 	Tenant      string
 	Description string
 	Labels      map[string]string
@@ -132,26 +132,26 @@ type CreateRequest struct {
 	Ephemeral   bool
 }
 
-// CreateResponse returns metadata and the one-time raw token.
-type CreateResponse struct {
+// IssuedToken returns token metadata and the one-time raw token.
+type IssuedToken struct {
 	Token Token
 	Raw   string
 }
 
-// Create creates and stores a new join token.
-func (m *Manager) Create(ctx context.Context, req CreateRequest) (CreateResponse, error) {
+// CreateRegistration creates and stores a new registration token (fmreg.*).
+func (m *Manager) CreateRegistration(ctx context.Context, req RegistrationTokenRequest) (IssuedToken, error) {
 	return m.create(ctx, req, nil)
 }
 
-func (m *Manager) create(ctx context.Context, req CreateRequest, managed *ManagedIdentity) (CreateResponse, error) {
+func (m *Manager) create(ctx context.Context, req RegistrationTokenRequest, managed *ManagedIdentity) (IssuedToken, error) {
 	now := m.clock().UTC()
 	id, err := randomPart(m.rand, 16)
 	if err != nil {
-		return CreateResponse{}, err
+		return IssuedToken{}, err
 	}
 	secret, err := randomPart(m.rand, 32)
 	if err != nil {
-		return CreateResponse{}, err
+		return IssuedToken{}, err
 	}
 	t := Token{
 		ID:      id,
@@ -175,7 +175,7 @@ func (m *Manager) create(ctx context.Context, req CreateRequest, managed *Manage
 	stored := storedToken{Token: t, SecretHash: hashSecret(secretInput), Managed: managed}
 	data, err := json.Marshal(stored)
 	if err != nil {
-		return CreateResponse{}, err
+		return IssuedToken{}, err
 	}
 	if _, err := m.objects.PutObject(ctx, store.Object{
 		Key: store.ObjectKey{
@@ -185,10 +185,10 @@ func (m *Manager) create(ctx context.Context, req CreateRequest, managed *Manage
 		},
 		Data: data,
 	}); err != nil {
-		return CreateResponse{}, err
+		return IssuedToken{}, err
 	}
 	m.notePossibleExpiry(t.ExpiresAt)
-	return CreateResponse{Token: t, Raw: prefix + "." + id + "." + secret}, nil
+	return IssuedToken{Token: t, Raw: prefix + "." + id + "." + secret}, nil
 }
 
 // Get returns token metadata by ID.
@@ -227,12 +227,13 @@ func (m *Manager) List(ctx context.Context) ([]Token, error) {
 	return out, nil
 }
 
-func (m *Manager) Revoke(ctx context.Context, id string) error {
+// RevokeRegistration revokes an existing registration token by ID.
+func (m *Manager) RevokeRegistration(ctx context.Context, id string) error {
 	return m.revoke(ctx, id, false)
 }
 
-// RevokeManaged revokes the token only if it was issued for managed enrollment.
-func (m *Manager) RevokeManaged(ctx context.Context, id string) error {
+// RevokeEnrollment revokes the token only if it was issued for managed enrollment.
+func (m *Manager) RevokeEnrollment(ctx context.Context, id string) error {
 	return m.revoke(ctx, id, true)
 }
 

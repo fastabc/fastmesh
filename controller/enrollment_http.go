@@ -10,17 +10,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/fastabc/fastmesh/internal/storekeys"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
+	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	eproto "github.com/fastabc/fastmesh/internal/protocol/enrollment"
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -71,27 +71,38 @@ func validateEnrollmentConfig(cfg Config) error {
 	return nil
 }
 
-// CreateEnrollmentToken issues a short-lived, single-use managed join token.
+// CreateEnrollmentToken issues a short-lived, single-use enrollment token (fmenroll.*).
 // Embedding applications must authorize the requested workload ID and tenant.
-func (c *Controller) CreateEnrollmentToken(ctx context.Context, req enrollment.ManagedTokenRequest) (enrollment.CreateResponse, error) {
+func (c *Controller) CreateEnrollmentToken(ctx context.Context, req EnrollmentTokenRequest) (IssuedToken, error) {
 	if c.cfg.enrollment == nil {
-		return enrollment.CreateResponse{}, errors.New("controller: managed enrollment is disabled")
+		return IssuedToken{}, errors.New("controller: managed enrollment is disabled")
 	}
 	if err := c.requireLeader(); err != nil {
-		return enrollment.CreateResponse{}, err
+		return IssuedToken{}, err
 	}
 	svid, ids, err := c.enrollmentIdentity(ctx)
 	if err != nil {
-		return enrollment.CreateResponse{}, err
+		return IssuedToken{}, err
 	}
 	if _, err := enrollmentWorkload(req.WorkloadID, svid, ids); err != nil {
-		return enrollment.CreateResponse{}, err
+		return IssuedToken{}, err
 	}
-	return c.enrollment.CreateManaged(ctx, req, c.cfg.Cell)
+	issued, err := c.onboarding.CreateEnrollment(ctx, onboarding.EnrollmentTokenRequest{
+		Tenant:      req.Tenant,
+		NodeName:    req.NodeName,
+		WorkloadID:  req.WorkloadID,
+		Description: req.Description,
+		TTL:         req.TTL,
+		Ephemeral:   req.Ephemeral,
+	}, c.cfg.Cell)
+	if err != nil {
+		return IssuedToken{}, err
+	}
+	return issuedTokenFromOnboarding(issued), nil
 }
 
 // RevokeEnrollmentToken invalidates a token and prevents retrieval of a prior
-// join response. Use RevokeNode to remove an already enrolled workload.
+// enrollment response. Use RevokeNode to remove an already enrolled workload.
 func (c *Controller) RevokeEnrollmentToken(ctx context.Context, id string) error {
 	if c.cfg.enrollment == nil {
 		return errors.New("controller: managed enrollment is disabled")
@@ -99,7 +110,7 @@ func (c *Controller) RevokeEnrollmentToken(ctx context.Context, id string) error
 	if err := c.requireLeader(); err != nil {
 		return err
 	}
-	return c.enrollment.RevokeManaged(ctx, id)
+	return c.onboarding.RevokeEnrollment(ctx, id)
 }
 
 func (c *Controller) enrollmentIdentity(ctx context.Context) (spiffe.SVID, []string, error) {
@@ -224,7 +235,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) registerEnrollment(ctx context.Context, req eproto.Request, csr *x509.CertificateRequest,
 	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error),
 ) (model.Node, [][]byte, error) {
-	return c.enrollment.RegisterManaged(ctx, req.Token, c.cfg.Cell, csr, func(tok enrollment.Token, identity enrollment.ManagedIdentity) (model.Node, error) {
+	return c.onboarding.Enroll(ctx, req.Token, c.cfg.Cell, csr, func(tok onboarding.Token, identity onboarding.ManagedIdentity) (model.Node, error) {
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return model.Node{}, err

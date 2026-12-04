@@ -1,4 +1,4 @@
-package enrollment
+package onboarding
 
 import (
 	"context"
@@ -15,37 +15,37 @@ import (
 )
 
 const (
-	KindRegistration       = "NodeRegistration"
-	defaultRegistrationTTL = 24 * time.Hour
+	KindOnboardingResult       = "OnboardingResult"
+	defaultOnboardingResultTTL = 24 * time.Hour
 )
 
-// Register consumes a token and creates the complete Node in one transaction.
-// build is trusted controller code and may be called again after a CAS conflict.
-// A 32-hex-character request ID binds retries to the token and authenticated
-// workload. Replays require a still-valid token and an existing, active Node;
-// they never recreate deleted Nodes or change registration metadata.
+// Register consumes a registration token and creates the complete Node in one
+// transaction. build is trusted controller code and may be called again after a
+// CAS conflict. A 32-hex-character request ID binds retries to the token and
+// authenticated workload. Replays require a still-valid token and an existing,
+// active Node; they never recreate deleted Nodes or change registration metadata.
 func (m *Manager) Register(ctx context.Context, raw, workload, requestID string, build func(Token) (model.Node, error)) (model.Node, error) {
-	node, _, err := m.register(ctx, raw, workload, requestID, nil, func(tok storedToken) (model.Node, error) {
+	node, _, err := m.commit(ctx, raw, workload, requestID, nil, func(tok storedToken) (model.Node, error) {
 		return build(tok.Token)
 	})
 	return node, err
 }
 
-type registrationRecord struct {
+type onboardingRecord struct {
 	NodeID    string    `json:"node_id"`
 	Chain     [][]byte  `json:"chain,omitempty"`
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 
-func decodeRegistrationRecord(data []byte) (registrationRecord, error) {
-	var rec registrationRecord
+func decodeOnboardingRecord(data []byte) (onboardingRecord, error) {
+	var rec onboardingRecord
 	if err := json.Unmarshal(data, &rec); err == nil && rec.NodeID != "" {
 		return rec, nil
 	}
-	return registrationRecord{}, errors.New("enrollment: invalid registration record")
+	return onboardingRecord{}, errors.New("onboarding: invalid onboarding record")
 }
 
-func (m *Manager) register(ctx context.Context, raw, workload, requestID string, managed *managedRegistration, build func(storedToken) (model.Node, error)) (model.Node, [][]byte, error) {
+func (m *Manager) commit(ctx context.Context, raw, workload, requestID string, managed *managedEnrollment, build func(storedToken) (model.Node, error)) (model.Node, [][]byte, error) {
 	kind, prefix := tokenKindAndPrefix(managed != nil)
 	id, secret, err := parseRawWithPrefix(raw, prefix)
 	if err != nil {
@@ -92,10 +92,10 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		}
 		binding, _ := json.Marshal([]string{id, workload, requestID})
 		sum := sha256.Sum256(binding)
-		resultKey := store.ObjectKey{Tenant: model.SystemTenant, Kind: KindRegistration, Name: hex.EncodeToString(sum[:])}
+		resultKey := store.ObjectKey{Tenant: model.SystemTenant, Kind: KindOnboardingResult, Name: hex.EncodeToString(sum[:])}
 		result, err := m.objects.GetObject(ctx, resultKey)
 		if err == nil {
-			committed, err := decodeRegistrationRecord(result.Data)
+			committed, err := decodeOnboardingRecord(result.Data)
 			if err != nil {
 				return model.Node{}, nil, err
 			}
@@ -140,9 +140,9 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		}
 		expiresAt := tok.ExpiresAt
 		if expiresAt.IsZero() {
-			expiresAt = m.clock().UTC().Add(defaultRegistrationTTL)
+			expiresAt = m.clock().UTC().Add(defaultOnboardingResultTTL)
 		}
-		rec := registrationRecord{NodeID: node.ID, ExpiresAt: expiresAt}
+		rec := onboardingRecord{NodeID: node.ID, ExpiresAt: expiresAt}
 		if managed != nil {
 			if issuedFor != workload {
 				chain, err = managed.issue(ctx, workload, managed.key)
@@ -180,8 +180,9 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 	return model.Node{}, nil, store.ErrConflict
 }
 
-// PruneExpired removes expired JoinToken and NodeRegistration records at most
-// once per PruneInterval (or sooner when a newly created record expires).
+// PruneExpired removes expired RegistrationToken, EnrollmentToken, and
+// OnboardingResult records at most once per PruneInterval (or sooner when a
+// newly created record expires).
 func (m *Manager) PruneExpired(ctx context.Context) error {
 	now := m.clock().UTC()
 	m.pruneMu.Lock()
@@ -225,15 +226,15 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 			}
 		}
 	}
-	regs, err := m.objects.ListObjects(ctx, model.SystemTenant, KindRegistration)
+	results, err := m.objects.ListObjects(ctx, model.SystemTenant, KindOnboardingResult)
 	if err != nil {
 		return err
 	}
-	for _, obj := range regs {
+	for _, obj := range results {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rec, err := decodeRegistrationRecord(obj.Data)
+		rec, err := decodeOnboardingRecord(obj.Data)
 		if err != nil || rec.ExpiresAt.IsZero() {
 			continue
 		}

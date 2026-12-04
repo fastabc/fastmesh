@@ -292,7 +292,7 @@ func TestGroupAndExactRulesCompileEquivalent(t *testing.T) {
 	exact := capture(publisher)
 	exactOut := capture(consumer)
 	for name, id := range map[string]spiffeid.ID{"callers": consumer.WorkloadID, "owners": publisher.WorkloadID} {
-		put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.WorkloadGroupKind, Name: name}, map[string]any{"spec": model.WorkloadGroup{Tenant: "acme", Name: name, Members: []spiffeid.ID{id}}})
+		put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.PrincipalGroupKind, Name: name}, map[string]any{"spec": model.PrincipalGroup{Tenant: "acme", Name: name, Members: []spiffeid.ID{id}}})
 	}
 	access.Source = model.Principal{Group: "callers"}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.AuthorizationPolicyKind, Name: "orders"}, map[string]any{"spec": access})
@@ -306,7 +306,7 @@ func TestGroupAndExactRulesCompileEquivalent(t *testing.T) {
 		t.Fatalf("group projection differs: %+v %+v", exact, grouped)
 	}
 	// Group removal must remove both bind admission and inbound permission.
-	if err := s.DeleteObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.WorkloadGroupKind, Name: "owners"}); err != nil {
+	if err := s.DeleteObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.PrincipalGroupKind, Name: "owners"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(capture(publisher).Inbound) != 0 {

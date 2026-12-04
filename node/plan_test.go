@@ -22,7 +22,6 @@ import (
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
@@ -269,7 +268,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				case <-time.After(time.Millisecond):
 				}
 			}
-			token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+			token, err := c.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{Tenant: "default"})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
-	"github.com/fastabc/fastmesh/controller/enrollment"
+	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store/memory"
 	"google.golang.org/grpc/codes"
@@ -15,8 +15,8 @@ import (
 func TestRegistrationChecksTenantBeforeConsumingToken(t *testing.T) {
 	ctx := context.Background()
 	objects := memory.New()
-	tokens := enrollment.New(objects)
-	token, err := tokens.Create(ctx, enrollment.CreateRequest{Tenant: "acme", MaxUses: 1})
+	tokens := onboarding.New(objects)
+	token, err := tokens.CreateRegistration(ctx, onboarding.RegistrationTokenRequest{Tenant: "acme", MaxUses: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +49,8 @@ func TestRegistrationChecksTenantBeforeConsumingToken(t *testing.T) {
 
 func TestRegistrationRetryPreservesControllerCell(t *testing.T) {
 	ctx := context.Background()
-	tokens := enrollment.New(memory.New())
-	token, err := tokens.Create(ctx, enrollment.CreateRequest{MaxUses: 1})
+	tokens := onboarding.New(memory.New())
+	token, err := tokens.CreateRegistration(ctx, onboarding.RegistrationTokenRequest{MaxUses: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

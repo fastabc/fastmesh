@@ -1,7 +1,7 @@
 // managed-enrollment demonstrates zero-preprovisioned node onboarding and full
 // credential lifecycle using only fastmesh's public APIs:
 //   - spiffe.X509Issuer + controller.WithEnrollment + EnrollmentHandler (HTTPS)
-//   - CreateEnrollmentToken + node.Join (CSR signing & local key generation)
+//   - CreateEnrollmentToken + node.Enroll (CSR signing & local key generation)
 //   - Offline reload via node.Enroll(StateDir-only)
 //   - Certificate rotation via node.RenewEnrollment (no token required)
 //   - Real-time revocation via RevokeNode + policy update draining live traffic
@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node"
@@ -142,8 +141,8 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// 5. Mint single-use managed enrollment tokens and enroll both nodes via node.Join.
-	echoToken, err := ctrl.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+	// 5. Mint single-use managed enrollment tokens and enroll both nodes via node.Enroll.
+	echoToken, err := ctrl.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
 		Tenant:     model.DefaultTenant,
 		NodeName:   "echo-1",
 		WorkloadID: echoID.String(),
@@ -151,7 +150,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	workerToken, err := ctrl.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+	workerToken, err := ctrl.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
 		Tenant:     model.DefaultTenant,
 		NodeName:   "worker-1",
 		WorkloadID: workerID.String(),

@@ -24,7 +24,6 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	eproto "github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/model"
@@ -126,8 +125,8 @@ func testManagedEnrollment(t *testing.T, backing interface {
 	opts := node.EnrollmentOptions{URL: server.URL, StateDir: t.TempDir(), ServerRoots: roots,
 		Labels: map[string]string{"platform": "vm"}, Capabilities: []string{"application/v1"}}
 
-	request := enrollment.ManagedTokenRequest{Tenant: "acme", NodeName: "edge", WorkloadID: workloadID.String()}
-	if _, err := c.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{NodeName: "edge", WorkloadID: controlID.String()}); err == nil {
+	request := controller.EnrollmentTokenRequest{Tenant: "acme", NodeName: "edge", WorkloadID: workloadID.String()}
+	if _, err := c.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{NodeName: "edge", WorkloadID: controlID.String()}); err == nil {
 		t.Fatal("issued token for Controller identity")
 	}
 	token, err := c.CreateEnrollmentToken(ctx, request)

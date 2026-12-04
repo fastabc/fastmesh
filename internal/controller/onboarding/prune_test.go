@@ -1,4 +1,4 @@
-package enrollment
+package onboarding
 
 import (
 	"context"
@@ -27,7 +27,7 @@ func TestPruneExpiredThrottlesRangeScans(t *testing.T) {
 	m := New(backing, WithClock(func() time.Time { return now }), WithPruneInterval(time.Minute))
 	ctx := context.Background()
 
-	// 60 consecutive PruneExpired calls within one PruneInterval should trigger only 1 scan (3 ListObjects: RegistrationToken + EnrollmentToken + NodeRegistration).
+	// 60 consecutive PruneExpired calls within one PruneInterval should trigger only 1 scan (3 ListObjects: RegistrationToken + EnrollmentToken + OnboardingResult).
 	for range 60 {
 		if err := m.PruneExpired(ctx); err != nil {
 			t.Fatalf("PruneExpired: %v", err)
@@ -38,7 +38,7 @@ func TestPruneExpiredThrottlesRangeScans(t *testing.T) {
 	}
 
 	// Creating a short-TTL token pulls nextPrune forward so it is pruned promptly after expiry.
-	created, err := m.Create(ctx, CreateRequest{Tenant: "default", TTL: 5 * time.Second})
+	created, err := m.CreateRegistration(ctx, RegistrationTokenRequest{Tenant: "default", TTL: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

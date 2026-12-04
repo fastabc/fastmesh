@@ -27,7 +27,7 @@ type EndpointRecord struct {
 }
 
 func Ranges(tenant string) []store.Range {
-	return []store.Range{{Tenant: tenant, Kind: model.ServiceKind}, {Tenant: tenant, Kind: model.BindPolicyKind}, {Tenant: tenant, Kind: model.AuthorizationPolicyKind}, {Tenant: tenant, Kind: model.EndpointKind}, {Tenant: tenant, Kind: model.WorkloadGroupKind}}
+	return []store.Range{{Tenant: tenant, Kind: model.ServiceKind}, {Tenant: tenant, Kind: model.BindPolicyKind}, {Tenant: tenant, Kind: model.AuthorizationPolicyKind}, {Tenant: tenant, Kind: model.EndpointKind}, {Tenant: tenant, Kind: model.PrincipalGroupKind}}
 }
 
 type CompiledService struct {
@@ -39,7 +39,7 @@ type State struct {
 	Services        map[string]CompiledService
 	Grants          []model.BindPolicy
 	Access          []model.AuthorizationPolicy
-	Groups          map[string]model.WorkloadGroup
+	Groups          map[string]model.PrincipalGroup
 	accessByService map[string][]model.AuthorizationPolicy
 	ownersByService map[string][]spiffeid.ID
 	ownerSet        map[string]map[spiffeid.ID]struct{}
@@ -50,7 +50,7 @@ type State struct {
 // Unknown fields are ignored; malformed or invalid objects are isolated so
 // they cannot prevent unrelated services and policies from being compiled.
 func Decode(view store.View, tenant string) (State, error) {
-	c := State{Services: map[string]CompiledService{}, Groups: map[string]model.WorkloadGroup{}}
+	c := State{Services: map[string]CompiledService{}, Groups: map[string]model.PrincipalGroup{}}
 	endpoints := make(map[store.ObjectKey]model.Endpoint)
 	for _, r := range Ranges(tenant) {
 		objects, ok := view.Objects[r]
@@ -63,8 +63,8 @@ func Decode(view store.View, tenant string) (State, error) {
 				continue
 			}
 			switch r.Kind {
-			case model.WorkloadGroupKind:
-				group, err := DecodeWorkloadGroup(obj)
+			case model.PrincipalGroupKind:
+				group, err := DecodePrincipalGroup(obj)
 				if err != nil {
 					slog.Warn("catalog: ignoring invalid group", "key", obj.Key, "error", err)
 					continue
@@ -262,9 +262,9 @@ func TopologyChanged(before, after store.Object) bool {
 	return !bytes.Equal(before.Data, after.Data)
 }
 
-func DecodeWorkloadGroup(obj store.Object) (model.WorkloadGroup, error) {
+func DecodePrincipalGroup(obj store.Object) (model.PrincipalGroup, error) {
 	var r struct {
-		Spec model.WorkloadGroup `json:"spec"`
+		Spec model.PrincipalGroup `json:"spec"`
 	}
 	if err := json.Unmarshal(obj.Data, &r); err != nil {
 		return r.Spec, err

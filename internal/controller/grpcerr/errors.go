@@ -7,8 +7,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"google.golang.org/grpc/codes"
@@ -34,10 +34,10 @@ func FromError(err error) error {
 		return status.Error(codes.DeadlineExceeded, err.Error())
 	case errors.Is(err, model.ErrDenied),
 		errors.Is(err, endpoint.ErrDenied),
-		errors.Is(err, enrollment.ErrInvalidToken),
-		errors.Is(err, enrollment.ErrRevokedToken),
-		errors.Is(err, enrollment.ErrExpiredToken),
-		errors.Is(err, enrollment.ErrExhaustedToken):
+		errors.Is(err, onboarding.ErrInvalidToken),
+		errors.Is(err, onboarding.ErrRevokedToken),
+		errors.Is(err, onboarding.ErrExpiredToken),
+		errors.Is(err, onboarding.ErrExhaustedToken):
 		return status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, endpoint.ErrGeneration):
 		return status.Error(codes.FailedPrecondition, err.Error())
@@ -79,10 +79,10 @@ func EnrollmentHTTPStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, model.ErrDenied),
 		errors.Is(err, store.ErrNotFound),
-		errors.Is(err, enrollment.ErrInvalidToken),
-		errors.Is(err, enrollment.ErrRevokedToken),
-		errors.Is(err, enrollment.ErrExpiredToken),
-		errors.Is(err, enrollment.ErrExhaustedToken):
+		errors.Is(err, onboarding.ErrInvalidToken),
+		errors.Is(err, onboarding.ErrRevokedToken),
+		errors.Is(err, onboarding.ErrExpiredToken),
+		errors.Is(err, onboarding.ErrExhaustedToken):
 		return http.StatusForbidden
 	default:
 		return http.StatusServiceUnavailable

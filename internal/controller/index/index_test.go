@@ -190,7 +190,7 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingPreviousView(t 
 	ctx := context.Background()
 	s := memory.New()
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
-	group := object(t, model.WorkloadGroupKind, "owners", model.WorkloadGroup{Tenant: "default", Name: "owners", Members: []spiffeid.ID{owner}})
+	group := object(t, model.PrincipalGroupKind, "owners", model.PrincipalGroup{Tenant: "default", Name: "owners", Members: []spiffeid.ID{owner}})
 	grant := object(t, model.BindPolicyKind, "grant", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{Group: "owners"}})
 	for _, o := range []store.Object{group, grant} {
 		if _, err := s.PutObject(ctx, o); err != nil {
@@ -210,7 +210,7 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingPreviousView(t 
 	if !old.CanBind("api", owner) {
 		t.Fatal("group member cannot bind")
 	}
-	group = object(t, model.WorkloadGroupKind, "owners", model.WorkloadGroup{Tenant: "default", Name: "owners"})
+	group = object(t, model.PrincipalGroupKind, "owners", model.PrincipalGroup{Tenant: "default", Name: "owners"})
 	i.apply(store.RevisionBatch{Revision: v.Revision + 1, Events: []store.Event{{Object: group}}})
 	next, err := i.TenantView(ctx, "default")
 	if err != nil {

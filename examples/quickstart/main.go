@@ -1,5 +1,5 @@
 // quickstart demonstrates a complete in-memory FastMesh cluster in one command:
-// declarative topology with WorkloadGroup + L7 prefix rules, authenticated HTTP
+// declarative topology with PrincipalGroup + L7 prefix rules, authenticated HTTP
 // traffic, 403 path denial, and control-plane ExplainAccess diagnostics.
 package main
 
@@ -33,9 +33,9 @@ func main() {
 		}
 	}()
 
-	// 1. Declaratively apply a WorkloadGroup and L7 prefix authorization rule.
+	// 1. Declaratively apply a PrincipalGroup and L7 prefix authorization rule.
 	if err := cluster.Apply(ctx, controller.MeshSpec{
-		Groups: []model.WorkloadGroup{{
+		Groups: []model.PrincipalGroup{{
 			Name:    "checkout",
 			Members: []spiffeid.ID{cluster.WorkloadID("orders")},
 		}},
