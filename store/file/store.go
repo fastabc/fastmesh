@@ -167,7 +167,7 @@ func (s *Store) rebuildLeaseIndexLocked() {
 // control plane's record for a single-node deployment, so a rename that lands
 // before its data reaches the disk would leave an empty or truncated file after
 // an unclean shutdown - losing every tenant, role and object. Both the file and
-// the parent directory are fsynced, matching agent state's writeAtomic.
+// the parent directory are fsynced, matching node state's writeAtomic.
 func (s *Store) saveLocked() error { return s.persistLocked(s.state) }
 
 // commitStateLocked publishes a candidate only after persistence. A successful

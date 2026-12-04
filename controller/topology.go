@@ -34,10 +34,10 @@ func (c *Controller) PutService(ctx context.Context, service model.Service) erro
 	return putSpec(ctx, c.objects, service.Tenant, model.ServiceKind, service.Name, service)
 }
 
-// DeleteService removes the Service, its BindGrants, ServiceAccess rules, and
-// all Endpoint records belonging to it. Within backend transaction limits all
-// deletions commit atomically; beyond the limit they commit in safety order
-// (revoking grants/access before retiring the service and endpoints).
+// DeleteService removes the Service, its BindPolicy and AuthorizationPolicy
+// rules, and all Endpoint records belonging to it. Within backend transaction
+// limits all deletions commit atomically; beyond the limit they commit in
+// safety order (revoking policies before retiring the service and endpoints).
 func (c *Controller) DeleteService(ctx context.Context, tenant, name string) error {
 	if !model.ExactName(tenant) || !model.ExactName(name) {
 		return model.ErrInvalid

@@ -30,7 +30,7 @@ func (c *Controller) DisableNode(ctx context.Context, id string) error {
 	return err
 }
 
-// RevokeNode first disables admission, then removes its endpoints and node.
+// RevokeNode first disables the node's control-plane sessions, then removes its endpoints and node.
 // Retrying after a partial cleanup is safe. Other nodes of the same workload
 // keep their independently registered endpoints.
 func (c *Controller) RevokeNode(ctx context.Context, id string) error {

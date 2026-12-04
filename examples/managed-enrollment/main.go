@@ -169,7 +169,7 @@ func run(ctx context.Context) error {
 		ServerRoots: serverRoots,
 	})
 	if err != nil {
-		return fmt.Errorf("join echo: %w", err)
+		return fmt.Errorf("enroll echo: %w", err)
 	}
 	workerCfg, err := node.Enroll(ctx, node.EnrollmentOptions{
 		URL:         enrollURL,
@@ -179,7 +179,7 @@ func run(ctx context.Context) error {
 		Labels:      map[string]string{"role": "worker"},
 	})
 	if err != nil {
-		return fmt.Errorf("join worker: %w", err)
+		return fmt.Errorf("enroll worker: %w", err)
 	}
 	initialSVID, err := workerCfg.Identity.GetSVID(ctx)
 	if err != nil {
@@ -283,7 +283,7 @@ func run(ctx context.Context) error {
 	}
 	fmt.Printf("renewed workload=%s\n", renewedSVID.ID)
 
-	// 9. Revoke the worker node and remove its service access; verify active
+	// 9. Revoke the worker node and remove its authorization policy; verify active
 	//    connection disconnects immediately and subsequent renewals are rejected.
 	workerNodeID := workerNode.Status().NodeID
 	if err := ctrl.RevokeNode(ctx, workerNodeID); err != nil {
@@ -296,7 +296,7 @@ func run(ctx context.Context) error {
 			Providers: []string{echoID.String()},
 		}},
 	}); err != nil {
-		return fmt.Errorf("revoke access: %w", err)
+		return fmt.Errorf("revoke authorization policy: %w", err)
 	}
 
 	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {

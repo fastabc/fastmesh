@@ -95,8 +95,8 @@ func (s *enrollmentSource) GetSVID(context.Context) (spiffe.SVID, error) {
 	return svid, nil
 }
 
-// Join enrolls a workload and returns the identity and Controller settings for
-// New. Reopening a completed StateDir needs no token or network request. Join
+// Enroll enrolls a workload and returns the identity and Controller settings for
+// New. Reopening a completed StateDir needs no token or network request. Enroll
 // must run before New starts using the state directory.
 func Enroll(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 	st, err := state.Open(opts.StateDir)
@@ -166,7 +166,7 @@ func Enroll(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 }
 
 // RenewEnrollment rotates the node's private key and renews its managed
-// identity using the current SVID for mTLS authentication. The returned Join
+// identity using the current SVID for mTLS authentication. The returned Enroll
 // identity source observes replacements on its next read, including while a
 // Node is running.
 func RenewEnrollment(ctx context.Context, opts EnrollmentOptions) error {

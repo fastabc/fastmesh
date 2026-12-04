@@ -9,8 +9,9 @@ import (
 
 // commitChanges keeps one atomic transaction whenever the backend allows it.
 // Otherwise it commits in safety order: permission-reducing deletes first,
-// then groups/services, then grants/rules, then endpoint/service/group deletes.
-// Every intermediate state grants at most old ∪ new permissions.
+// then principal groups/services, then bind/authorization policies, then
+// endpoint/service/group deletes. Every intermediate state allows at most
+// old ∪ new permissions.
 func (c *Controller) commitChanges(ctx context.Context, changes []store.ObjectChange) error {
 	if len(changes) == 0 {
 		return nil

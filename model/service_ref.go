@@ -1,6 +1,6 @@
 package model
 
-// ServiceRef names one port in a tenant-scoped service catalog.
+// ServiceRef names one port of a tenant-scoped service.
 type ServiceRef struct {
 	Service string `json:"service"`
 	Port    string `json:"port"`

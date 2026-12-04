@@ -249,7 +249,7 @@ func (b *Listener) close(ctx context.Context) error {
 			}
 		}
 		// A failed publish may have committed remotely. Try the newly reserved
-		// generation and the previous one; catalog CAS prevents deleting a newer
+		// generation and the previous one; endpoint CAS prevents deleting a newer
 		// replacement while cleaning up either possible outcome. Use a fresh
 		// ConnectTimeout budget so draining up to DrainTimeout does not starve
 		// deregistration.

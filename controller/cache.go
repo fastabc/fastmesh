@@ -15,7 +15,7 @@ type CacheConfig struct {
 }
 
 // CacheStats is a process-local snapshot; queue time includes completed build
-// admission waits, and excludes compilation, signing and transport.
+// scheduling waits, and excludes compilation, signing and transport.
 type CacheStats struct {
 	Entries, Pending, Running         int
 	Hits, Misses, Evictions, Rejected uint64

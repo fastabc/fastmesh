@@ -199,7 +199,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 	metrics := &measurementRecorder{}
 	controllerIdentity.svid.Key = measurementSigner{controllerIdentity.svid.Key, &metrics.signatures}
 	backing := &measurementStore{Store: memory.New()}
-	// Admission and control-transport TLS are deliberately isolated; plan signing,
+	// Session auth and control-transport TLS are deliberately isolated; plan signing,
 	// verification, watches, compiler, ACK flow control and journal remain real.
 	c, err := controller.New(controller.Config{ID: "measurement", Objects: backing, Leases: backing, Identity: controllerIdentity, DevInsecure: true, LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond, Metrics: metrics, Authorize: func(_ context.Context, id, _ string) (discovery.Session, error) {
 		return discovery.Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id, WorkloadID: controllerIDToID(workloadIdentity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil

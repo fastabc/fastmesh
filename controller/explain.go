@@ -22,7 +22,7 @@ type ExplainRequest struct {
 }
 
 // AccessExplanation reports a structured control-plane diagnosis without
-// leaking catalog topology to untrusted data-plane clients.
+// leaking mesh topology to untrusted data-plane clients.
 type AccessExplanation struct {
 	Allowed          bool
 	Reason           string
@@ -35,9 +35,9 @@ type AccessExplanation struct {
 	TotalEndpoints   int
 }
 
-// ExplainAccess inspects a single atomic revision of the tenant's catalog and
-// active endpoints to report whether req is authorized and routable, or the
-// first missing prerequisite.
+// ExplainAccess inspects a single atomic revision of the tenant's topology,
+// policies, and active endpoints to report whether req is authorized and
+// routable, or the first missing prerequisite.
 func (c *Controller) ExplainAccess(ctx context.Context, req ExplainRequest) (AccessExplanation, error) {
 	tenant := req.Tenant
 	if tenant == "" {

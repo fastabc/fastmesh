@@ -38,7 +38,7 @@ type ServiceSpec struct {
 	Allow          []AllowRule         `json:"allow,omitempty" yaml:"allow,omitempty"`
 }
 
-// AllowRule grants a workload SPIFFE ID or principal group access to a service.
+// AllowRule authorizes a workload SPIFFE ID or principal group to call a service.
 type AllowRule struct {
 	Name       string   `json:"name,omitempty" yaml:"name,omitempty"`
 	From       string   `json:"from,omitempty" yaml:"from,omitempty"`
