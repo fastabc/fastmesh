@@ -60,7 +60,7 @@ func run(ctx context.Context, role, dir, address, listen, advertise, mode, reque
 
 	opts := []node.Option{
 		node.WithController(address, id("controller").String()),
-		node.WithRegistrationTokenFile(filepath.Join(dir, "join-token")),
+		node.WithRegistrationTokenFile(filepath.Join(dir, "registration-token")),
 		node.WithStateDir(filepath.Join(dir, "state")),
 		node.WithTimeouts(2*time.Second, 2*time.Second, time.Second),
 	}
@@ -169,7 +169,7 @@ func runController(ctx context.Context, dir, address string, source fileIdentity
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "join-token"), []byte(token.Raw), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "registration-token"), []byte(token.Raw), 0600); err != nil {
 		return err
 	}
 	fmt.Println("controller-ready")

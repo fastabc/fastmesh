@@ -69,7 +69,7 @@ func openNode(ctx context.Context, o options, name string, publish bool) (*node.
 		node.WithController(o.controller, id("controller").String()),
 		node.WithTrustDomain(domain),
 		node.WithTenant(model.DefaultTenant),
-		node.WithRegistrationTokenFile(filepath.Join(o.dir, "join-token")),
+		node.WithRegistrationTokenFile(filepath.Join(o.dir, "registration-token")),
 		node.WithStateDir(filepath.Join(o.dir, "state")),
 		node.WithTimeouts(2*time.Second, 2*time.Second, time.Second),
 	}
@@ -132,10 +132,10 @@ func runController(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(o.dir, "join-token"), []byte(token.Raw), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(o.dir, "registration-token"), []byte(token.Raw), 0600); err != nil {
 		return err
 	}
-	log.Printf("controller-ready address=%s token=%s", o.controller, filepath.Join(o.dir, "join-token"))
+	log.Printf("controller-ready address=%s token=%s", o.controller, filepath.Join(o.dir, "registration-token"))
 	select {
 	case <-done:
 		return serveErr

@@ -59,10 +59,10 @@ func copyFile(t *testing.T, src, dst string) {
 	}
 }
 
-func deliverJoinToken(t *testing.T, dir string, roles []string) {
+func deliverRegistrationToken(t *testing.T, dir string, roles []string) {
 	t.Helper()
-	src := filepath.Join(dir, "controller", "join-token")
+	src := filepath.Join(dir, "controller", "registration-token")
 	for _, role := range roles {
-		copyFile(t, src, filepath.Join(dir, role, "join-token"))
+		copyFile(t, src, filepath.Join(dir, role, "registration-token"))
 	}
 }

@@ -25,7 +25,7 @@ func object(t *testing.T, kind, name string, spec any) store.Object {
 	}
 	return store.Object{Key: store.ObjectKey{Tenant: "default", Kind: kind, Name: name}, Data: data}
 }
-func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T) {
+func TestCompleteRevisionPublishesAtomicStateAndKeepsPreviousView(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	backing := memory.New()

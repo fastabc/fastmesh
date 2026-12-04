@@ -153,11 +153,11 @@ func TestHTTPClientAllocatesTransportOnDemand(t *testing.T) {
 	autoClient.CloseIdleConnections()
 }
 
-func TestNewReadsJoinTokenFile(t *testing.T) {
+func TestNewReadsRegistrationTokenFile(t *testing.T) {
 	t.Parallel()
 
 	identity, _, _ := lifecycleIdentities(t)
-	tokenPath := filepath.Join(t.TempDir(), "join.token")
+	tokenPath := filepath.Join(t.TempDir(), "registration.token")
 	if err := os.WriteFile(tokenPath, []byte("  secret-token-value\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-func TestStandbyAdmissionIncludesLeaderHint(t *testing.T) {
+func TestStandbySessionAuthIncludesLeaderHint(t *testing.T) {
 	backing := memory.New()
 	for _, id := range []string{"leader", "standby"} {
 		c, err := New(Config{ID: id, Objects: backing, Leases: backing, DevInsecure: true})

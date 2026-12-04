@@ -205,7 +205,7 @@ func TestServeAllowsWildcardListenerWithExplicitControllerAddrsAndGracefulStop(t
 	}
 }
 
-func TestBootstrapReadsDynamicControllerAddresses(t *testing.T) {
+func TestRegistrationReadsDynamicControllerAddresses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	backing := memory.New()

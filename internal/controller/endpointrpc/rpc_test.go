@@ -74,7 +74,7 @@ func TestRPCErrorClassification(t *testing.T) {
 	}
 }
 
-func TestCatalogRPCSharesDiscoveryServerAndSessionAdmission(t *testing.T) {
+func TestEndpointRPCSharesDiscoveryServerAndSessionAuth(t *testing.T) {
 	backing := memory.New()
 	session, req := seed(t, backing)
 	rpc := &Server{Manager: &endpoint.Manager{Objects: backing, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
@@ -97,7 +97,7 @@ func TestCatalogRPCSharesDiscoveryServerAndSessionAdmission(t *testing.T) {
 	discoveryv1.RegisterDiscoveryServer(server, discoveryv1.UnimplementedDiscoveryServer{})
 	endpointv1.RegisterEndpointRegistryServer(server, rpc)
 	if len(server.GetServiceInfo()) != 2 {
-		t.Fatal("catalog did not share gRPC server")
+		t.Fatal("endpoint registry did not share gRPC server")
 	}
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = server.Serve(lis) }()

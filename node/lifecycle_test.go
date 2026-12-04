@@ -559,7 +559,7 @@ func TestAdvertiseAddressWithWildcardListen(t *testing.T) {
 	}
 }
 
-func TestDisabledNodeCannotKeepUnackedDiscoveryOrUseCatalog(t *testing.T) {
+func TestDisabledNodeCannotKeepUnackedDiscoveryOrUseEndpointRegistry(t *testing.T) {
 	client, server, c, ctx := startNodePair(t, false)
 	ref := ServiceRef{Service: "payments", Port: "api"}
 	lis, err := server.Listen(ctx, ref)

@@ -430,7 +430,7 @@ func TestCacheCanceledWaiterDoesNotCancelOtherWaiters(t *testing.T) {
 	waitCache(t, c, func(s Stats) bool { return s.Pending == 0 && observed.Load() == 1 })
 }
 
-func TestCacheAdmissionCancellationAndChurn(t *testing.T) {
+func TestCacheCapacityCancellationAndChurn(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 6, 1)
 	c := &Cache{MaxEntries: 3, MaxPending: 1, Parallelism: 1}
 	call := func(ctx context.Context, tenant int, id string) error {
@@ -514,7 +514,7 @@ func TestCacheTopologyByteBudget(t *testing.T) {
 	}
 }
 
-func TestCatalogPlanBodyBudget(t *testing.T) {
+func TestPlanBodyBudget(t *testing.T) {
 	for _, count := range []int{1000, 10000} {
 		f, snaps := newCacheFixture(t, 1, count)
 		var c Cache

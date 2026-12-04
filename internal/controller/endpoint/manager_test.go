@@ -530,3 +530,111 @@ func TestEndpointTopologyIgnoresLeaseAndTombstoneOnlyUpdates(t *testing.T) {
 		t.Fatal("inactive fence rebuilt topology")
 	}
 }
+
+func TestExpireObjectPreservesTombstoneNodeID(t *testing.T) {
+	t.Parallel()
+
+	s := memory.New()
+	session, req := seed(t, s)
+	now := time.Now().UTC()
+	m := endpoint.Manager{
+		Objects: s,
+		CanBind: testCanBindFromViewer(s),
+		TTL:     time.Second,
+		Now:     func() time.Time { return now },
+	}
+	if _, err := m.Register(context.Background(), session, req); err != nil {
+		t.Fatal(err)
+	}
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.WorkloadID, req.InstanceID)
+	obj, err := s.GetObject(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(2 * time.Second)
+	if err := m.ExpireObject(context.Background(), obj); err != nil {
+		t.Fatalf("ExpireObject: %v", err)
+	}
+	after, err := s.GetObject(context.Background(), key)
+	if err != nil {
+		t.Fatalf("GetObject after expiry: %v", err)
+	}
+	var record endpoint.Record
+	if err := json.Unmarshal(after.Data, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.RemovedAt.IsZero() {
+		t.Fatal("expected tombstone RemovedAt to be set")
+	}
+	if record.NodeID != session.NodeID {
+		t.Fatalf("tombstone NodeID=%q, want %q", record.NodeID, session.NodeID)
+	}
+}
+
+type getCountingStore struct {
+	*memory.Store
+	gets atomic.Int64
+}
+
+func (s *getCountingStore) GetObject(ctx context.Context, key store.ObjectKey) (store.Object, error) {
+	s.gets.Add(1)
+	return s.Store.GetObject(ctx, key)
+}
+
+func TestRenewEndpointUsesIndexServiceSpecAndSingleGet(t *testing.T) {
+	ctx := context.Background()
+	backing := &getCountingStore{Store: memory.New()}
+	svc := model.Service{
+		Tenant: "acme",
+		Name:   "payments",
+		Ports:  []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}},
+	}
+	raw, _ := json.Marshal(struct {
+		Spec model.Service `json:"spec"`
+	}{Spec: svc})
+	if _, err := backing.PutObject(ctx, store.Object{
+		Key:  store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"},
+		Data: raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &endpoint.Manager{
+		Objects: backing,
+		CanBind: func(context.Context, string, string, spiffeid.ID) (bool, error) { return true, nil },
+		ServiceSpec: func(_ context.Context, tenant, name string) (model.Service, bool, error) {
+			if tenant == "acme" && name == "payments" {
+				return svc, true, nil
+			}
+			return model.Service{}, false, nil
+		},
+	}
+	session := model.NodeIdentity{
+		Tenant:     "acme",
+		NodeID:     "n1",
+		WorkloadID: spiffeid.RequireFromString("spiffe://test/payments"),
+	}
+	if _, err := m.Register(ctx, session, endpoint.Registration{
+		Service: "payments", Port: "api", InstanceID: "inst-1", Generation: 1,
+		Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	backing.gets.Store(0)
+	if _, err := m.Renew(ctx, session, "payments", "inst-1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := backing.gets.Load(); got != 1 {
+		t.Fatalf("Renew GetObject count = %d, want 1", got)
+	}
+	// Verify SetServing also uses 1 GetObject.
+	backing.gets.Store(0)
+	if _, err := m.SetServing(ctx, session, "payments", "inst-1", 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := backing.gets.Load(); got != 1 {
+		t.Fatalf("SetServing GetObject count = %d, want 1", got)
+	}
+}

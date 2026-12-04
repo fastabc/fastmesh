@@ -43,7 +43,7 @@ func TestSmokeAppConfig(t *testing.T) {
 		"-config-listen", serviceAddr, "-advertise", serviceAddr}
 
 	ctrlProc := startProcess(t, dir, env, "controller", binary, ctrlArgs, "controller-ready")
-	deliverJoinToken(t, dir, []string{"config-server", "app-1", "app-2"})
+	deliverRegistrationToken(t, dir, []string{"config-server", "app-1", "app-2"})
 	srvProc := startProcess(t, dir, env, "config-server", binary, srvArgs, "config-server-ready")
 
 	for _, app := range []struct{ name, addr string }{{"app-1", app1Addr}, {"app-2", app2Addr}} {
@@ -130,7 +130,7 @@ func TestSmokeMicroservices(t *testing.T) {
 	startProcess(t, dir, env, "controller", binary, []string{
 		"-controller", controlAddr, "-role", "controller", "-state", filepath.Join(dir, "controller"),
 	}, "controller-ready")
-	deliverJoinToken(t, dir, []string{"backend", "gateway"})
+	deliverRegistrationToken(t, dir, []string{"backend", "gateway"})
 	startProcess(t, dir, env, "backend", binary, []string{
 		"-controller", controlAddr, "-role", "backend", "-state", filepath.Join(dir, "backend"),
 		"-listen", "0.0.0.0:0", "-advertise", "127.0.0.1:0",

@@ -351,7 +351,7 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 	}
 }
 
-func TestDeleteServiceRevokesGrantsAndAccess(t *testing.T) {
+func TestDeleteServiceRevokesBindAndAuthorizationPolicies(t *testing.T) {
 	c, s, session := endpointCatalogController(t)
 	ctx := context.Background()
 	consumer := spiffeid.RequireFromString("spiffe://test/orders")
