@@ -4,10 +4,11 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net/netip"
+	"sort"
 	"time"
 
-	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/internal/node/breaker"
+	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
@@ -287,4 +288,54 @@ func (r *Runtime) DialableCounts(p *model.Plan, now time.Time) map[model.Service
 		}
 	}
 	return out
+}
+
+// SelectableEndpoints returns a deterministic snapshot of currently selectable
+// endpoints for ref, applying lease expiry, circuit-breaker ejection/panic
+// bypass, drain fallback, and CellAffinity filtering.
+func (r *Runtime) SelectableEndpoints(p *model.Plan, ref model.ServiceRef, now time.Time) []model.Endpoint {
+	if p == nil || !now.Before(p.NotAfter) {
+		return nil
+	}
+	out := r.outbound(p, ref)
+	if out == nil || len(out.Endpoints) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	circuits := maps.Clone(r.circuits)
+	r.mu.Unlock()
+	maxPct := maxEjectionPercentFor(out)
+	ejected, maxEjected, hasCap := ejectionStats(out.Endpoints, circuits, now, maxPct)
+	panicBypass := hasCap && ejected > maxEjected
+	fallback := !panicBypass && needsDrainFallback(out.Endpoints, circuits, now)
+
+	selected := make([]model.Endpoint, 0, len(out.Endpoints))
+	for _, e := range out.Endpoints {
+		canTry := e.Serving && now.Before(e.LeaseExpiresAt) && (panicBypass || circuits[keyOf(e)] == nil || circuits[keyOf(e)].CanAttempt())
+		if canTry && (!e.Terminating || fallback) {
+			selected = append(selected, e)
+		}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	if out.Traffic != nil && out.Traffic.CellAffinity != nil && out.Traffic.CellAffinity.PreferLocalCell && p.Cell != "" {
+		minHealthy := max(out.Traffic.CellAffinity.FailoverMinHealthy, 1)
+		local := make([]model.Endpoint, 0, len(selected))
+		for _, e := range selected {
+			if e.Cell == p.Cell {
+				local = append(local, e)
+			}
+		}
+		if len(local) >= minHealthy {
+			selected = local
+		}
+	}
+	sort.Slice(selected, func(i, j int) bool {
+		if a, b := selected[i].Address.String(), selected[j].Address.String(); a != b {
+			return a < b
+		}
+		return selected[i].InstanceID < selected[j].InstanceID
+	})
+	return selected
 }

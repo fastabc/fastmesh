@@ -13,13 +13,32 @@ import (
 )
 
 type peerContextKey struct{}
+type callerContextKey struct{}
+
+// CallerInfo describes the verified peer identity and service metadata for an
+// inbound HTTP or gRPC request.
+type CallerInfo struct {
+	WorkloadID  spiffeid.ID
+	TrustDomain spiffeid.TrustDomain
+	Service     model.ServiceRef
+	RemoteAddr  net.Addr
+}
 
 func PeerContext(ctx context.Context, c net.Conn) context.Context {
 	id, ok := PeerID(c)
 	if !ok {
 		return ctx
 	}
-	return context.WithValue(ctx, peerContextKey{}, id)
+	ctx = context.WithValue(ctx, peerContextKey{}, id)
+	if mc, ok := c.(*Conn); ok {
+		ctx = context.WithValue(ctx, callerContextKey{}, CallerInfo{
+			WorkloadID:  id,
+			TrustDomain: id.TrustDomain(),
+			Service:     mc.Service(),
+			RemoteAddr:  mc.RemoteAddr(),
+		})
+	}
+	return ctx
 }
 
 func (r *Runtime) HTTPHandler(ref model.ServiceRef, next http.Handler) http.Handler {
@@ -74,6 +93,25 @@ func PeerFromContext(ctx context.Context) (spiffeid.ID, bool) {
 		}
 	}
 	return spiffeid.ID{}, false
+}
+
+// CallerFromContext returns the verified peer identity, trust domain, target
+// service, and remote address for an inbound HTTP or gRPC request.
+func CallerFromContext(ctx context.Context) (CallerInfo, bool) {
+	if info, ok := ctx.Value(callerContextKey{}).(CallerInfo); ok && !info.WorkloadID.IsZero() {
+		return info, true
+	}
+	if p, ok := peer.FromContext(ctx); ok {
+		if info, ok := p.AuthInfo.(AuthInfo); ok && !info.ID.IsZero() {
+			return CallerInfo{
+				WorkloadID:  info.ID,
+				TrustDomain: info.ID.TrustDomain(),
+				Service:     info.Service,
+				RemoteAddr:  p.Addr,
+			}, true
+		}
+	}
+	return CallerInfo{}, false
 }
 
 type AuthInfo struct {

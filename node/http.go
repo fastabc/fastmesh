@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -101,11 +103,13 @@ type errRoundTripper struct{ err error }
 func (e errRoundTripper) RoundTrip(*http.Request) (*http.Response, error) { return nil, e.err }
 
 type autoTransport struct {
-	node *Node
-	ref  ServiceRef
-	ver  HTTPVersion
-	h1   *http.Transport
-	h2   *http.Transport
+	node      *Node
+	ref       ServiceRef
+	ver       HTTPVersion
+	h1        *http.Transport
+	h2        *http.Transport
+	routeMu   sync.RWMutex
+	routePool map[string]*http.Transport
 }
 
 func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -117,8 +121,13 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if out == nil {
 		return nil, ErrServiceUnavailable
 	}
+	traffic := out.Traffic
+	if traffic != nil && traffic.RateLimit != nil && !t.node.runtime.AllowRequest(t.ref, traffic.RateLimit) {
+		return nil, ErrRateLimited
+	}
 	var tr *http.Transport
-	switch out.Port.Protocol {
+	protocol := out.Port.Protocol
+	switch protocol {
 	case model.ProtocolHTTP:
 		if t.ver == HTTP2 {
 			return nil, ErrProtocolMismatch
@@ -132,8 +141,11 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	default:
 		return nil, ErrProtocolMismatch
 	}
-
-	traffic := out.Traffic
+	if traffic != nil && len(traffic.HeaderRoutes) > 0 {
+		if route, ok := matchHeaderRoute(req.Header, traffic.HeaderRoutes); ok {
+			tr = t.transportForHeaderRoute(protocol, route)
+		}
+	}
 	var reqTimeout, perTryTimeout time.Duration
 	if traffic != nil && traffic.Timeout != nil {
 		reqTimeout = traffic.Timeout.Request
@@ -353,12 +365,102 @@ func waitRetryBackoff(ctx context.Context, rp *model.RetryPolicy, attempt int) e
 	}
 }
 
+func (t *autoTransport) transportForHeaderRoute(protocol string, route model.HeaderRoute) *http.Transport {
+	key := headerRoutePoolKey(protocol, route)
+	t.routeMu.RLock()
+	tr := t.routePool[key]
+	t.routeMu.RUnlock()
+	if tr != nil {
+		return tr
+	}
+	t.routeMu.Lock()
+	defer t.routeMu.Unlock()
+	if t.routePool == nil {
+		t.routePool = make(map[string]*http.Transport)
+	}
+	if tr = t.routePool[key]; tr != nil {
+		return tr
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(protocol == model.ProtocolHTTP)
+	protocols.SetUnencryptedHTTP2(protocol == model.ProtocolGRPC)
+	matchFn := func(ep model.Endpoint) bool { return endpointMatchesHeaderRoute(ep, route) }
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, t.node.dialTimeout())
+		defer cancel()
+		return t.node.runtime.DialFiltered(ctx, t.ref, matchFn)
+	}
+	tr = &http.Transport{Protocols: protocols, DialContext: dial, DialTLSContext: dial}
+	t.routePool[key] = tr
+	return tr
+}
+
+func matchHeaderRoute(h http.Header, routes []model.HeaderRoute) (model.HeaderRoute, bool) {
+	if len(h) == 0 {
+		return model.HeaderRoute{}, false
+	}
+	for _, r := range routes {
+		values := h.Values(r.Header)
+		for _, v := range values {
+			if r.Exact != "" && v == r.Exact {
+				return r, true
+			}
+			if r.Prefix != "" && strings.HasPrefix(v, r.Prefix) {
+				return r, true
+			}
+		}
+	}
+	return model.HeaderRoute{}, false
+}
+
+func endpointMatchesHeaderRoute(ep model.Endpoint, r model.HeaderRoute) bool {
+	if !r.Owner.IsZero() && ep.Owner != r.Owner {
+		return false
+	}
+	for k, v := range r.MatchLabels {
+		if ep.Labels[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func headerRoutePoolKey(protocol string, r model.HeaderRoute) string {
+	var b strings.Builder
+	b.WriteString(protocol)
+	b.WriteByte('|')
+	b.WriteString(r.Owner.String())
+	if len(r.MatchLabels) > 0 {
+		keys := make([]string, 0, len(r.MatchLabels))
+		for k := range r.MatchLabels {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteByte('|')
+			b.WriteString(k)
+			b.WriteByte('=')
+			b.WriteString(r.MatchLabels[k])
+		}
+	}
+	return b.String()
+}
+
 func (t *autoTransport) CloseIdleConnections() {
 	if t.h1 != nil {
 		t.h1.CloseIdleConnections()
 	}
 	if t.h2 != nil {
 		t.h2.CloseIdleConnections()
+	}
+	t.routeMu.RLock()
+	list := make([]*http.Transport, 0, len(t.routePool))
+	for _, tr := range t.routePool {
+		list = append(list, tr)
+	}
+	t.routeMu.RUnlock()
+	for _, tr := range list {
+		tr.CloseIdleConnections()
 	}
 }
 

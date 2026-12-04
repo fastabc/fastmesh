@@ -12,6 +12,15 @@ import (
 func (r *Runtime) signalAvailability() { close(r.changed); r.changed = make(chan struct{}) }
 func (r *Runtime) notifyAvailability() { r.mu.Lock(); r.signalAvailability(); r.mu.Unlock() }
 
+// Changed returns a channel that is closed on the next plan publication,
+// breaker transition, or runtime shutdown, along with whether the runtime is
+// already closed.
+func (r *Runtime) Changed() (<-chan struct{}, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.changed, r.closed
+}
+
 // WaitService observes a local selectable endpoint; it does not test peer health.
 func (r *Runtime) WaitService(ctx context.Context, ref model.ServiceRef) error {
 	for {

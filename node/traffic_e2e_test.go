@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
@@ -206,5 +208,340 @@ func TestE2ETrafficPolicyHTTPRetriesTimeoutsAndGRPC(t *testing.T) {
 	// 3. DeleteService cascades TrafficPolicy deletion cleanly.
 	if err := c.DeleteService(ctx, "default", "payments"); err != nil {
 		t.Fatalf("DeleteService failed: %v", err)
+	}
+}
+
+func TestEndpointsWatchServiceAndDialInstance(t *testing.T) {
+	client, server1, _, ctx := startNodePair(t, false)
+	ref := ServiceRef{Service: "payments", Port: "api"}
+
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+	updates := client.WatchService(watchCtx, ref)
+
+	select {
+	case snap := <-updates:
+		if len(snap) != 0 {
+			t.Fatalf("initial endpoints = %d, want 0", len(snap))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial WatchService snapshot")
+	}
+
+	lis1, err := server1.Listen(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis1.Close()
+	go func() {
+		for {
+			conn, err := lis1.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(conn, "backend-1")
+			_ = conn.Close()
+		}
+	}()
+
+	var firstEP ServiceEndpoint
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case snap := <-updates:
+			if len(snap) == 1 {
+				firstEP = snap[0]
+				goto gotFirst
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for WatchService scale-up")
+		}
+	}
+gotFirst:
+
+	eps := client.Endpoints(ref)
+	if len(eps) != 1 || eps[0].InstanceID != firstEP.InstanceID {
+		t.Fatalf("Endpoints() = %+v, want [%s]", eps, firstEP.InstanceID)
+	}
+
+	conn, err := client.DialInstance(ctx, ref, firstEP.InstanceID)
+	if err != nil {
+		t.Fatalf("DialInstance: %v", err)
+	}
+	payload, err := io.ReadAll(conn)
+	_ = conn.Close()
+	if err != nil || string(payload) != "backend-1" {
+		t.Fatalf("DialInstance payload = %q (err=%v), want backend-1", payload, err)
+	}
+
+	if _, err := client.DialInstance(ctx, ref, "missing-instance"); !errors.Is(err, ErrNoEndpoints) {
+		t.Fatalf("DialInstance(missing) = %v, want ErrNoEndpoints", err)
+	}
+
+	_ = lis1.Close()
+	deadline = time.After(5 * time.Second)
+	for {
+		select {
+		case snap := <-updates:
+			if len(snap) == 0 {
+				goto gotRemoved
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for WatchService removal")
+		}
+	}
+gotRemoved:
+
+	cancelWatch()
+	for range updates {
+	}
+}
+
+func TestCallerFromContextHTTPAndGRPC(t *testing.T) {
+	client, server, c, ctx := startNodePair(t, false)
+	ordersID := spiffeid.RequireFromString("spiffe://test/orders")
+	httpRef := ServiceRef{Service: "payments", Port: "api"}
+
+	var httpCaller atomic.Pointer[CallerInfo]
+	httpLis, err := server.ServeHTTP(ctx, httpRef, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info, ok := CallerFromContext(r.Context())
+		if !ok {
+			http.Error(w, "missing caller", http.StatusInternalServerError)
+			return
+		}
+		httpCaller.Store(&info)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpLis.Close()
+	waitUntil(t, ctx, func() bool { return client.Status().Dialable[httpRef] == 1 })
+
+	hc := client.MeshHTTPClient()
+	defer hc.CloseIdleConnections()
+	resp, err := hc.Get("http://payments.mesh/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	gotHTTP := httpCaller.Load()
+	if gotHTTP == nil || gotHTTP.WorkloadID != ordersID || gotHTTP.TrustDomain.String() != "test" || gotHTTP.Service != httpRef || gotHTTP.RemoteAddr == nil {
+		t.Fatalf("HTTP CallerFromContext = %+v, want workload=%s service=%+v", gotHTTP, ordersID, httpRef)
+	}
+
+	grpcRef := ServiceRef{Service: "payments", Port: "rpc"}
+	if err := c.PutService(ctx, model.Service{
+		Tenant: "default",
+		Name:   "payments",
+		Ports: []model.ServicePort{
+			{Name: "api", Protocol: model.ProtocolHTTP},
+			{Name: "rpc", Protocol: model.ProtocolGRPC},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, ctx, func() bool {
+		return server.runtime.Inbound(server.runtime.CurrentPlan(), grpcRef) != nil &&
+			client.runtime.Outbound(client.runtime.CurrentPlan(), grpcRef) != nil
+	})
+	var grpcCaller atomic.Pointer[CallerInfo]
+	gs, grpcLis, err := server.ServeGRPC(ctx, grpcRef, func(gs *grpc.Server) {
+		healthpb.RegisterHealthServer(gs, inspectingHealthServer{
+			HealthServer: health.NewServer(),
+			inspect: func(sctx context.Context) {
+				if info, ok := CallerFromContext(sctx); ok {
+					grpcCaller.Store(&info)
+				}
+			},
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gs.Stop()
+	defer grpcLis.Close()
+	waitUntil(t, ctx, func() bool { return client.Status().Dialable[grpcRef] == 1 })
+
+	conn, err := client.GRPCClient(grpcRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	gotGRPC := grpcCaller.Load()
+	if gotGRPC == nil || gotGRPC.WorkloadID != ordersID || gotGRPC.TrustDomain.String() != "test" || gotGRPC.Service != grpcRef || gotGRPC.RemoteAddr == nil {
+		t.Fatalf("gRPC CallerFromContext = %+v, want workload=%s service=%+v", gotGRPC, ordersID, grpcRef)
+	}
+}
+
+func TestHeaderRoutesAndRateLimitHTTPAndGRPC(t *testing.T) {
+	client, stableServer, c, ctx := startNodePair(t, false)
+	ref := ServiceRef{Service: "payments", Port: "api"}
+
+	canaryToken, err := c.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{
+		Tenant: "default",
+		Labels: map[string]string{"lane": "canary"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	canaryServer, err := Open(ctx, stableServer.cfg.Identity,
+		WithController(stableServer.cfg.ControllerAddrs[0], stableServer.cfg.AllowedControllerIDs[0]),
+		WithTrustDomain(stableServer.cfg.TrustDomain),
+		WithTenant(stableServer.cfg.Tenant),
+		WithRegistrationToken(canaryToken.Raw),
+		WithStateDir(t.TempDir()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer canaryServer.Close()
+
+	if err := c.PutTrafficPolicy(ctx, model.TrafficPolicy{
+		Tenant:  "default",
+		Name:    "payments-lane-routing",
+		Service: ref.Service,
+		Port:    ref.Port,
+		TrafficConfig: model.TrafficConfig{
+			HeaderRoutes: []model.HeaderRoute{
+				{Header: "X-Lane", Exact: "canary", MatchLabels: map[string]string{"lane": "canary"}},
+				{Header: "X-Env", Prefix: "stg-", MatchLabels: map[string]string{"lane": "canary"}},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitUntil(t, ctx, func() bool {
+		out := client.runtime.Outbound(client.runtime.CurrentPlan(), ref)
+		return out != nil && out.Traffic != nil && len(out.Traffic.HeaderRoutes) == 2 &&
+			canaryServer.runtime.Inbound(canaryServer.runtime.CurrentPlan(), ref) != nil
+	})
+
+	stableLis, err := stableServer.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "stable")
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stableLis.Close()
+
+	canaryLis, err := canaryServer.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "canary")
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer canaryLis.Close()
+
+	waitUntil(t, ctx, func() bool { return client.Status().Dialable[ref] == 2 })
+
+	hc := client.MeshHTTPClient()
+	defer hc.CloseIdleConnections()
+
+	for range 5 {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://payments.mesh/pay", nil)
+		req.Header.Set("X-Lane", "canary")
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatalf("canary exact header request: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if string(body) != "canary" {
+			t.Fatalf("canary exact header routed to %q, want canary", body)
+		}
+	}
+
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://payments.mesh/pay", nil)
+	req.Header.Set("X-Env", "stg-us-west")
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatalf("canary prefix header request: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(body) != "canary" {
+		t.Fatalf("canary prefix header routed to %q, want canary", body)
+	}
+
+	if err := c.PutTrafficPolicy(ctx, model.TrafficPolicy{
+		Tenant:  "default",
+		Name:    "payments-lane-routing",
+		Service: ref.Service,
+		Port:    ref.Port,
+		TrafficConfig: model.TrafficConfig{
+			RateLimit: &model.RateLimitPolicy{RequestsPerSecond: 0.5, Burst: 2},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, ctx, func() bool {
+		out := client.runtime.Outbound(client.runtime.CurrentPlan(), ref)
+		return out != nil && out.Traffic != nil && out.Traffic.RateLimit != nil
+	})
+
+	for i := range 2 {
+		r, err := hc.Get("http://payments.mesh/pay")
+		if err != nil {
+			t.Fatalf("burst request %d failed: %v", i, err)
+		}
+		_ = r.Body.Close()
+	}
+	if _, err := hc.Get("http://payments.mesh/pay"); !errors.Is(err, ErrRateLimited) || Reason(err) != "rate_limited" {
+		t.Fatalf("3rd request err = %v (reason=%s), want ErrRateLimited", err, Reason(err))
+	}
+
+	grpcRef := ServiceRef{Service: "payments", Port: "rpc"}
+	if err := c.PutService(ctx, model.Service{
+		Tenant: "default",
+		Name:   "payments",
+		Ports: []model.ServicePort{
+			{Name: "api", Protocol: model.ProtocolHTTP},
+			{Name: "rpc", Protocol: model.ProtocolGRPC},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutTrafficPolicy(ctx, model.TrafficPolicy{
+		Tenant:  "default",
+		Name:    "payments-grpc-rl",
+		Service: "payments",
+		Port:    "rpc",
+		TrafficConfig: model.TrafficConfig{
+			RateLimit: &model.RateLimitPolicy{RequestsPerSecond: 0.5, Burst: 1},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, ctx, func() bool {
+		out := client.runtime.Outbound(client.runtime.CurrentPlan(), grpcRef)
+		return out != nil && out.Traffic != nil && out.Traffic.RateLimit != nil &&
+			stableServer.runtime.Inbound(stableServer.runtime.CurrentPlan(), grpcRef) != nil
+	})
+	gs, grpcLis, err := stableServer.ServeGRPC(ctx, grpcRef, func(gs *grpc.Server) {
+		healthpb.RegisterHealthServer(gs, health.NewServer())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gs.Stop()
+	defer grpcLis.Close()
+	waitUntil(t, ctx, func() bool { return client.Status().Dialable[grpcRef] == 1 })
+
+	conn, err := client.GRPCClient(grpcRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	hclient := healthpb.NewHealthClient(conn)
+	if _, err := hclient.Check(ctx, &healthpb.HealthCheckRequest{}); err != nil {
+		t.Fatalf("first gRPC burst call failed: %v", err)
+	}
+	if _, err := hclient.Check(ctx, &healthpb.HealthCheckRequest{}); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("second gRPC call err = %v, want ResourceExhausted", err)
 	}
 }

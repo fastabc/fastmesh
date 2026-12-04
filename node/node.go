@@ -35,6 +35,9 @@ type Config struct {
 	// DialTimeout bounds the whole Dial; ConnectTimeout bounds one attempt.
 	DialTimeout time.Duration
 	Observer    Observer
+	// AutoRenew optionally manages background enrollment SVID renewal using
+	// RenewEnrollment while the Node is running.
+	AutoRenew *AutoRenewConfig
 }
 
 // Node embeds control-plane synchronization and local service communication.
@@ -52,6 +55,7 @@ type Node struct {
 	ctx               context.Context
 	cancel            context.CancelFunc
 	initDone, runDone chan struct{}
+	renewDone         chan struct{}
 	runErr            error
 	nodeID            string
 	lastContact       time.Time
@@ -120,6 +124,7 @@ func New(cfg Config, options ...Option) (*Node, error) {
 		runtime:    r,
 		initDone:   make(chan struct{}),
 		runDone:    make(chan struct{}),
+		renewDone:  make(chan struct{}),
 		bindings:   map[ServiceRef]*Listener{},
 	}
 	return n, nil

@@ -15,6 +15,7 @@ var (
 	ErrPlanUnavailable        = model.ErrPlanUnavailable
 	ErrServiceUnavailable     = model.ErrServiceUnavailable
 	ErrNoEndpoints            = model.ErrNoEndpoints
+	ErrRateLimited            = model.ErrRateLimited
 	ErrCircuitOpen            = breaker.ErrOpen
 	ErrDenied                 = model.ErrDenied
 	ErrProtocolMismatch       = errors.New("node: service protocol mismatch")
@@ -48,6 +49,8 @@ func Reason(err error) string {
 		return "service_unavailable"
 	case errors.Is(err, ErrNoEndpoints):
 		return "no_endpoints"
+	case errors.Is(err, ErrRateLimited):
+		return "rate_limited"
 	case errors.Is(err, ErrCircuitOpen):
 		return "circuit_open"
 	case errors.Is(err, ErrProtocolMismatch):

@@ -145,6 +145,51 @@ func (w WeightedTarget) Validate() error {
 	return nil
 }
 
+// HeaderRoute directs HTTP requests matching a header condition to endpoints
+// matching Owner and/or MatchLabels (canary/lane routing).
+type HeaderRoute struct {
+	Header      string            `json:"header"`
+	Exact       string            `json:"exact,omitempty"`
+	Prefix      string            `json:"prefix,omitempty"`
+	Owner       spiffeid.ID       `json:"owner,omitzero"`
+	MatchLabels map[string]string `json:"match_labels,omitempty"`
+}
+
+func (r HeaderRoute) Validate() error {
+	if r.Header == "" || strings.ContainsAny(r.Header, " \t\r\n:") {
+		return ErrInvalid
+	}
+	if (r.Exact == "" && r.Prefix == "") || (r.Exact != "" && r.Prefix != "") {
+		return ErrInvalid
+	}
+	if r.Owner.IsZero() && len(r.MatchLabels) == 0 {
+		return ErrInvalid
+	}
+	for k, v := range r.MatchLabels {
+		if k == "" || strings.ContainsAny(k, " \t\r\n") || strings.ContainsAny(v, "\t\r\n") {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+// RateLimitPolicy enforces a per-node token-bucket rate limit on outbound
+// HTTP/gRPC calls to the target service.
+type RateLimitPolicy struct {
+	RequestsPerSecond float64 `json:"requests_per_second"`
+	Burst             int     `json:"burst,omitempty"`
+}
+
+func (r *RateLimitPolicy) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.RequestsPerSecond <= 0 || r.Burst < 0 {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // TrafficConfig holds the orthogonal traffic governance knobs projected onto
 // OutboundService entries.
 type TrafficConfig struct {
@@ -153,6 +198,8 @@ type TrafficConfig struct {
 	OutlierDetection *OutlierDetection   `json:"outlier_detection,omitempty"`
 	CellAffinity     *CellAffinityPolicy `json:"cell_affinity,omitempty"`
 	Weights          []WeightedTarget    `json:"weights,omitempty"`
+	HeaderRoutes     []HeaderRoute       `json:"header_routes,omitempty"`
+	RateLimit        *RateLimitPolicy    `json:"rate_limit,omitempty"`
 }
 
 func (c *TrafficConfig) Validate() error {
@@ -175,6 +222,14 @@ func (c *TrafficConfig) Validate() error {
 		if err := w.Validate(); err != nil {
 			return err
 		}
+	}
+	for _, hr := range c.HeaderRoutes {
+		if err := hr.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := c.RateLimit.Validate(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -215,6 +270,22 @@ func (c *TrafficConfig) Clone() *TrafficConfig {
 				Weight:      w.Weight,
 			}
 		}
+	}
+	if len(c.HeaderRoutes) > 0 {
+		out.HeaderRoutes = make([]HeaderRoute, len(c.HeaderRoutes))
+		for i, hr := range c.HeaderRoutes {
+			out.HeaderRoutes[i] = HeaderRoute{
+				Header:      hr.Header,
+				Exact:       hr.Exact,
+				Prefix:      hr.Prefix,
+				Owner:       hr.Owner,
+				MatchLabels: maps.Clone(hr.MatchLabels),
+			}
+		}
+	}
+	if c.RateLimit != nil {
+		cp := *c.RateLimit
+		out.RateLimit = &cp
 	}
 	return out
 }

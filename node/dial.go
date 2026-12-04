@@ -16,6 +16,16 @@ func PeerFromContext(ctx context.Context) (spiffeid.ID, bool) {
 	return dataplane.PeerFromContext(ctx)
 }
 
+// CallerInfo describes the verified peer identity and service metadata for an
+// inbound HTTP or gRPC request.
+type CallerInfo = dataplane.CallerInfo
+
+// CallerFromContext returns the verified caller metadata for an inbound HTTP
+// or gRPC request handled by ServeHTTP, ServeGRPC, or NewGRPCServer.
+func CallerFromContext(ctx context.Context) (CallerInfo, bool) {
+	return dataplane.CallerFromContext(ctx)
+}
+
 // WaitService waits for a locally selectable endpoint, not remote business health.
 // Start must have been called. Cancel ctx to stop waiting for a missing service.
 func (n *Node) WaitService(ctx context.Context, ref ServiceRef) error {

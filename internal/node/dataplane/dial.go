@@ -5,10 +5,11 @@ import (
 	"crypto/tls"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"time"
 
-	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/internal/node/breaker"
+	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
 )
 
@@ -16,7 +17,17 @@ func (r *Runtime) Dial(ctx context.Context, ref model.ServiceRef) (net.Conn, err
 	return r.DialPlan(ctx, ref, r.CurrentPlan())
 }
 
+// DialFiltered dials an endpoint of ref from the current plan that satisfies
+// match (used for header-based canary/lane routing).
+func (r *Runtime) DialFiltered(ctx context.Context, ref model.ServiceRef, match func(model.Endpoint) bool) (net.Conn, error) {
+	return r.dialPlanFiltered(ctx, ref, r.CurrentPlan(), match)
+}
+
 func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.Plan) (net.Conn, error) {
+	return r.dialPlanFiltered(ctx, ref, p, nil)
+}
+
+func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p *model.Plan, match func(model.Endpoint) bool) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -63,6 +74,9 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 	fallback := !panicBypass && needsDrainFallback(endpoints, circuits, now)
 	candidates := make([]dialCandidate, 0, len(endpoints))
 	for _, endpoint := range endpoints {
+		if match != nil && !match(endpoint) {
+			continue
+		}
 		circuit := circuits[keyOf(endpoint)]
 		if !endpoint.Serving || !now.Before(endpoint.LeaseExpiresAt) {
 			continue
@@ -145,4 +159,110 @@ func (r *Runtime) DialPlan(ctx context.Context, ref model.ServiceRef, p *model.P
 		}
 	}
 	return nil, last
+}
+
+// DialEndpoint dials a specific authorized endpoint address from the current
+// fresh signed plan while enforcing SPIFFE mTLS owner verification, outlier
+// circuit breaking, and connection admission.
+func (r *Runtime) DialEndpoint(ctx context.Context, ref model.ServiceRef, addr netip.AddrPort) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p := r.CurrentPlan()
+	if !Fresh(p) {
+		return nil, model.ErrPlanUnavailable
+	}
+	out := r.outbound(p, ref)
+	if out == nil {
+		return nil, model.ErrServiceUnavailable
+	}
+	now := time.Now()
+	var endpoint model.Endpoint
+	found := false
+	for _, e := range out.Endpoints {
+		if e.Address == addr && e.Serving && now.Before(e.LeaseExpiresAt) {
+			endpoint = e
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, model.ErrNoEndpoints
+	}
+	hasOutlier := out.Traffic != nil && out.Traffic.OutlierDetection != nil
+	cfg := breakerConfigFor(out)
+	maxPct := maxEjectionPercentFor(out)
+	hasCapCfg := maxPct > 0 && maxPct < 100
+	r.mu.Lock()
+	if r.outlierConfigured == nil {
+		r.outlierConfigured = map[endpointKey]bool{}
+	}
+	circuits := make(map[endpointKey]*breaker.Breaker, len(out.Endpoints))
+	for _, e := range out.Endpoints {
+		key := keyOf(e)
+		circuit := r.circuits[key]
+		if circuit == nil {
+			circuit = breaker.New(cfg)
+			r.circuits[key] = circuit
+		} else if hasOutlier {
+			circuit.ConfigureWithCap(cfg, !hasCapCfg)
+		} else if r.outlierConfigured[key] {
+			circuit.ConfigureWithCap(breaker.Config{}, true)
+		}
+		if hasOutlier {
+			r.outlierConfigured[key] = true
+		} else {
+			delete(r.outlierConfigured, key)
+		}
+		circuits[key] = circuit
+	}
+	r.mu.Unlock()
+
+	ejectedCount, maxEjected, hasCap := ejectionStats(out.Endpoints, circuits, now, maxPct)
+	panicBypass := hasCap && ejectedCount > maxEjected
+	circuit := circuits[keyOf(endpoint)]
+	probe, err := circuit.AllowWithProbe()
+	if err != nil && !panicBypass {
+		return nil, err
+	}
+	baseTimeout := r.timeout
+	if out.Traffic != nil && out.Traffic.Timeout != nil && out.Traffic.Timeout.Connect > 0 {
+		baseTimeout = out.Traffic.Timeout.Connect
+	}
+	attemptTimeout := baseTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		attemptTimeout = min(attemptTimeout, time.Until(deadline))
+	}
+	native := r.x509Source
+	tlsCfg := tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(endpoint.Owner))
+	dialCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	conn, err := (&tls.Dialer{NetDialer: &net.Dialer{}, Config: tlsCfg}).DialContext(dialCtx, "tcp", endpoint.Address.String())
+	cancel()
+	if err != nil {
+		if canceled := ctx.Err(); canceled != nil {
+			if probe {
+				circuit.CancelProbe()
+				r.notifyAvailability()
+			}
+			return nil, canceled
+		}
+		if observer := r.Observer(); observer != nil {
+			observer.DialFailed(ref, endpoint.Address, err)
+		}
+		changed := r.recordFailure(out.Endpoints, circuit, time.Now(), maxPct)
+		if probe || changed {
+			r.notifyAvailability()
+		}
+		return nil, err
+	}
+	circuit.OnSuccess()
+	if probe {
+		r.notifyAvailability()
+	}
+	tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, endpoint: endpoint, ready: true}
+	if err := r.admit(tracked); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return tracked, nil
 }

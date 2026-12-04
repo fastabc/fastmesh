@@ -199,6 +199,12 @@ func (c State) trafficFor(tenant, service, port string) *model.TrafficConfig {
 		if len(cloned.Weights) > 0 {
 			merged.Weights = cloned.Weights
 		}
+		if len(cloned.HeaderRoutes) > 0 {
+			merged.HeaderRoutes = cloned.HeaderRoutes
+		}
+		if cloned.RateLimit != nil {
+			merged.RateLimit = cloned.RateLimit
+		}
 	}
 	for _, tp := range policies {
 		if tp.Port == "" {

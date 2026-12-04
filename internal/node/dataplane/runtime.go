@@ -25,6 +25,7 @@ type Runtime struct {
 	circuits          map[endpointKey]*breaker.Breaker
 	outlierConfigured map[endpointKey]bool
 	connections       map[endpointKey]int
+	limiters          map[model.ServiceRef]*tokenBucket
 	zero              chan struct{}
 	changed           chan struct{}
 }

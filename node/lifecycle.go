@@ -39,9 +39,13 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	n.ctx, n.cancel = context.WithCancel(ctx)
 	n.mu.Unlock()
 	launched := false
+	renewLaunched := false
 	defer func() {
 		if !launched {
 			close(n.runDone)
+		}
+		if !renewLaunched {
+			close(n.renewDone)
 		}
 		close(n.initDone)
 		if err != nil {
@@ -67,6 +71,10 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	n.mu.Unlock()
 	launched = true
 	go n.runControl(cfg)
+	if n.autoRenewEnabled() {
+		renewLaunched = true
+		go n.runAutoRenew()
+	}
 	go func() { <-n.ctx.Done(); _ = n.Close() }()
 	return n.awaitUsablePlan(ready)
 }
@@ -102,6 +110,7 @@ func (n *Node) Close() error {
 		if waitStart {
 			<-n.initDone
 			<-n.runDone
+			<-n.renewDone
 		}
 		n.mu.Lock()
 		bindings := make([]*Listener, 0, len(n.bindings))

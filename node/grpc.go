@@ -3,7 +3,10 @@ package node
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
@@ -44,15 +47,121 @@ func (n *Node) NewGRPCServer(ctx context.Context, service ServiceRef) (*grpc.Ser
 	return server, listener, nil
 }
 
-// GRPCDialOptions uses the mesh's authenticated connection as gRPC transport
-// and installs unary traffic governance (timeouts, retries, outlier reporting).
+// GRPCDialOptions uses the mesh's authenticated connection as gRPC transport,
+// registers a per-Node native fastmesh:/// endpoint resolver with round-robin
+// SubConn balancing, and installs unary and streaming traffic governance.
 func (n *Node) GRPCDialOptions(service ServiceRef) []grpc.DialOption {
 	return []grpc.DialOption{
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return n.Dial(ctx, service) }),
+		grpc.WithResolvers(n.grpcResolverBuilder(service)),
+		grpc.WithDefaultServiceConfig(defaultGRPCServiceConfig),
+		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			if ap, err := netip.ParseAddrPort(addr); err == nil && ap.IsValid() {
+				return n.dialEndpoint(ctx, service, ap)
+			}
+			return n.Dial(ctx, service)
+		}),
 		grpc.WithTransportCredentials(meshCredentials{service: service}),
 		grpc.WithAuthority(service.Service + ".mesh"),
 		grpc.WithChainUnaryInterceptor(n.grpcUnaryClientInterceptor(service)),
+		grpc.WithChainStreamInterceptor(n.grpcStreamClientInterceptor(service)),
 	}
+}
+
+func (n *Node) recordGRPCEndpointOutcome(service ServiceRef, parentCtx context.Context, pr *peer.Peer, err error) {
+	if pr == nil {
+		return
+	}
+	info, ok := pr.AuthInfo.(dataplane.AuthInfo)
+	if !ok || !info.Endpoint.Address.IsValid() {
+		return
+	}
+	if err == nil || errors.Is(err, io.EOF) {
+		n.runtime.RecordEndpointResult(service, info.Endpoint, true)
+		return
+	}
+	if parentCtx.Err() != nil {
+		return
+	}
+	switch status.Code(err) {
+	case codes.Unavailable, codes.ResourceExhausted, codes.Internal, codes.DeadlineExceeded:
+		n.runtime.RecordEndpointResult(service, info.Endpoint, false)
+	default:
+		n.runtime.RecordEndpointResult(service, info.Endpoint, true)
+	}
+}
+
+func (n *Node) grpcStreamClientInterceptor(service ServiceRef) grpc.StreamClientInterceptor {
+	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		p := n.runtime.CurrentPlan()
+		out := n.runtime.Outbound(p, service)
+		if out != nil && out.Traffic != nil && out.Traffic.RateLimit != nil && !n.runtime.AllowRequest(service, out.Traffic.RateLimit) {
+			return nil, status.Error(codes.ResourceExhausted, ErrRateLimited.Error())
+		}
+		var reqTimeout time.Duration
+		if out != nil && out.Traffic != nil && out.Traffic.Timeout != nil {
+			reqTimeout = out.Traffic.Timeout.Request
+		}
+		streamCtx := ctx
+		var cancel context.CancelFunc
+		if reqTimeout > 0 {
+			streamCtx, cancel = context.WithTimeout(ctx, reqTimeout)
+		}
+		var pr peer.Peer
+		callOpts := make([]grpc.CallOption, len(opts)+1)
+		copy(callOpts, opts)
+		callOpts[len(opts)] = grpc.Peer(&pr)
+		cs, err := streamer(streamCtx, desc, cc, method, callOpts...)
+		if err != nil {
+			if cancel != nil {
+				cancel()
+			}
+			n.recordGRPCEndpointOutcome(service, ctx, &pr, err)
+			return nil, err
+		}
+		return &governedClientStream{
+			ClientStream: cs,
+			node:         n,
+			service:      service,
+			parentCtx:    ctx,
+			peer:         &pr,
+			cancel:       cancel,
+		}, nil
+	}
+}
+
+type governedClientStream struct {
+	grpc.ClientStream
+	node      *Node
+	service   ServiceRef
+	parentCtx context.Context
+	peer      *peer.Peer
+	cancel    context.CancelFunc
+	once      sync.Once
+}
+
+func (s *governedClientStream) finish(err error) {
+	s.once.Do(func() {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		s.node.recordGRPCEndpointOutcome(s.service, s.parentCtx, s.peer, err)
+	})
+}
+
+func (s *governedClientStream) RecvMsg(m any) error {
+	err := s.ClientStream.RecvMsg(m)
+	if err != nil {
+		s.finish(err)
+	}
+	return err
+}
+
+func (s *governedClientStream) SendMsg(m any) error {
+	err := s.ClientStream.SendMsg(m)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.finish(err)
+	}
+	return err
 }
 
 func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientInterceptor {
@@ -62,6 +171,9 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 		var traffic *model.TrafficConfig
 		if out != nil {
 			traffic = out.Traffic
+		}
+		if traffic != nil && traffic.RateLimit != nil && !n.runtime.AllowRequest(service, traffic.RateLimit) {
+			return status.Error(codes.ResourceExhausted, ErrRateLimited.Error())
 		}
 		var reqTimeout, perTryTimeout time.Duration
 		if traffic != nil && traffic.Timeout != nil {
