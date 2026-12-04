@@ -288,6 +288,20 @@ func ComputeTopologyHash(p model.Plan) string {
 		if p.Inbound[i].Allow != nil && len(p.Inbound[i].Allow) == 0 {
 			c.Inbound[i].Allow = []model.InboundAllow{}
 		}
+		for j := range c.Inbound[i].Allow {
+			if l7 := c.Inbound[i].Allow[j].L7; l7 != nil && len(l7.Methods) > 1 {
+				cp := *l7
+				cp.Methods = append([]string(nil), l7.Methods...)
+				sort.Strings(cp.Methods)
+				c.Inbound[i].Allow[j].L7 = &cp
+			}
+			if g := c.Inbound[i].Allow[j].GRPC; g != nil && len(g.Methods) > 1 {
+				cp := *g
+				cp.Methods = append([]string(nil), g.Methods...)
+				sort.Strings(cp.Methods)
+				c.Inbound[i].Allow[j].GRPC = &cp
+			}
+		}
 		sort.Slice(c.Inbound[i].Allow, func(a, b int) bool {
 			return allowKey(c.Inbound[i].Allow[a]) < allowKey(c.Inbound[i].Allow[b])
 		})
@@ -321,13 +335,27 @@ func ComputeTopologyHash(p model.Plan) string {
 }
 
 func allowKey(a model.InboundAllow) string {
-	if a.L7 == nil {
-		return a.Source.String()
+	key := a.Source.String() + "\n" + string(a.Action.Effective()) + "\n" + string(a.Action)
+	if a.L7 != nil {
+		key += "\nl7:" + a.L7.Method + "\n" + a.L7.Path
+		if len(a.L7.Methods) > 0 || a.L7.PathPrefix != "" {
+			cp := *a.L7
+			if len(cp.Methods) > 1 {
+				cp.Methods = append([]string(nil), cp.Methods...)
+				sort.Strings(cp.Methods)
+			}
+			b, _ := json.Marshal(cp)
+			key += "\n" + string(b)
+		}
 	}
-	key := a.Source.String() + "\n" + a.L7.Method + "\n" + a.L7.Path
-	if len(a.L7.Methods) > 0 || a.L7.PathPrefix != "" {
-		b, _ := json.Marshal(a.L7)
-		key += "\n" + string(b)
+	if a.GRPC != nil {
+		cp := *a.GRPC
+		if len(cp.Methods) > 1 {
+			cp.Methods = append([]string(nil), cp.Methods...)
+			sort.Strings(cp.Methods)
+		}
+		b, _ := json.Marshal(cp)
+		key += "\ngrpc:" + string(b)
 	}
 	return key
 }

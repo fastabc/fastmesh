@@ -34,28 +34,43 @@ func CompileWithDeadlines(c State, revision int64, recipient model.NodeIdentity,
 		owners, ownerSet := c.ownersFor(recipient.Tenant, name)
 		_, canBind := ownerSet[recipient.WorkloadID]
 		for _, port := range record.Spec.Ports {
-			in := model.InboundService{Service: name, Port: port, RequiresL7: record.Spec.RequiresL7, Allow: []model.InboundAllow{}}
-			allowed := false
+			effectiveRequiresL7 := record.Spec.RequiresL7 || port.RequiresL7
+			in := model.InboundService{Service: name, Port: port, RequiresL7: effectiveRequiresL7, Allow: []model.InboundAllow{}}
+			hasAllow := false
+			hasUnconditionalDeny := false
 			for _, rule := range rules {
 				if rule.Port != "" && rule.Port != port.Name {
 					continue
 				}
+				action := rule.Action.Effective()
 				for _, source := range c.members(rule.Source) {
 					if canBind {
-						in.Allow = append(in.Allow, model.InboundAllow{Source: source, L7: rule.L7})
+						in.Allow = append(in.Allow, model.InboundAllow{
+							Source: source,
+							Action: rule.Action,
+							L7:     rule.L7,
+							GRPC:   rule.GRPC,
+						})
 					}
 					if source == recipient.WorkloadID {
-						allowed = true
+						switch action {
+						case model.ActionAllow:
+							hasAllow = true
+						case model.ActionDeny:
+							if rule.L7 == nil && rule.GRPC == nil {
+								hasUnconditionalDeny = true
+							}
+						}
 					}
 				}
 			}
 			if canBind {
 				p.Inbound = append(p.Inbound, in)
 			}
-			if !allowed {
+			if !hasAllow || hasUnconditionalDeny {
 				continue
 			}
-			out := model.OutboundService{Service: name, Port: port, RequiresL7: record.Spec.RequiresL7, Owners: owners, Endpoints: []model.Endpoint{}}
+			out := model.OutboundService{Service: name, Port: port, RequiresL7: effectiveRequiresL7, Owners: owners, Endpoints: []model.Endpoint{}}
 			for _, e := range record.Endpoints {
 				if deadline != nil {
 					if updated, ok := deadline(e.Service, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {

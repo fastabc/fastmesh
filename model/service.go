@@ -14,8 +14,9 @@ type ServicePort struct {
 	Name string `json:"name"`
 	// Number is optional logical port metadata for operators and host UIs;
 	// actual bind and dial addresses are carried by registered Endpoint records.
-	Number   uint16 `json:"number,omitempty"`
-	Protocol string `json:"protocol"`
+	Number     uint16 `json:"number,omitempty"`
+	Protocol   string `json:"protocol"`
+	RequiresL7 bool   `json:"requires_l7,omitempty"`
 }
 
 type Service struct {
@@ -35,7 +36,7 @@ func (s Service) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, p := range s.Ports {
-		if !ExactName(p.Name) || seen[p.Name] || (p.Protocol != ProtocolTCP && p.Protocol != ProtocolHTTP && p.Protocol != ProtocolGRPC) || (s.RequiresL7 && p.Protocol != ProtocolHTTP && p.Protocol != ProtocolGRPC) {
+		if !ExactName(p.Name) || seen[p.Name] || (p.Protocol != ProtocolTCP && p.Protocol != ProtocolHTTP && p.Protocol != ProtocolGRPC) || ((s.RequiresL7 || p.RequiresL7) && p.Protocol != ProtocolHTTP && p.Protocol != ProtocolGRPC) {
 			return ErrInvalid
 		}
 		seen[p.Name] = true

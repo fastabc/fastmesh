@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/fastabc/fastmesh/model"
@@ -11,19 +12,23 @@ import (
 // ExplainQuery describes a single access evaluation query against a decoded
 // tenant state.
 type ExplainQuery struct {
-	Tenant  string
-	Source  spiffeid.ID
-	Service string
-	Port    string
-	Method  string
-	Path    string
-	Now     time.Time
+	Tenant      string
+	Source      spiffeid.ID
+	Service     string
+	Port        string
+	Method      string
+	Path        string
+	GRPCService string
+	GRPCMethod  string
+	Now         time.Time
 }
 
 // ExplainResult reports the structured authorization and endpoint readiness
 // outcome computed with the exact same predicates as CompileWithDeadlines.
 type ExplainResult struct {
 	Allowed          bool
+	Audited          bool
+	DeniedByPolicy   bool
 	Reason           string
 	ServiceExists    bool
 	PortExists       bool
@@ -83,7 +88,57 @@ func (c State) Explain(q ExplainQuery) ExplainResult {
 		}
 	}
 
-	hasL7Check := q.Method != "" || q.Path != ""
+	hasHTTPCheck := q.Method != "" || q.Path != ""
+	hasGRPCCheck := q.GRPCService != "" || q.GRPCMethod != ""
+	grpcFullMethod := ""
+	if q.GRPCService != "" && q.GRPCMethod != "" {
+		grpcFullMethod = "/" + q.GRPCService + "/" + q.GRPCMethod
+	} else if q.GRPCService == "" && strings.HasPrefix(q.GRPCMethod, "/") {
+		grpcFullMethod = q.GRPCMethod
+	}
+
+	matchRule := func(rule model.AuthorizationPolicy, action model.PolicyAction) bool {
+		isL4 := rule.L7 == nil && rule.GRPC == nil
+		if isL4 {
+			return true
+		}
+		switch {
+		case hasGRPCCheck:
+			if rule.GRPC != nil {
+				if grpcFullMethod != "" {
+					return rule.GRPC.Matches(grpcFullMethod)
+				}
+				if q.GRPCService != "" && q.GRPCMethod == "" {
+					return rule.GRPC.Method == "" && len(rule.GRPC.Methods) == 0 && (rule.GRPC.Service == "" || rule.GRPC.Service == q.GRPCService)
+				}
+				return false
+			}
+			if rule.L7 != nil && grpcFullMethod != "" {
+				return rule.L7.Matches("POST", grpcFullMethod)
+			}
+			return false
+		case hasHTTPCheck:
+			if rule.GRPC != nil {
+				return false
+			}
+			return rule.L7 != nil && rule.L7.Matches(q.Method, q.Path)
+		default:
+			// L4 query without L7/gRPC request details.
+			switch action {
+			case model.ActionDeny:
+				// Fail-closed L7/gRPC DENY on TCP ports; deferred on HTTP/gRPC ports.
+				return port.Protocol == model.ProtocolTCP
+			case model.ActionAllow:
+				return port.Protocol != model.ProtocolTCP
+			default:
+				return false
+			}
+		}
+	}
+
+	allowMatched := false
+	denyMatched := false
+	audited := false
 	for _, rule := range c.accessRulesFor(q.Tenant, q.Service) {
 		if rule.Port != "" && rule.Port != port.Name {
 			continue
@@ -91,18 +146,30 @@ func (c State) Explain(q ExplainQuery) ExplainResult {
 		if !slices.Contains(c.members(rule.Source), q.Source) {
 			continue
 		}
-		out.HasAccessRule = true
-		if rule.L7 == nil {
-			out.L7Matched = true
-			break
+		action := rule.Action.Effective()
+		if action == model.ActionAllow {
+			out.HasAccessRule = true
 		}
-		if !hasL7Check || rule.L7.Matches(q.Method, q.Path) {
-			out.L7Matched = true
-			break
+		if !matchRule(rule, action) {
+			continue
+		}
+		switch action {
+		case model.ActionAllow:
+			allowMatched = true
+		case model.ActionDeny:
+			denyMatched = true
+		case model.ActionAudit:
+			audited = true
 		}
 	}
 
+	out.Audited = audited
+	out.DeniedByPolicy = denyMatched
+	out.L7Matched = allowMatched
+
 	switch {
+	case denyMatched:
+		out.Reason = "denied_by_policy"
 	case !out.HasAccessRule:
 		out.Reason = "missing_authorization_policy"
 	case !out.L7Matched:

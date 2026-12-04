@@ -10,8 +10,10 @@ const PlanTypeURL = "fastmesh.plan.v1"
 const PlanCapability = "mesh.plan.v1"
 
 type InboundAllow struct {
-	Source spiffeid.ID `json:"source"`
-	L7     *HTTPMatch  `json:"l7,omitempty"`
+	Source spiffeid.ID  `json:"source"`
+	Action PolicyAction `json:"action,omitempty"`
+	L7     *HTTPMatch   `json:"l7,omitempty"`
+	GRPC   *GRPCMatch   `json:"grpc,omitempty"`
 }
 
 // An inbound entry also records permission to bind, including an empty allow
@@ -71,7 +73,9 @@ func (a InboundAllow) ValidFor(tenant string, in InboundService) bool {
 		Service: in.Service,
 		Port:    in.Port.Name,
 		Source:  Principal{ID: a.Source},
+		Action:  a.Action,
 		L7:      a.L7,
+		GRPC:    a.GRPC,
 	}).Validate() == nil
 }
 

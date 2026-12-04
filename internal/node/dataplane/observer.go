@@ -1,6 +1,7 @@
 package dataplane
 
 import (
+	"log/slog"
 	"net/netip"
 	"time"
 
@@ -17,6 +18,12 @@ type Observer interface {
 	ConnRevoked(dir model.Direction, svc model.ServiceRef, peer spiffeid.ID)
 	DialFailed(svc model.ServiceRef, endpoint netip.AddrPort, err error)
 	ControlContact(addr string, err error)
+}
+
+// AuditObserver is an optional extension interface that an Observer may
+// implement to receive callbacks whenever an AUDIT AuthorizationPolicy matches.
+type AuditObserver interface {
+	PolicyAudited(dir model.Direction, svc model.ServiceRef, peer spiffeid.ID, allowed bool, detail string)
 }
 
 func (r *Runtime) Applied(p *model.Plan) {
@@ -38,4 +45,21 @@ func (r *Runtime) denied(c *Conn) {
 		}
 		observer.ConnDenied(dir, c.ref, c.peer, model.ErrDenied.Error())
 	}
+}
+
+// RecordAudit notifies an optional AuditObserver and writes a structured audit
+// log entry when an AUDIT AuthorizationPolicy matches. Must be called without
+// holding internal runtime locks.
+func (r *Runtime) RecordAudit(dir model.Direction, ref model.ServiceRef, peer spiffeid.ID, allowed bool, detail string) {
+	if obs, ok := r.Observer().(AuditObserver); ok {
+		obs.PolicyAudited(dir, ref, peer, allowed, detail)
+	}
+	slog.Info("fastmesh: policy audited",
+		"direction", dir,
+		"service", ref.Service,
+		"port", ref.Port,
+		"peer", peer.String(),
+		"allowed", allowed,
+		"detail", detail,
+	)
 }

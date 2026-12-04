@@ -57,9 +57,9 @@ func (s *executionState) outboundEndpoint(ref model.ServiceRef, key endpointKey)
 }
 
 func compileInboundEntry(in *model.InboundService) *compiledInbound {
-	ci := &compiledInbound{service: in, hasL7: in.RequiresL7}
+	ci := &compiledInbound{service: in, hasL7: in.RequiresL7 || in.Port.RequiresL7}
 	for _, rule := range in.Allow {
-		if rule.L7 != nil {
+		if rule.L7 != nil || rule.GRPC != nil {
 			ci.hasL7 = true
 			break
 		}

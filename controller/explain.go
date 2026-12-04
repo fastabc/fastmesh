@@ -13,18 +13,22 @@ import (
 // ExplainRequest asks the control plane why a source workload can or cannot
 // reach a target service/port (and optional HTTP/gRPC method+path).
 type ExplainRequest struct {
-	Tenant  string
-	Source  spiffeid.ID
-	Service string
-	Port    string
-	Method  string
-	Path    string
+	Tenant      string
+	Source      spiffeid.ID
+	Service     string
+	Port        string
+	Method      string
+	Path        string
+	GRPCService string
+	GRPCMethod  string
 }
 
 // AccessExplanation reports a structured control-plane diagnosis without
 // leaking mesh topology to untrusted data-plane clients.
 type AccessExplanation struct {
 	Allowed          bool
+	Audited          bool
+	DeniedByPolicy   bool
 	Reason           string
 	ServiceExists    bool
 	PortExists       bool
@@ -59,16 +63,20 @@ func (c *Controller) ExplainAccess(ctx context.Context, req ExplainRequest) (Acc
 		return AccessExplanation{}, err
 	}
 	res := cat.Explain(compiler.ExplainQuery{
-		Tenant:  tenant,
-		Source:  req.Source,
-		Service: req.Service,
-		Port:    req.Port,
-		Method:  req.Method,
-		Path:    req.Path,
-		Now:     time.Now().UTC(),
+		Tenant:      tenant,
+		Source:      req.Source,
+		Service:     req.Service,
+		Port:        req.Port,
+		Method:      req.Method,
+		Path:        req.Path,
+		GRPCService: req.GRPCService,
+		GRPCMethod:  req.GRPCMethod,
+		Now:         time.Now().UTC(),
 	})
 	return AccessExplanation{
 		Allowed:          res.Allowed,
+		Audited:          res.Audited,
+		DeniedByPolicy:   res.DeniedByPolicy,
 		Reason:           res.Reason,
 		ServiceExists:    res.ServiceExists,
 		PortExists:       res.PortExists,

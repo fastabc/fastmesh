@@ -19,13 +19,20 @@ import (
 func (r *Runtime) Listen(ctx context.Context, ref model.ServiceRef, address string, httpMode bool) (*Listener, error) {
 	state := r.state()
 	ci := state.inboundEntry(ref)
-	if !state.fresh(time.Now()) || ci == nil || ci.service == nil || (ci.service.RequiresL7 && !httpMode) || (httpMode && ci.service.Port.Protocol != "http" && ci.service.Port.Protocol != "grpc") {
+	if !state.fresh(time.Now()) || ci == nil || ci.service == nil || ((ci.service.RequiresL7 || ci.service.Port.RequiresL7) && !httpMode) || (httpMode && ci.service.Port.Protocol != "http" && ci.service.Port.Protocol != "grpc") {
 		return nil, model.ErrDenied
 	}
 	native := r.x509Source
 	cfg := tlsconfig.MTLSServerConfig(native, native, func(peer spiffeid.ID, _ [][]*x509.Certificate) error {
 		state := r.state()
-		if !state.fresh(time.Now()) || !allowedCompiledInbound(state.inboundEntry(ref), peer, httpMode, false, "", "") {
+		if !state.fresh(time.Now()) {
+			return model.ErrDenied
+		}
+		dec := evaluateCompiledInbound(state.inboundEntry(ref), peer, httpMode, authzModeL4, "", "")
+		if !dec.Allowed {
+			if dec.Audited {
+				r.RecordAudit(model.DirectionInbound, ref, peer, false, "l4")
+			}
 			return model.ErrDenied
 		}
 		return nil
@@ -185,14 +192,22 @@ func (l *Listener) finishHandshake(c *Conn, peer spiffeid.ID) bool {
 		return false
 	} // Already selected for eviction.
 	l.runtime.mu.Lock()
-	defer l.runtime.mu.Unlock()
 	c.peer = peer
 	state := l.runtime.state()
-	if l.runtime.closed || !state.fresh(time.Now()) || !c.allowedState(state) {
-		return false
+	var dec AuthzDecision
+	allowed := false
+	if !l.runtime.closed && state.fresh(time.Now()) {
+		dec = evaluateCompiledInbound(state.inboundEntry(c.ref), peer, c.httpMode, authzModeL4, "", "")
+		allowed = dec.Allowed
+		if allowed {
+			c.ready = true
+		}
 	}
-	c.ready = true
-	return true
+	l.runtime.mu.Unlock()
+	if dec.Audited && (!c.httpMode || !allowed) {
+		l.runtime.RecordAudit(model.DirectionInbound, c.ref, peer, allowed, "l4")
+	}
+	return allowed
 }
 
 func (l *Listener) stop() {

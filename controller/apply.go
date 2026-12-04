@@ -40,14 +40,18 @@ type ServiceSpec struct {
 
 // AllowRule authorizes a workload SPIFFE ID or principal group to call a service.
 type AllowRule struct {
-	Name       string   `json:"name,omitempty" yaml:"name,omitempty"`
-	From       string   `json:"from,omitempty" yaml:"from,omitempty"`
-	Group      string   `json:"group,omitempty" yaml:"group,omitempty"`
-	Port       string   `json:"port,omitempty" yaml:"port,omitempty"`
-	Method     string   `json:"method,omitempty" yaml:"method,omitempty"`
-	Path       string   `json:"path,omitempty" yaml:"path,omitempty"`
-	Methods    []string `json:"methods,omitempty" yaml:"methods,omitempty"`
-	PathPrefix string   `json:"path_prefix,omitempty" yaml:"path_prefix,omitempty"`
+	Name        string             `json:"name,omitempty" yaml:"name,omitempty"`
+	From        string             `json:"from,omitempty" yaml:"from,omitempty"`
+	Group       string             `json:"group,omitempty" yaml:"group,omitempty"`
+	Port        string             `json:"port,omitempty" yaml:"port,omitempty"`
+	Action      model.PolicyAction `json:"action,omitempty" yaml:"action,omitempty"`
+	Method      string             `json:"method,omitempty" yaml:"method,omitempty"`
+	Path        string             `json:"path,omitempty" yaml:"path,omitempty"`
+	Methods     []string           `json:"methods,omitempty" yaml:"methods,omitempty"`
+	PathPrefix  string             `json:"path_prefix,omitempty" yaml:"path_prefix,omitempty"`
+	GRPCService string             `json:"grpc_service,omitempty" yaml:"grpc_service,omitempty"`
+	GRPCMethod  string             `json:"grpc_method,omitempty" yaml:"grpc_method,omitempty"`
+	GRPCMethods []string           `json:"grpc_methods,omitempty" yaml:"grpc_methods,omitempty"`
 }
 
 // Apply idempotently reconciles the tenant's topology and policy to match spec,
@@ -149,19 +153,33 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 					PathPrefix: rule.PathPrefix,
 				}
 			}
+			var grpcMatch *model.GRPCMatch
+			if rule.GRPCService != "" || rule.GRPCMethod != "" || len(rule.GRPCMethods) > 0 {
+				grpcMatch = &model.GRPCMatch{
+					Service: rule.GRPCService,
+					Method:  rule.GRPCMethod,
+					Methods: rule.GRPCMethods,
+				}
+			}
 			authzName := rule.Name
 			if authzName == "" {
 				methods := append([]string(nil), rule.Methods...)
 				slices.Sort(methods)
+				grpcMethods := append([]string(nil), rule.GRPCMethods...)
+				slices.Sort(grpcMethods)
 				authzName = deterministicName(
 					svc.Name,
 					"allow",
 					principal.String(),
 					rule.Port,
+					string(rule.Action),
 					rule.Method,
 					rule.Path,
 					rule.PathPrefix,
 					strings.Join(methods, ","),
+					rule.GRPCService,
+					rule.GRPCMethod,
+					strings.Join(grpcMethods, ","),
 				)
 			}
 			authzPolicy := model.AuthorizationPolicy{
@@ -170,7 +188,9 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 				Service: svc.Name,
 				Port:    rule.Port,
 				Source:  principal,
+				Action:  rule.Action,
 				L7:      l7,
+				GRPC:    grpcMatch,
 			}
 			if err := authzPolicy.Validate(); err != nil {
 				return fmt.Errorf("controller: apply: service %q allow %q: %w", svc.Name, authzName, err)

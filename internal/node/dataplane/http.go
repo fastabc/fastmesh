@@ -35,7 +35,18 @@ func (r *Runtime) HTTPHandler(ref model.ServiceRef, next http.Handler) http.Hand
 			http.Error(w, "service access denied", http.StatusForbidden)
 			return
 		}
-		if !ok || !state.fresh(time.Now()) || !allowedCompiledInbound(ci, id, true, true, req.Method, req.URL.Path) {
+		if !ok || !state.fresh(time.Now()) {
+			if observer != nil {
+				observer.ConnDenied(model.DirectionInbound, ref, id, model.ErrDenied.Error())
+			}
+			http.Error(w, "service access denied", http.StatusForbidden)
+			return
+		}
+		dec := evaluateCompiledInbound(ci, id, true, authzModeHTTP, req.Method, req.URL.Path)
+		if dec.Audited {
+			r.RecordAudit(model.DirectionInbound, ref, id, dec.Allowed, req.Method+" "+req.URL.Path)
+		}
+		if !dec.Allowed {
 			if observer != nil {
 				observer.ConnDenied(model.DirectionInbound, ref, id, model.ErrDenied.Error())
 			}

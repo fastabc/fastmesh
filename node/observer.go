@@ -25,6 +25,12 @@ type Observer interface {
 	ControlContact(string, error)
 }
 
+// AuditObserver is an optional extension interface that an Observer may
+// implement to receive callbacks whenever an AUDIT AuthorizationPolicy matches.
+type AuditObserver interface {
+	PolicyAudited(dir Direction, svc ServiceRef, peer spiffeid.ID, allowed bool, detail string)
+}
+
 func WithObserver(o Observer) Option {
 	return func(c *Config) error { c.Observer = o; return nil }
 }

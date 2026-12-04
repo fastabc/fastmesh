@@ -184,7 +184,7 @@ func decodeValidInboundAllow(tenant string, in model.InboundService, raw json.Ra
 		return model.InboundAllow{}, false
 	}
 	for key := range fields {
-		if key != "source" && key != "l7" {
+		if key != "source" && key != "action" && key != "l7" && key != "grpc" {
 			return model.InboundAllow{}, false
 		}
 	}
@@ -195,6 +195,17 @@ func decodeValidInboundAllow(tenant string, in model.InboundService, raw json.Ra
 		}
 		for key := range l7 {
 			if key != "method" && key != "path" && key != "methods" && key != "path_prefix" {
+				return model.InboundAllow{}, false
+			}
+		}
+	}
+	if grpcRaw, ok := fields["grpc"]; ok && len(grpcRaw) > 0 && string(grpcRaw) != "null" {
+		var grpcFields map[string]json.RawMessage
+		if json.Unmarshal(grpcRaw, &grpcFields) != nil {
+			return model.InboundAllow{}, false
+		}
+		for key := range grpcFields {
+			if key != "service" && key != "method" && key != "methods" {
 				return model.InboundAllow{}, false
 			}
 		}

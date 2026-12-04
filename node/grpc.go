@@ -92,7 +92,14 @@ func (n *Node) GRPCAuthorizer(service ServiceRef) (grpc.UnaryServerInterceptor, 
 			return status.Error(codes.Unauthenticated, "wrong mesh service")
 		}
 		plan := n.runtime.CurrentPlan()
-		if !dataplane.Fresh(plan) || !n.runtime.AllowedInboundMethodPath(plan, service, info.ID, true, true, "POST", method) {
+		if !dataplane.Fresh(plan) {
+			return status.Error(codes.PermissionDenied, "service access denied")
+		}
+		dec := n.runtime.AuthorizeGRPC(plan, service, info.ID, method)
+		if dec.Audited {
+			n.runtime.RecordAudit(model.DirectionInbound, service, info.ID, dec.Allowed, method)
+		}
+		if !dec.Allowed {
 			return status.Error(codes.PermissionDenied, "service access denied")
 		}
 		return nil
