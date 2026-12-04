@@ -9,7 +9,7 @@
 | 1 | [quickstart](quickstart/README.zh.md) | 单进程零配置（`go run`） | `devmesh.Start`、`controller.Apply`（`WorkloadGroup` + L7 前缀）、`ServeHTTP`、`HTTPClient`、403 路径拒绝与 `ExplainAccess` 诊断 |
 | 2 | [app-config](app-config/README.zh.md) | 4 独立进程与目录 | `store/file`、`controller.Apply`、`node.Open`、ETag 304 配置热分发、坏配置回退与离线韧性 |
 | 3 | [microservices](microservices/README.zh.md) | 3 独立进程与目录 | 同一拓扑同时治理 HTTP（`/pay` 前缀）与 gRPC（`Health/Check` 放行、`Watch` 拒绝）、`ServeHTTP`、`ServeGRPC`、`HTTPClient(WithHTTPVersion)`、`GRPCDialOptions`、`WaitService` |
-| 4 | [managed-enrollment](managed-enrollment/README.zh.md) | HTTPS 入网 + mTLS Mesh | `spiffe.X509Issuer`、`controller.WithEnrollment`、`EnrollmentHandler`、`CreateEnrollmentToken`、`node.Join`（CSR 签发与离线重载）、`node.RenewEnrollment`、`RevokeNode` 实时断开与排空 |
+| 4 | [managed-enrollment](managed-enrollment/README.zh.md) | HTTPS 入网 + mTLS Mesh | `spiffe.X509Issuer`、`controller.WithEnrollment`、`EnrollmentHandler`、`CreateEnrollmentToken`、`node.Enroll`（CSR 签发与离线重载）、`node.RenewEnrollment`、`RevokeNode` 实时断开与排空 |
 | 5 | [observability](observability/README.zh.md) | 宿主 Observer 适配器 + `devmesh` 实流演示 | `node.Observer`、`controller.Observer`、`node.WithObserver`、`controller.Config.Observer`、`node.Status`、`Inspect` |
 
 ## 离线身份供应与独立模块构建

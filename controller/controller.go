@@ -6,13 +6,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fastabc/fastmesh/controller/admission"
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/controller/plancache"
+	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/election"
@@ -66,7 +66,7 @@ type Controller struct {
 	viewer            store.Viewer
 	elector           *election.Elector
 	ownsElection      bool
-	admission         *admission.Admission
+	sessionauth       *sessionauth.Authenticator
 	enrollment        *enrollment.Manager
 	endpoints         *endpoint.Manager
 	index             *index.Index
@@ -140,7 +140,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	})
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
-	c.admission = &admission.Admission{
+	c.sessionauth = &sessionauth.Authenticator{
 		Objects:         c.objects,
 		NodeObject:      c.index.NodeObject,
 		DevInsecure:     cfg.DevInsecure,

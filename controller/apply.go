@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -26,7 +26,8 @@ type MeshSpec struct {
 	Services []ServiceSpec         `json:"services,omitempty" yaml:"services,omitempty"`
 }
 
-// ServiceSpec declares a service, its bind providers, and its inbound allow rules.
+// ServiceSpec declares a service, its bind providers (compiled to model.BindPolicy),
+// and its inbound allow rules (compiled to model.AuthorizationPolicy).
 type ServiceSpec struct {
 	Name           string              `json:"name" yaml:"name"`
 	Ports          []model.ServicePort `json:"ports" yaml:"ports"`
@@ -81,8 +82,8 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 	}
 
 	desiredServices := make(map[string]model.Service, len(spec.Services))
-	desiredGrants := make(map[string]model.BindGrant)
-	desiredAccess := make(map[string]model.ServiceAccess)
+	desiredGrants := make(map[string]model.BindPolicy)
+	desiredAccess := make(map[string]model.AuthorizationPolicy)
 
 	for _, svcSpec := range spec.Services {
 		svc := model.Service{
@@ -101,11 +102,11 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 
 		addGrant := func(principal model.Principal) error {
 			grantName := deterministicName(svc.Name, "grant", principal.String())
-			grant := model.BindGrant{
-				Tenant:   tenant,
-				Name:     grantName,
-				Service:  svc.Name,
-				Workload: principal,
+			grant := model.BindPolicy{
+				Tenant:    tenant,
+				Name:      grantName,
+				Service:   svc.Name,
+				Principal: principal,
 			}
 			if err := grant.Validate(); err != nil {
 				return fmt.Errorf("controller: apply: service %q grant %q: %w", svc.Name, grantName, err)
@@ -162,7 +163,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 					strings.Join(methods, ","),
 				)
 			}
-			acc := model.ServiceAccess{
+			acc := model.AuthorizationPolicy{
 				Tenant:  tenant,
 				Name:    accessName,
 				Service: svc.Name,
@@ -199,8 +200,8 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 func validateReferences(
 	groups map[string]model.WorkloadGroup,
 	services map[string]model.Service,
-	grants map[string]model.BindGrant,
-	access map[string]model.ServiceAccess,
+	grants map[string]model.BindPolicy,
+	access map[string]model.AuthorizationPolicy,
 ) error {
 	groupOK := func(p model.Principal) bool {
 		if p.Group == "" {
@@ -210,8 +211,8 @@ func validateReferences(
 		return ok
 	}
 	for name, g := range grants {
-		if !groupOK(g.Workload) {
-			return fmt.Errorf("controller: apply: grant %q references undeclared group %q: %w", name, g.Workload.Group, model.ErrInvalid)
+		if !groupOK(g.Principal) {
+			return fmt.Errorf("controller: apply: grant %q references undeclared group %q: %w", name, g.Principal.Group, model.ErrInvalid)
 		}
 	}
 	for name, a := range access {
@@ -231,8 +232,8 @@ func marshalDesiredCatalog(
 	tenant string,
 	groups map[string]model.WorkloadGroup,
 	services map[string]model.Service,
-	grants map[string]model.BindGrant,
-	access map[string]model.ServiceAccess,
+	grants map[string]model.BindPolicy,
+	access map[string]model.AuthorizationPolicy,
 ) (map[store.ObjectKey][]byte, error) {
 	out := make(map[store.ObjectKey][]byte, len(groups)+len(services)+len(grants)+len(access))
 	for name, g := range groups {
@@ -250,29 +251,29 @@ func marshalDesiredCatalog(
 		out[store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name}] = data
 	}
 	for name, grant := range grants {
-		data, err := json.Marshal(storedSpec[model.BindGrant]{Spec: grant})
+		data, err := json.Marshal(storedSpec[model.BindPolicy]{Spec: grant})
 		if err != nil {
 			return nil, err
 		}
-		out[store.ObjectKey{Tenant: tenant, Kind: model.BindGrantKind, Name: name}] = data
+		out[store.ObjectKey{Tenant: tenant, Kind: model.BindPolicyKind, Name: name}] = data
 	}
 	for name, acc := range access {
-		data, err := json.Marshal(storedSpec[model.ServiceAccess]{Spec: acc})
+		data, err := json.Marshal(storedSpec[model.AuthorizationPolicy]{Spec: acc})
 		if err != nil {
 			return nil, err
 		}
-		out[store.ObjectKey{Tenant: tenant, Kind: model.ServiceAccessKind, Name: name}] = data
+		out[store.ObjectKey{Tenant: tenant, Kind: model.AuthorizationPolicyKind, Name: name}] = data
 	}
 	return out, nil
 }
 
 func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenant string, desired map[store.ObjectKey][]byte) error {
-	ranges := catalog.Ranges(tenant)
+	ranges := compiler.Ranges(tenant)
 	managedKinds := []string{
 		model.WorkloadGroupKind,
 		model.ServiceKind,
-		model.BindGrantKind,
-		model.ServiceAccessKind,
+		model.BindPolicyKind,
+		model.AuthorizationPolicyKind,
 	}
 	for range 8 {
 		view, err := viewer.View(ctx, ranges)
@@ -326,7 +327,7 @@ func (c *Controller) applyAtomic(ctx context.Context, viewer store.Viewer, tenan
 
 		if len(deletedServices) > 0 {
 			for _, obj := range view.Objects[store.Range{Tenant: tenant, Kind: model.EndpointKind}] {
-				var rec catalog.EndpointRecord
+				var rec compiler.EndpointRecord
 				if json.Unmarshal(obj.Data, &rec) == nil {
 					if _, removed := deletedServices[rec.Endpoint.Service]; removed {
 						changes = append(changes, store.ObjectChange{

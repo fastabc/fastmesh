@@ -128,5 +128,3 @@ func (s *Store) ReleaseLease(ctx context.Context, req store.LeaseRequest) error 
 	_, _ = s.client.Revoke(ctx, clientv3.LeaseID(req.Token))
 	return nil
 }
-
-

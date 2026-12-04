@@ -235,7 +235,7 @@ func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...nod
 	if tenant == "" {
 		tenant = model.DefaultTenant
 	}
-	token, err := c.Controller.CreateJoinToken(ctx, enrollment.CreateRequest{
+	token, err := c.Controller.CreateRegistrationToken(ctx, enrollment.CreateRequest{
 		Tenant: tenant,
 		TTL:    time.Hour,
 	})
@@ -249,7 +249,7 @@ func (c *Cluster) OpenNode(ctx context.Context, workloadName string, opts ...nod
 	baseOpts := []node.Option{
 		node.WithController(c.Addr, c.ControllerID.String()),
 		node.WithStateDir(stateDir),
-		node.WithJoinToken(token.Raw),
+		node.WithRegistrationToken(token.Raw),
 		node.WithTimeouts(2*time.Second, 2*time.Second, 2*time.Second),
 	}
 	n, err := node.Open(ctx, src, append(baseOpts, opts...)...)

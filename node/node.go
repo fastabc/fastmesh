@@ -19,10 +19,10 @@ import (
 )
 
 type Config struct {
-	Identity                                 spiffe.Source
-	ControllerAddrs, AllowedControllerIDs    []string
-	TrustDomain, Tenant, JoinToken, StateDir string
-	JoinTokenFile                            string
+	Identity                                         spiffe.Source
+	ControllerAddrs, AllowedControllerIDs            []string
+	TrustDomain, Tenant, RegistrationToken, StateDir string
+	RegistrationTokenFile                            string
 	// ListenAddress is the local bind IP and port; port zero requests an
 	// ephemeral port. Wildcard binds require a concrete AdvertiseAddress.
 	// AdvertiseAddress port zero reuses the actual listener port.
@@ -71,12 +71,12 @@ func New(cfg Config, options ...Option) (*Node, error) {
 			return nil, err
 		}
 	}
-	if cfg.JoinToken == "" && cfg.JoinTokenFile != "" {
-		raw, err := os.ReadFile(cfg.JoinTokenFile)
+	if cfg.RegistrationToken == "" && cfg.RegistrationTokenFile != "" {
+		raw, err := os.ReadFile(cfg.RegistrationTokenFile)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("node: read join token file: %w", err)
 		}
-		cfg.JoinToken = strings.TrimSpace(string(raw))
+		cfg.RegistrationToken = strings.TrimSpace(string(raw))
 	}
 	if cfg.Identity == nil || len(cfg.ControllerAddrs) == 0 || len(cfg.AllowedControllerIDs) == 0 || cfg.StateDir == "" || !model.ExactName(cfg.Tenant) {
 		return nil, errors.New("node: identity, controllers, controller allowlist, state directory and tenant required")

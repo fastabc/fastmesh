@@ -138,7 +138,7 @@ func (s *Server) authorize(ctx context.Context, id, tenant, typeURL string) (Ses
 	case model.PlanTypeURL:
 		capability = model.PlanCapability
 	}
-	if capability != "" && (session.Identity.Workload.IsZero() || !slices.Contains(session.Node.GetCapabilities(), capability)) {
+	if capability != "" && (session.Identity.WorkloadID.IsZero() || !slices.Contains(session.Node.GetCapabilities(), capability)) {
 		return session, status.Error(codes.PermissionDenied, "node has not enrolled "+capability+" capability")
 	}
 	return session, nil
@@ -147,11 +147,6 @@ func (s *Server) authorize(ctx context.Context, id, tenant, typeURL string) (Ses
 // StreamAggregatedResources delivers full snapshots, retaining rejected versions.
 func (s *Server) StreamAggregatedResources(stream grpc.BidiStreamingServer[discoveryv1.DiscoveryRequest, discoveryv1.DiscoveryResponse]) error {
 	return s.runFullSession(stream)
-}
-
-// DeltaAggregatedResources is unsupported; clients must use StreamAggregatedResources.
-func (s *Server) DeltaAggregatedResources(grpc.BidiStreamingServer[discoveryv1.DeltaDiscoveryRequest, discoveryv1.DeltaDiscoveryResponse]) error {
-	return status.Error(codes.Unimplemented, "discovery: delta stream unsupported; use StreamAggregatedResources")
 }
 
 func (s *Server) FetchSnapshot(ctx context.Context, req *discoveryv1.FetchSnapshotRequest) (*discoveryv1.FetchSnapshotResponse, error) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
@@ -136,17 +137,17 @@ func (n *Node) openControllers(addrs []string, opts []grpc.DialOption) ([]*grpc.
 }
 func (n *Node) enroll(ctx context.Context, workload spiffeid.ID, opts []grpc.DialOption) error {
 	var err error
-	if n.cfg.JoinToken == "" {
+	if n.cfg.RegistrationToken == "" {
 		return errors.New("node: join token required for first enrollment")
 	}
-	requestID, err := n.state.EnrollmentRequestID(n.cfg.JoinToken, workload.String())
+	requestID, err := n.state.RegistrationRequestID(n.cfg.RegistrationToken, workload.String())
 	if err != nil {
 		return err
 	}
 	for _, conn := range n.conns {
 		callCtx, cancel := context.WithTimeout(ctx, n.cfg.ConnectTimeout)
-		var registration *discoveryv1.RegisterResponse
-		registration, err = discoveryv1.NewBootstrapClient(conn).Register(callCtx, &discoveryv1.RegisterRequest{RequestId: requestID, JoinToken: n.cfg.JoinToken, NodeName: workload.String(), Capabilities: []string{model.PlanCapability}})
+		var registration *registrationv1.RegisterNodeResponse
+		registration, err = registrationv1.NewRegistrationServiceClient(conn).RegisterNode(callCtx, &registrationv1.RegisterNodeRequest{RequestId: requestID, RegistrationToken: n.cfg.RegistrationToken, NodeName: workload.String(), Capabilities: []string{model.PlanCapability}})
 		cancel()
 		if err == nil {
 			expectedTenant := n.cfg.Tenant
@@ -271,7 +272,7 @@ func (n *Node) prepareSession() (model.NodeIdentity, error) {
 	} else if loadErr != nil {
 		return model.NodeIdentity{}, loadErr
 	}
-	recipient := model.NodeIdentity{Tenant: n.cfg.Tenant, NodeID: n.nodeID, Workload: workload}
+	recipient := model.NodeIdentity{Tenant: n.cfg.Tenant, NodeID: n.nodeID, WorkloadID: workload}
 	n.runtime.SetRecipient(recipient)
 	if _, err := n.pipeline.Restore(n.ctx); err != nil {
 		return model.NodeIdentity{}, err

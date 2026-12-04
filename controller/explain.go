@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -50,15 +50,15 @@ func (c *Controller) ExplainAccess(ctx context.Context, req ExplainRequest) (Acc
 	if !ok {
 		return AccessExplanation{}, store.ErrViewUnsupported
 	}
-	view, err := viewer.View(ctx, catalog.Ranges(tenant))
+	view, err := viewer.View(ctx, compiler.Ranges(tenant))
 	if err != nil {
 		return AccessExplanation{}, err
 	}
-	cat, err := catalog.Decode(view, tenant)
+	cat, err := compiler.Decode(view, tenant)
 	if err != nil {
 		return AccessExplanation{}, err
 	}
-	res := cat.Explain(catalog.ExplainQuery{
+	res := cat.Explain(compiler.ExplainQuery{
 		Tenant:  tenant,
 		Source:  req.Source,
 		Service: req.Service,

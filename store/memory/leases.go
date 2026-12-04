@@ -77,5 +77,3 @@ func (s *Store) ReleaseLease(_ context.Context, req store.LeaseRequest) error {
 	delete(s.leases, req.Name)
 	return nil
 }
-
-

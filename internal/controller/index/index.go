@@ -13,7 +13,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/storekeys"
 
 	"github.com/fastabc/fastmesh/internal/backoff"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/expiry"
 	"github.com/fastabc/fastmesh/internal/storeutil"
 	"github.com/fastabc/fastmesh/model"
@@ -23,7 +23,7 @@ import (
 
 type sharedCatalog struct {
 	once    sync.Once
-	decoded catalog.Catalog
+	decoded compiler.State
 	err     error
 }
 
@@ -71,16 +71,16 @@ func (b *BindOwners) CanBind(service string, workload spiffeid.ID) bool {
 	return b.grouped.matches(service, workload)
 }
 
-func buildBindOwners(grants map[store.ObjectKey]model.BindGrant, groups map[string]model.WorkloadGroup) *BindOwners {
+func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[string]model.WorkloadGroup) *BindOwners {
 	if len(grants) == 0 {
 		return &BindOwners{}
 	}
 	estimated := 0
 	for _, g := range grants {
-		if !g.Workload.ID.IsZero() {
+		if !g.Principal.ID.IsZero() {
 			estimated++
-		} else if g.Workload.Group != "" {
-			estimated += len(groups[g.Workload.Group].Members)
+		} else if g.Principal.Group != "" {
+			estimated += len(groups[g.Principal.Group].Members)
 		}
 		if estimated > maxExpandedBindEntries {
 			break
@@ -94,10 +94,10 @@ func buildBindOwners(grants map[store.ObjectKey]model.BindGrant, groups map[stri
 				set = make(map[spiffeid.ID]struct{})
 				expanded[g.Service] = set
 			}
-			if !g.Workload.ID.IsZero() {
-				set[g.Workload.ID] = struct{}{}
-			} else if g.Workload.Group != "" {
-				for _, id := range groups[g.Workload.Group].Members {
+			if !g.Principal.ID.IsZero() {
+				set[g.Principal.ID] = struct{}{}
+			} else if g.Principal.Group != "" {
+				for _, id := range groups[g.Principal.Group].Members {
 					set[id] = struct{}{}
 				}
 			}
@@ -117,16 +117,16 @@ func buildBindOwners(grants map[store.ObjectKey]model.BindGrant, groups map[stri
 		fb.members[name] = m
 	}
 	for _, g := range grants {
-		if !g.Workload.ID.IsZero() {
+		if !g.Principal.ID.IsZero() {
 			if fb.direct[g.Service] == nil {
 				fb.direct[g.Service] = make(map[spiffeid.ID]struct{})
 			}
-			fb.direct[g.Service][g.Workload.ID] = struct{}{}
-		} else if g.Workload.Group != "" {
+			fb.direct[g.Service][g.Principal.ID] = struct{}{}
+		} else if g.Principal.Group != "" {
 			if fb.groups[g.Service] == nil {
 				fb.groups[g.Service] = make(map[string]struct{})
 			}
-			fb.groups[g.Service][g.Workload.Group] = struct{}{}
+			fb.groups[g.Service][g.Principal.Group] = struct{}{}
 		}
 	}
 	return &BindOwners{grouped: fb}
@@ -144,7 +144,7 @@ type TenantView struct {
 	// Pure lease renewals do not rewrite endpoint objects here; use
 	// EndpointDeadline for current lease expirations and never use View() for CAS.
 	objects    map[store.ObjectKey]store.Object
-	grants     map[store.ObjectKey]model.BindGrant
+	grants     map[store.ObjectKey]model.BindPolicy
 	groups     map[string]model.WorkloadGroup
 	bindOwners *BindOwners
 	deadlines  deadlineShards
@@ -201,12 +201,12 @@ func (s *TenantView) EndpointDeadline(service string, key store.ObjectKey) (time
 
 // Catalog decodes the tenant catalog once per TopologyEpoch and shares the
 // decoded structure across lease-only renewals.
-func (s *TenantView) Catalog() (catalog.Catalog, error) {
+func (s *TenantView) Catalog() (compiler.State, error) {
 	if s.cat == nil {
 		s.cat = &sharedCatalog{}
 	}
 	s.cat.once.Do(func() {
-		decoded, err := catalog.Decode(s.View(), s.Tenant)
+		decoded, err := compiler.Decode(s.View(), s.Tenant)
 		if err == nil && len(s.deadlines) > 0 {
 			for name, svc := range decoded.Services {
 				for idx, e := range svc.Endpoints {
@@ -227,7 +227,7 @@ func (s *TenantView) Catalog() (catalog.Catalog, error) {
 // It is intended for catalog decoding only, never for store CAS.
 func (s *TenantView) View() store.View {
 	v := store.View{Revision: s.Revision, Objects: map[store.Range][]store.Object{}}
-	for _, r := range catalog.Ranges(s.Tenant) {
+	for _, r := range compiler.Ranges(s.Tenant) {
 		v.Objects[r] = []store.Object{}
 	}
 	for _, obj := range s.objects {
@@ -389,7 +389,7 @@ func (i *Index) reset(v store.View) {
 					Revision:      v.Revision,
 					TopologyEpoch: i.nextEpochLocked(obj.Key.Tenant),
 					objects:       map[store.ObjectKey]store.Object{},
-					grants:        map[store.ObjectKey]model.BindGrant{},
+					grants:        map[store.ObjectKey]model.BindPolicy{},
 					deadlines:     deadlineShards{},
 					cat:           &sharedCatalog{},
 				}
@@ -398,12 +398,12 @@ func (i *Index) reset(v store.View) {
 			obj = storeutil.CloneObject(obj)
 			s.objects[obj.Key] = obj
 			switch obj.Key.Kind {
-			case model.BindGrantKind:
-				if grant, err := catalog.DecodeBindGrant(obj); err == nil {
+			case model.BindPolicyKind:
+				if grant, err := compiler.DecodeBindPolicy(obj); err == nil {
 					s.grants[obj.Key] = grant
 				}
 			case model.EndpointKind:
-				if rec, err := catalog.DecodeEndpoint(obj); err == nil && rec.RemovedAt.IsZero() {
+				if rec, err := compiler.DecodeEndpoint(obj); err == nil && rec.RemovedAt.IsZero() {
 					shard := s.deadlines[rec.Endpoint.Service]
 					if shard == nil {
 						shard = map[store.ObjectKey]time.Time{}
@@ -500,7 +500,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			// renewal or tombstone retention update.
 			for _, e := range events {
 				prev := old.objects[e.Object.Key]
-				if e.Type == store.EventDelete || catalog.TopologyChanged(prev, e.Object) {
+				if e.Type == store.EventDelete || compiler.TopologyChanged(prev, e.Object) {
 					topologyChanged = true
 					break
 				}
@@ -515,7 +515,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				if e.Object.Key.Kind != model.EndpointKind || e.Type == store.EventDelete {
 					continue
 				}
-				rec, err := catalog.DecodeEndpoint(e.Object)
+				rec, err := compiler.DecodeEndpoint(e.Object)
 				if err != nil || !rec.RemovedAt.IsZero() {
 					continue
 				}
@@ -581,14 +581,14 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			if prev.Key.Kind != model.EndpointKind || len(prev.Data) == 0 {
 				return
 			}
-			if rec, err := catalog.DecodeEndpoint(prev); err == nil && rec.Endpoint.Service != "" {
+			if rec, err := compiler.DecodeEndpoint(prev); err == nil && rec.Endpoint.Service != "" {
 				setDeadline(rec.Endpoint.Service, prev.Key, time.Time{})
 			}
 		}
 		for _, e := range events {
-			if e.Object.Key.Kind == model.BindGrantKind {
+			if e.Object.Key.Kind == model.BindPolicyKind {
 				if !grantsCopied {
-					grants := make(map[store.ObjectKey]model.BindGrant, len(s.grants))
+					grants := make(map[store.ObjectKey]model.BindPolicy, len(s.grants))
 					for key, grant := range s.grants {
 						grants[key] = grant
 					}
@@ -597,7 +597,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				}
 				delete(s.grants, e.Object.Key)
 				if e.Type != store.EventDelete {
-					if grant, err := catalog.DecodeBindGrant(e.Object); err == nil {
+					if grant, err := compiler.DecodeBindPolicy(e.Object); err == nil {
 						s.grants[e.Object.Key] = grant
 					}
 				}
@@ -611,8 +611,8 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				cloned := storeutil.CloneObject(e.Object)
 				s.objects[e.Object.Key] = cloned
 				if e.Object.Key.Kind == model.EndpointKind {
-					if rec, err := catalog.DecodeEndpoint(cloned); err == nil && rec.RemovedAt.IsZero() {
-						if prevRec, prevErr := catalog.DecodeEndpoint(prev); prevErr == nil && prevRec.Endpoint.Service != "" && prevRec.Endpoint.Service != rec.Endpoint.Service {
+					if rec, err := compiler.DecodeEndpoint(cloned); err == nil && rec.RemovedAt.IsZero() {
+						if prevRec, prevErr := compiler.DecodeEndpoint(prev); prevErr == nil && prevRec.Endpoint.Service != "" && prevRec.Endpoint.Service != rec.Endpoint.Service {
 							setDeadline(prevRec.Endpoint.Service, prev.Key, time.Time{})
 						}
 						setDeadline(rec.Endpoint.Service, e.Object.Key, rec.Endpoint.LeaseExpiresAt)
@@ -643,7 +643,7 @@ func (i *Index) invalidate() { i.mu.Lock(); i.available = false; i.signal(); i.m
 func (i *Index) Run(ctx context.Context) error {
 	defer i.closeSubscribers()
 	kinds := []string{}
-	for _, r := range catalog.Ranges("") {
+	for _, r := range compiler.Ranges("") {
 		kinds = append(kinds, r.Kind)
 	}
 	kinds = append(kinds, model.NodeKind)
@@ -655,7 +655,7 @@ func (i *Index) Run(ctx context.Context) error {
 		batches, err = i.objects.WatchRevisions(watchCtx, "", kinds...)
 		if err == nil {
 			var v store.View
-			ranges := catalog.Ranges("")
+			ranges := compiler.Ranges("")
 			ranges = append(ranges, store.Range{Kind: model.NodeKind})
 			v, err = i.viewer.View(watchCtx, ranges)
 			if err == nil {
@@ -711,7 +711,7 @@ func (s *TenantView) loadGroups() {
 	s.groups = map[string]model.WorkloadGroup{}
 	for _, obj := range s.objects {
 		if obj.Key.Kind == model.WorkloadGroupKind {
-			if g, err := catalog.DecodeWorkloadGroup(obj); err == nil {
+			if g, err := compiler.DecodeWorkloadGroup(obj); err == nil {
 				s.groups[g.Name] = g
 			}
 		}

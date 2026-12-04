@@ -34,7 +34,7 @@ func TestObserverAndStatusTrackAppliedPolicyAndRenewal(t *testing.T) {
 	defer lis.Close()
 	waitUntil(t, ctx, func() bool { return client.Status().Dialable[ref] == 1 })
 	s := client.Status()
-	if s.NodeID == "" || s.Workload.IsZero() || s.TopologyHash == "" || s.InputRevision == 0 {
+	if s.NodeID == "" || s.WorkloadID.IsZero() || s.TopologyHash == "" || s.InputRevision == 0 {
 		t.Fatalf("incomplete status %+v", s)
 	}
 	if len(server.Status().Bound) != 1 {

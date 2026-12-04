@@ -8,8 +8,8 @@ FastMesh public APIs:
 1. Configure `spiffe.X509Issuer` with `controller.WithEnrollment` and mount
    `Controller.EnrollmentHandler()` on a host HTTPS listener (`tls.RequestClientCert`).
 2. Issue single-use enrollment tokens via `Controller.CreateEnrollmentToken`.
-3. Enroll nodes with `node.Join` (local key generation, CSR signing, and persistence
-   in `StateDir`) and reload offline with `node.Join(ctx, node.EnrollmentOptions{StateDir: ...})`.
+3. Enroll nodes with `node.Enroll` (local key generation, CSR signing, and persistence
+   in `StateDir`) and reload offline with `node.Enroll(ctx, node.EnrollmentOptions{StateDir: ...})`.
 4. Establish a live mTLS TCP connection between `worker` and `echo`.
 5. Rotate credentials without a token using `node.RenewEnrollment`.
 6. Revoke the node with `Controller.RevokeNode` and remove its access rule to verify

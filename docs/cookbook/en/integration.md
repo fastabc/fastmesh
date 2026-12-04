@@ -12,15 +12,15 @@ Inspect the linked SDK module version at runtime via `fastmesh.Version()`.
 
 Supply `node.Config.Identity` with a SPIFFE Source, `ControllerAddrs` with reachable
 addresses, `AllowedControllerIDs` with exact identities, and `TrustDomain` and
-`Tenant` for admission. `JoinToken` or `JoinTokenFile` (loaded consistently by both
+`Tenant` for admission. `RegistrationToken` or `RegistrationTokenFile` (loaded consistently by both
 `node.Open` and `node.New`) is used for initial enrollment; preprovisioned
-`Bootstrap.Register` returns the token's bound tenant so a mismatched `Tenant`
+`RegistrationService.RegisterNode` returns the token's bound tenant so a mismatched `Tenant`
 configuration fails fast instead of waiting indefinitely. Give each Node its own
 `StateDir`; concurrent owners are rejected.
 
 Call `node.Open(ctx, identity, opts...)` (or `node.New(cfg, opts...)` followed by
 `Start(ctx)`). Both share a single `node.Option` type—for example
-`node.WithController(addr, allowedControllerID)`, `node.WithJoinTokenFile`,
+`node.WithController(addr, allowedControllerID)`, `node.WithRegistrationTokenFile`,
 `node.WithStateDir`, and `node.WithObserver`. Select a `node.ServiceRef{Service: ..., Port: ...}`.
 Providers use `Listen`, `ServeHTTP`, `ServeGRPC` or `NewGRPCServer`; consumers
 use `Dial`, `HTTPClient` or `GRPCDialOptions`. Wait for availability with
@@ -60,10 +60,10 @@ Declare tenant services, providers (SPIFFE IDs or `ProviderGroups` / `"group:<na
 and access rules with `Apply(ctx, spec)` on the leader (which validates declared
 group and port references before writing and splits large changesets in safety
 order on bounded backends such as etcd), or manage individual objects with
-`PutService`, `PutBindGrant`, `PutServiceAccess` and `DeleteService` (which
+`PutService`, `PutBindPolicy`, `PutAuthorizationPolicy` and `DeleteService` (which
 cascades endpoints, bind grants and access rules for that service).
-`BindGrant` permits a workload or `WorkloadGroup` to publish a service;
-`ServiceAccess` permits a caller or group to consume it, with optional port and
+`BindPolicy` permits a workload or `WorkloadGroup` to publish a service;
+`AuthorizationPolicy` permits a caller or group to consume it, with optional port and
 HTTP method/path rules. No matching permission means deny. Use
 `ExplainAccess(ctx, req)` to evaluate effective access against an atomic
 `store.Viewer` snapshot using the same rules as plan compilation. Provider
@@ -111,12 +111,12 @@ Deliver `created.Raw` securely. A zero TTL defaults to 15 minutes. The Controlle
 can revoke the token by ID with `RevokeEnrollmentToken`. Revoking access for an
 already enrolled node uses `DisableNode` or `RevokeNode`.
 
-On the new host, pass the HTTPS endpoint and token to `node.Join`, then use
+On the new host, pass the HTTPS endpoint and token to `node.Enroll`, then use
 the returned configuration with `node.New`. Enrollment options can also carry
 reported labels and capabilities for the embedding application.
 
 ```go
-cfg, err := node.Join(ctx, node.EnrollmentOptions{
+cfg, err := node.Enroll(ctx, node.EnrollmentOptions{
     URL:      "https://control.example.org/mesh/enroll",
     Token:    token,
     StateDir: stateDir,
@@ -129,7 +129,7 @@ n, err := node.New(cfg)
 
 The HTTPS client uses the system roots by default. Supply `ServerRoots` for
 a private HTTPS CA. Use the same state directory on a retry so the Node can
-prove possession of the original key. After a successful join, `node.Join`
+prove possession of the original key. After a successful join, `node.Enroll`
 needs only `StateDir` and reloads the configuration offline. Use
 `node.RenewEnrollment` with the endpoint and state directory before the current
 SVID expires; each renewal rotates to a fresh local P-256 key and verifies

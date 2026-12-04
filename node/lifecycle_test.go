@@ -17,15 +17,15 @@ import (
 	"testing"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	dv "github.com/fastabc/fastmesh/api/discovery/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller"
-	"github.com/fastabc/fastmesh/controller/admission"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/identity/spiffe/workloadapi"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/registration"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/state"
@@ -67,11 +67,11 @@ func TestFirstEnrollmentAdoptsControllerAddresses(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+	token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := New(Config{Identity: nodeIdentity, ControllerAddrs: []string{net.JoinHostPort("localhost", port)}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 5 * time.Second})
+	n, err := New(Config{Identity: nodeIdentity, ControllerAddrs: []string{net.JoinHostPort("localhost", port)}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", RegistrationToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestEnrollmentResponseLossSurvivesRestart(t *testing.T) {
 		}
 		return result, err
 	}))
-	dv.RegisterBootstrapServer(gs, &admission.Bootstrap{Tokens: tokens, DevInsecure: true})
+	registrationv1.RegisterRegistrationServiceServer(gs, &registration.Server{Tokens: tokens, DevInsecure: true})
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = gs.Serve(lis) }()
 	defer gs.Stop()
@@ -157,7 +157,7 @@ func TestEnrollmentResponseLossSurvivesRestart(t *testing.T) {
 	defer conn.Close()
 	dir := t.TempDir()
 	st := fixture.OpenState(t, dir)
-	n := &Node{state: st, cfg: Config{JoinToken: token.Raw, ConnectTimeout: time.Second}, conns: []*grpc.ClientConn{conn}}
+	n := &Node{state: st, cfg: Config{RegistrationToken: token.Raw, ConnectTimeout: time.Second}, conns: []*grpc.ClientConn{conn}}
 	if err := n.enroll(ctx, spiffeid.RequireFromString("spiffe://test/app"), opts); status.Code(err) != codes.Unavailable {
 		t.Fatalf("first attempt: %v", err)
 	}
@@ -246,19 +246,19 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 	if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "payments", RequiresL7: true, Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "http"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "payments", Service: "payments", Workload: model.Principal{ID: paymentsID}}); err != nil {
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: "default", Name: "payments", Service: "payments", Principal: model.Principal{ID: paymentsID}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders", Service: "payments", Source: model.Principal{ID: ordersID}, L7: &model.HTTPMatch{Method: "GET", Path: "/pay"}}); err != nil {
+	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: "default", Name: "orders", Service: "payments", Source: model.Principal{ID: ordersID}, L7: &model.HTTPMatch{Method: "GET", Path: "/pay"}}); err != nil {
 		t.Fatal(err)
 	}
 	newNode := func(identity spiffe.Source, dir string) *Node {
 		t.Helper()
-		token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+		token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "default"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, err := New(Config{Identity: identity, ControllerAddrs: []string{address}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: dir, ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 50 * time.Millisecond})
+		n, err := New(Config{Identity: identity, ControllerAddrs: []string{address}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", RegistrationToken: token.Raw, StateDir: dir, ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 50 * time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -312,7 +312,7 @@ func TestEmbeddedNodesRenewReconnectAndOperateWithoutController(t *testing.T) {
 		}
 		var live []model.Endpoint
 		for _, obj := range objects {
-			var record catalog.EndpointRecord
+			var record compiler.EndpointRecord
 			if err := json.Unmarshal(obj.Data, &record); err != nil {
 				t.Fatal(err)
 			}
@@ -589,7 +589,7 @@ func TestDisabledNodeCannotKeepUnackedDiscoveryOrUseCatalog(t *testing.T) {
 	if _, err := discovery.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: client.nodeID}, TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("disabled fetch=%v", err)
 	}
-	if _, err := catalogv1.NewCatalogClient(client.conns[0]).RenewEndpoint(ctx, &catalogv1.EndpointRequest{NodeId: client.nodeID, Service: ref.Service, InstanceId: "anything", Generation: 1}); status.Code(err) != codes.PermissionDenied {
+	if _, err := endpointv1.NewEndpointRegistryClient(client.conns[0]).RenewEndpoint(ctx, &endpointv1.EndpointRequest{NodeId: client.nodeID, Service: ref.Service, InstanceId: "anything", Generation: 1}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("disabled catalog=%v", err)
 	}
 	// Revoke removes only the server's node-owned endpoints.

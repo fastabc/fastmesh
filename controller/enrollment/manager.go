@@ -20,10 +20,18 @@ import (
 )
 
 const (
-	KindJoinToken      = "JoinToken"
-	tokenPrefix        = "fmboot"
-	managedTokenPrefix = "fmjoin"
+	KindRegistrationToken   = "RegistrationToken"
+	KindEnrollmentToken     = "EnrollmentToken"
+	registrationTokenPrefix = "fmreg"
+	enrollmentTokenPrefix   = "fmenroll"
 )
+
+func tokenKindAndPrefix(managed bool) (kind, prefix string) {
+	if managed {
+		return KindEnrollmentToken, enrollmentTokenPrefix
+	}
+	return KindRegistrationToken, registrationTokenPrefix
+}
 
 var (
 	ErrInvalidToken   = errors.New("enrollment: invalid token")
@@ -159,10 +167,10 @@ func (m *Manager) create(ctx context.Context, req CreateRequest, managed *Manage
 	if req.TTL > 0 {
 		t.ExpiresAt = now.Add(req.TTL)
 	}
-	prefix, secretInput := tokenPrefix, secret
+	kind, prefix := tokenKindAndPrefix(managed != nil)
+	secretInput := secret
 	if managed != nil {
-		// Older controllers cannot redeem a managed token by changing its prefix.
-		prefix, secretInput = managedTokenPrefix, managedTokenPrefix+"."+secret
+		secretInput = enrollmentTokenPrefix + "." + secret
 	}
 	stored := storedToken{Token: t, SecretHash: hashSecret(secretInput), Managed: managed}
 	data, err := json.Marshal(stored)
@@ -172,7 +180,7 @@ func (m *Manager) create(ctx context.Context, req CreateRequest, managed *Manage
 	if _, err := m.objects.PutObject(ctx, store.Object{
 		Key: store.ObjectKey{
 			Tenant: model.SystemTenant,
-			Kind:   KindJoinToken,
+			Kind:   kind,
 			Name:   id,
 		},
 		Data: data,
@@ -194,12 +202,16 @@ func (m *Manager) Get(ctx context.Context, id string) (Token, error) {
 
 // List returns all token metadata sorted by creation time then ID.
 func (m *Manager) List(ctx context.Context) ([]Token, error) {
-	objects, err := m.objects.ListObjects(ctx, model.SystemTenant, KindJoinToken)
+	regObjs, err := m.objects.ListObjects(ctx, model.SystemTenant, KindRegistrationToken)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Token, 0, len(objects))
-	for _, obj := range objects {
+	enrollObjs, err := m.objects.ListObjects(ctx, model.SystemTenant, KindEnrollmentToken)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Token, 0, len(regObjs)+len(enrollObjs))
+	for _, obj := range append(regObjs, enrollObjs...) {
 		stored, err := decodeStored(obj.Data)
 		if err != nil {
 			return nil, err
@@ -225,8 +237,9 @@ func (m *Manager) RevokeManaged(ctx context.Context, id string) error {
 }
 
 func (m *Manager) revoke(ctx context.Context, id string, managedOnly bool) error {
+	kind, _ := tokenKindAndPrefix(managedOnly)
 	unchanged := errors.New("token already revoked")
-	_, err := store.UpdateJSON(ctx, m.objects, store.ObjectKey{Tenant: model.SystemTenant, Kind: KindJoinToken, Name: id}, 32, func(stored *storedToken, exists bool) error {
+	_, err := store.UpdateJSON(ctx, m.objects, store.ObjectKey{Tenant: model.SystemTenant, Kind: kind, Name: id}, 32, func(stored *storedToken, exists bool) error {
 		if !exists || (managedOnly && stored.Managed == nil) {
 			return store.ErrNotFound
 		}
@@ -245,9 +258,16 @@ func (m *Manager) revoke(ctx context.Context, id string, managedOnly bool) error
 func (m *Manager) getStored(ctx context.Context, id string) (storedToken, error) {
 	obj, err := m.objects.GetObject(ctx, store.ObjectKey{
 		Tenant: model.SystemTenant,
-		Kind:   KindJoinToken,
+		Kind:   KindRegistrationToken,
 		Name:   id,
 	})
+	if errors.Is(err, store.ErrNotFound) {
+		obj, err = m.objects.GetObject(ctx, store.ObjectKey{
+			Tenant: model.SystemTenant,
+			Kind:   KindEnrollmentToken,
+			Name:   id,
+		})
+	}
 	if err != nil {
 		return storedToken{}, err
 	}

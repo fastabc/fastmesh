@@ -16,7 +16,7 @@ func (n *Node) verifier(ctx context.Context) (verify.PayloadVerifier, error) {
 	if err != nil {
 		return verify.PayloadVerifier{}, err
 	}
-	if svid.ID != n.runtime.Recipient().Workload {
+	if svid.ID != n.runtime.Recipient().WorkloadID {
 		return verify.PayloadVerifier{}, ErrDenied
 	}
 	return v, nil
@@ -62,7 +62,7 @@ func (n *Node) verifyStoredPlan(ctx context.Context, envelope *snapshot.SignedEn
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	recipient := model.NodeIdentity{Tenant: n.cfg.Tenant, NodeID: id, Workload: svid.ID}
+	recipient := model.NodeIdentity{Tenant: n.cfg.Tenant, NodeID: id, WorkloadID: svid.ID}
 	// Expired input can be restored without admitting new connections. Check
 	// every other header invariant while preserving its original deadline.
 	if err := verify.PlanRecipient(p, recipient, highWater, p.NotAfter.Add(-time.Nanosecond)); err != nil {

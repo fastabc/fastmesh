@@ -56,19 +56,19 @@ func WithStateDir(dir string) Option {
 	}
 }
 
-// WithJoinToken supplies the enrollment join token directly.
-func WithJoinToken(token string) Option {
+// WithRegistrationToken supplies the enrollment join token directly.
+func WithRegistrationToken(token string) Option {
 	return func(c *Config) error {
-		c.JoinToken = strings.TrimSpace(token)
+		c.RegistrationToken = strings.TrimSpace(token)
 		return nil
 	}
 }
 
-// WithJoinTokenFile loads the enrollment join token from path when no inline
+// WithRegistrationTokenFile loads the enrollment join token from path when no inline
 // token is provided.
-func WithJoinTokenFile(path string) Option {
+func WithRegistrationTokenFile(path string) Option {
 	return func(c *Config) error {
-		c.JoinTokenFile = path
+		c.RegistrationTokenFile = path
 		return nil
 	}
 }

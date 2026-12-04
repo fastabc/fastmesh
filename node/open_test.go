@@ -165,15 +165,15 @@ func TestNewReadsJoinTokenFile(t *testing.T) {
 	n, err := New(Config{Identity: identity, Tenant: "default"},
 		WithController("127.0.0.1:9000", "spiffe://example.test/controller"),
 		WithStateDir(t.TempDir()),
-		WithJoinTokenFile(tokenPath),
+		WithRegistrationTokenFile(tokenPath),
 		WithTrustDomain("custom.example.test"),
 	)
 	if err != nil {
-		t.Fatalf("New with JoinTokenFile: %v", err)
+		t.Fatalf("New with RegistrationTokenFile: %v", err)
 	}
 	defer n.Close()
-	if n.cfg.JoinToken != "secret-token-value" {
-		t.Fatalf("JoinToken = %q, want %q", n.cfg.JoinToken, "secret-token-value")
+	if n.cfg.RegistrationToken != "secret-token-value" {
+		t.Fatalf("RegistrationToken = %q, want %q", n.cfg.RegistrationToken, "secret-token-value")
 	}
 	if n.cfg.TrustDomain != "custom.example.test" {
 		t.Fatalf("TrustDomain = %q, want %q", n.cfg.TrustDomain, "custom.example.test")
@@ -181,19 +181,19 @@ func TestNewReadsJoinTokenFile(t *testing.T) {
 
 	// Missing token file is tolerated so restarts after deleting one-time token files still succeed.
 	n2, err := New(Config{
-		Identity:             identity,
-		ControllerAddrs:      []string{"127.0.0.1:9000"},
-		AllowedControllerIDs: []string{"spiffe://example.test/controller"},
-		Tenant:               "default",
-		StateDir:             t.TempDir(),
-		JoinTokenFile:        filepath.Join(t.TempDir(), "does-not-exist.token"),
+		Identity:              identity,
+		ControllerAddrs:       []string{"127.0.0.1:9000"},
+		AllowedControllerIDs:  []string{"spiffe://example.test/controller"},
+		Tenant:                "default",
+		StateDir:              t.TempDir(),
+		RegistrationTokenFile: filepath.Join(t.TempDir(), "does-not-exist.token"),
 	})
 	if err != nil {
-		t.Fatalf("New with missing JoinTokenFile: %v", err)
+		t.Fatalf("New with missing RegistrationTokenFile: %v", err)
 	}
 	defer n2.Close()
-	if n2.cfg.JoinToken != "" {
-		t.Fatalf("JoinToken = %q, want empty", n2.cfg.JoinToken)
+	if n2.cfg.RegistrationToken != "" {
+		t.Fatalf("RegistrationToken = %q, want empty", n2.cfg.RegistrationToken)
 	}
 }
 
@@ -231,7 +231,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 		LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour,
 	}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond, Metrics: metrics,
 		Authorize: func(_ context.Context, id, _ string) (discovery.Session, error) {
-			return discovery.Session{Identity: model.NodeIdentity{Tenant: streamTenants[id], NodeID: id, Workload: controllerIDToID(identity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
+			return discovery.Session{Identity: model.NodeIdentity{Tenant: streamTenants[id], NodeID: id, WorkloadID: controllerIDToID(identity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
 		}}))
 	if err != nil {
 		t.Fatal(err)
@@ -253,10 +253,10 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 			if err := c.PutService(ctx, model.Service{Tenant: name, Name: service, Ports: []model.ServicePort{{Name: "api", Protocol: "http"}}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: name, Name: service, Service: service, Workload: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
+			if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: name, Name: service, Service: service, Principal: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: name, Name: service, Service: service, Source: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
+			if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: name, Name: service, Service: service, Source: model.Principal{ID: controllerIDToID(identity)}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -284,7 +284,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 		if err := n.state.SaveNodeID(id); err != nil {
 			t.Fatal(err)
 		}
-		n.runtime.SetRecipient(model.NodeIdentity{Tenant: name, NodeID: id, Workload: controllerIDToID(identity)})
+		n.runtime.SetRecipient(model.NodeIdentity{Tenant: name, NodeID: id, WorkloadID: controllerIDToID(identity)})
 		a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: openLoadApplier{n.pipeline, metrics}, HighWater: n.state.InputRevision, Verifier: n.verifier})
 		if err != nil {
 			t.Fatal(err)
@@ -406,7 +406,7 @@ func TestOpenLoadAndSlowACKIsolation(t *testing.T) {
 	revokedAt := time.Now()
 	targets := map[string]int64{}
 	for _, name := range []string{"a", "b"} {
-		if err := c.DeleteBindGrant(ctx, name, "service-0"); err != nil {
+		if err := c.DeleteBindPolicy(ctx, name, "service-0"); err != nil {
 			t.Fatal(err)
 		}
 		v, err := backing.Store.View(ctx, []store.Range{{Tenant: name}})

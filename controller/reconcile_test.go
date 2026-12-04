@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -184,7 +184,7 @@ func TestExpiryBatchRetriesAllRemainingTasksAfterStoreFailure(t *testing.T) {
 	var objects []store.Object
 	for _, instance := range []string{"one", "two"} {
 		e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: instance, Owner: owner, Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(-time.Second)}
-		data, err := json.Marshal(catalog.EndpointRecord{Endpoint: e})
+		data, err := json.Marshal(compiler.EndpointRecord{Endpoint: e})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +206,7 @@ func TestExpiryBatchRetriesAllRemainingTasksAfterStoreFailure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var record catalog.EndpointRecord
+		var record compiler.EndpointRecord
 		if err := json.Unmarshal(saved.Data, &record); err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestReconciliationYieldsToElectionWhileIndexIsUnavailable(t *testing.T) {
 	// The index has no snapshot yet, as during a failed rebuild. Expiry must
 	// return within the election budget rather than wait for Run's whole ctx.
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "one", Owner: spiffeid.RequireFromString("spiffe://test/owner"), Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(-time.Second)}
-	data, _ := json.Marshal(catalog.EndpointRecord{Endpoint: e})
+	data, _ := json.Marshal(compiler.EndpointRecord{Endpoint: e})
 	obj, err := s.PutObject(context.Background(), store.Object{Key: storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID), Data: data})
 	if err != nil {
 		t.Fatal(err)

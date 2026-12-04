@@ -24,21 +24,21 @@ const (
 // from operator-defined region labels used for workload placement.
 const CellLabel = "fastmesh.io/cell"
 
-// NodeIdentity is the static three-part identity of an enrolled node.
-// The value itself does not assert authentication; controller admission
-// establishes it from the verified mTLS peer and node registration.
+// NodeIdentity is the static three-part identity of a registered node.
+// The value itself does not assert authentication; controller session auth
+// establishes it from the verified mTLS peer and node record.
 type NodeIdentity struct {
-	Tenant   string
-	NodeID   string
-	Workload spiffeid.ID
+	Tenant     string
+	NodeID     string
+	WorkloadID spiffeid.ID
 }
 
 // Valid reports whether all three components of the identity are populated and valid.
 func (id NodeIdentity) Valid() bool {
-	return ExactName(id.Tenant) && ExactName(id.NodeID) && !id.Workload.IsZero()
+	return ExactName(id.Tenant) && ExactName(id.NodeID) && !id.WorkloadID.IsZero()
 }
 
-// Node is a registered agent with desired intent and reported status.
+// Node is a registered process-level mesh client with desired intent and reported status.
 type Node struct {
 	Ephemeral bool   `json:"ephemeral,omitempty"`
 	ID        string `json:"id"`
@@ -50,18 +50,18 @@ type Node struct {
 	// renewal until PreviousEnrollmentKeyUntil (the prior certificate's NotAfter).
 	PreviousEnrollmentKey      string            `json:"previous_enrollment_key,omitempty"`
 	PreviousEnrollmentKeyUntil time.Time         `json:"previous_enrollment_key_until,omitempty"`
-	Workload                   spiffeid.ID       `json:"workload,omitzero"`
-	ManagedLabels map[string]string `json:"managed_labels,omitempty"`
-	Intent        string            `json:"intent,omitempty"`
-	Generation    uint64            `json:"generation,omitempty"`
-	Status        NodeStatus        `json:"status,omitempty"`
+	WorkloadID                 spiffeid.ID       `json:"workload_id,omitzero"`
+	ManagedLabels              map[string]string `json:"managed_labels,omitempty"`
+	Intent                     string            `json:"intent,omitempty"`
+	Generation                 uint64            `json:"generation,omitempty"`
+	Status                     NodeStatus        `json:"status,omitempty"`
 }
 
 type NodeStatus struct {
 	LastContact          time.Time         `json:"last_contact,omitempty"`
 	ReportedLabels       map[string]string `json:"reported_labels,omitempty"`
 	ReportedCapabilities []string          `json:"reported_capabilities,omitempty"`
-	AgentVersion         string            `json:"agent_version,omitempty"`
+	NodeVersion          string            `json:"node_version,omitempty"`
 	Runtime              string            `json:"runtime,omitempty"`
 	JoinedAt             time.Time         `json:"joined_at,omitempty"`
 	ObservedIntent       string            `json:"observed_intent,omitempty"`

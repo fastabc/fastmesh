@@ -27,14 +27,14 @@ func TestPruneExpiredThrottlesRangeScans(t *testing.T) {
 	m := New(backing, WithClock(func() time.Time { return now }), WithPruneInterval(time.Minute))
 	ctx := context.Background()
 
-	// 60 consecutive PruneExpired calls within one PruneInterval should trigger only 1 scan (2 ListObjects: JoinToken + NodeRegistration).
+	// 60 consecutive PruneExpired calls within one PruneInterval should trigger only 1 scan (3 ListObjects: RegistrationToken + EnrollmentToken + NodeRegistration).
 	for range 60 {
 		if err := m.PruneExpired(ctx); err != nil {
 			t.Fatalf("PruneExpired: %v", err)
 		}
 	}
-	if got := backing.listCalls.Load(); got != 2 {
-		t.Fatalf("listCalls across 60 calls = %d, want 2 (1 scan round)", got)
+	if got := backing.listCalls.Load(); got != 3 {
+		t.Fatalf("listCalls across 60 calls = %d, want 3 (1 scan round)", got)
 	}
 
 	// Creating a short-TTL token pulls nextPrune forward so it is pruned promptly after expiry.

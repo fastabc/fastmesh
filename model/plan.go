@@ -33,7 +33,7 @@ type OutboundService struct {
 
 type Plan struct {
 	Tenant        string            `json:"tenant"`
-	Workload      spiffeid.ID       `json:"workload"`
+	WorkloadID    spiffeid.ID       `json:"workload_id"`
 	NodeID        string            `json:"node_id"`
 	InputRevision int64             `json:"input_revision"`
 	NotAfter      time.Time         `json:"not_after"`
@@ -51,7 +51,7 @@ func (p Plan) InputValid() bool {
 // EnvelopeValid checks the authenticated plan header. Execution entries are
 // checked independently after verification so future protocols fail closed.
 func (p Plan) EnvelopeValid() bool {
-	return ExactName(p.Tenant) && p.NodeID != "" && !p.Workload.IsZero() && p.InputRevision >= 0 && !p.NotAfter.IsZero()
+	return ExactName(p.Tenant) && p.NodeID != "" && !p.WorkloadID.IsZero() && p.InputRevision >= 0 && !p.NotAfter.IsZero()
 }
 
 // ValidPort validates the service and port header of an inbound entry.
@@ -66,7 +66,7 @@ func (in InboundService) ValidPort(tenant string) bool {
 
 // ValidFor validates a single inbound allow rule for the given tenant and inbound service.
 func (a InboundAllow) ValidFor(tenant string, in InboundService) bool {
-	return (ServiceAccess{
+	return (AuthorizationPolicy{
 		Tenant:  tenant,
 		Service: in.Service,
 		Port:    in.Port.Name,

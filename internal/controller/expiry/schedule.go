@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
@@ -40,7 +40,7 @@ func (s *Schedule) Reset(objects []store.Object) {
 	}
 }
 func (s *Schedule) put(obj store.Object) {
-	at, ok := catalog.EndpointDeadline(obj)
+	at, ok := compiler.EndpointDeadline(obj)
 	if obj.Key.Kind == model.NodeKind && s.NodeTTL > 0 {
 		var n model.Node
 		if json.Unmarshal(obj.Data, &n) == nil && n.Ephemeral {

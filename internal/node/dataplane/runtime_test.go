@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/breaker"
 	"github.com/fastabc/fastmesh/policy/apply"
@@ -41,7 +41,7 @@ func installPlan(t *testing.T, r *Runtime, p model.Plan) {
 			}
 		}
 	}
-	p.TopologyHash = catalog.ComputeTopologyHash(p)
+	p.TopologyHash = compiler.ComputeTopologyHash(p)
 	pipeline := apply.NewPipeline(nil, nil, r.Publish)
 	env := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
 	if err := pipeline.Commit(context.Background(), env, &p); err != nil {
@@ -50,10 +50,10 @@ func installPlan(t *testing.T, r *Runtime, p model.Plan) {
 }
 
 func runtimePlans(clientID, serverID spiffeid.ID) (model.Plan, model.Plan) {
-	base := model.Plan{Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
+	base := model.Plan{Tenant: "default", NodeID: "server", WorkloadID: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 	base.Inbound = []model.InboundService{{Service: "payments", Port: model.ServicePort{Name: "api", Number: 8443, Protocol: "tcp"}, Allow: []model.InboundAllow{{Source: clientID}}}}
 	client := base
-	client.NodeID, client.Workload, client.Inbound = "client", clientID, nil
+	client.NodeID, client.WorkloadID, client.Inbound = "client", clientID, nil
 	return client, base
 }
 

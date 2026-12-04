@@ -11,7 +11,7 @@ import (
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	dv "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/test/fixture"
@@ -41,13 +41,13 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 			if enrolled.Load() {
 				node.Capabilities = append(node.Capabilities, capability)
 			}
-			return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id, Workload: spiffeid.RequireFromString("spiffe://test/orders")}, Node: node}, nil
+			return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id, WorkloadID: spiffeid.RequireFromString("spiffe://test/orders")}, Node: node}, nil
 		},
 		Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
 		Builder: BuilderFunc(func(_ context.Context, r BuildRequest) (Artifact, error) {
 			builds.Add(1)
-			p := model.Plan{Tenant: "default", NodeID: r.Session.Identity.NodeID, Workload: r.Session.Identity.Workload, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
-			p.TopologyHash = catalog.ComputeTopologyHash(p)
+			p := model.Plan{Tenant: "default", NodeID: r.Session.Identity.NodeID, WorkloadID: r.Session.Identity.WorkloadID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
+			p.TopologyHash = compiler.ComputeTopologyHash(p)
 			res, err := fixture.PackPlan(p)
 			return Artifact{Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{res}}, err
 		}),
@@ -76,13 +76,6 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 	if _, err = full.Recv(); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("unenrolled full received plan: %v", err)
 	}
-	delta, err := client.DeltaAggregatedResources(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = delta.Recv(); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("delta stream = %v, want Unimplemented", err)
-	}
 	if _, err = client.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: forged, TypeUrl: typeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("unenrolled fetch received plan: %v", err)
 	}
@@ -107,13 +100,6 @@ func testPlanCapabilityGate(t *testing.T, typeURL string) {
 	_, err = planwire.DecodePlan(response.Resources[0])
 	if err != nil {
 		t.Fatal(err)
-	}
-	delta, err = client.DeltaAggregatedResources(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := delta.Recv(); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("enrolled delta = %v, want Unimplemented", err)
 	}
 	if response, err := client.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: forged, TypeUrl: typeURL}); err != nil || response.TypeUrl != typeURL {
 		t.Fatalf("enrolled fetch: %+v %v", response, err)
@@ -367,9 +353,9 @@ func TestHeartbeatSkipsNackedVersion(t *testing.T) {
 			}
 			return Session{
 				Identity: model.NodeIdentity{
-					Tenant:   "default",
-					NodeID:   id,
-					Workload: spiffeid.RequireFromString("spiffe://test/orders"),
+					Tenant:     "default",
+					NodeID:     id,
+					WorkloadID: spiffeid.RequireFromString("spiffe://test/orders"),
 				},
 				Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}},
 			}, nil
@@ -379,11 +365,11 @@ func TestHeartbeatSkipsNackedVersion(t *testing.T) {
 			p := model.Plan{
 				Tenant:        "default",
 				NodeID:        r.Session.Identity.NodeID,
-				Workload:      r.Session.Identity.Workload,
+				WorkloadID:    r.Session.Identity.WorkloadID,
 				InputRevision: 1,
 				NotAfter:      time.Now().Add(time.Minute),
 			}
-			p.TopologyHash = catalog.ComputeTopologyHash(p)
+			p.TopologyHash = compiler.ComputeTopologyHash(p)
 			res, err := fixture.PackPlan(p)
 			return Artifact{Revision: p.TopologyHash, Resources: []*discoveryv1.Resource{res}}, err
 		}),

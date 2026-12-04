@@ -98,20 +98,6 @@ func TestDiscoveryAckTimeoutReleasesStream(t *testing.T) {
 	waitStreams(t, s, 0)
 }
 
-func TestDeltaAggregatedResourcesUnsupported(t *testing.T) {
-	s, client := boundedServer(t, Config{})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	stream, err := client.DeltaAggregatedResources(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stream.Recv(); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("delta stream: %v, want Unimplemented", err)
-	}
-	waitStreams(t, s, 0)
-}
-
 func TestDiscoveryPerNodeFairnessAndValidAck(t *testing.T) {
 	s, c := boundedServer(t, Config{MaxStreamsPerNode: 1, AckTimeout: 80 * time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -205,7 +191,7 @@ func TestOversizedEnvelopeRejectedOnAllEntrances(t *testing.T) {
 	payload := make([]byte, model.MaxPlanBodyBytes)
 	s := New(Config{DefaultTypeURL: model.PlanTypeURL,
 		Authorize: func(context.Context, string, string) (Session, error) {
-			return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: "node", Workload: spiffeid.RequireFromString("spiffe://test/app")}, Node: &dv.Node{Id: "node", Capabilities: []string{model.PlanCapability}}}, nil
+			return Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: "node", WorkloadID: spiffeid.RequireFromString("spiffe://test/app")}, Node: &dv.Node{Id: "node", Capabilities: []string{model.PlanCapability}}}, nil
 		},
 		Watch: func(context.Context, Session, string) (<-chan struct{}, error) { return nil, nil },
 		Builder: BuilderFunc(func(context.Context, BuildRequest) (Artifact, error) {

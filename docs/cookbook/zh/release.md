@@ -9,7 +9,7 @@
 ## 包含内容
 
 - 嵌入式 SPIFFE mTLS TCP、HTTP 与 gRPC，以及基于 `runtime/debug.ReadBuildInfo` 的 `fastmesh.Version()`。
-- 预置 mTLS 入网（支持租户不匹配快速失败）与托管 HTTPS CSR 入网（`node.Join`、每次续期轮换 P-256 私钥并校验信任包连续性的 `node.RenewEnrollment`、`spiffe.X509Issuer`）。
+- 预置 mTLS 入网（支持租户不匹配快速失败）与托管 HTTPS CSR 入网（`node.Enroll`、每次续期轮换 P-256 私钥并校验信任包连续性的 `node.RenewEnrollment`、`spiffe.X509Issuer`）。
 - Controller 目录管理（`Apply` 悬空引用校验与安全顺序 `commitChanges` 分批提交、`DeleteService` 级联清理授权与端点、`ExplainAccess` 诊断）、按服务分片 CoW 端点截止时间、节流 `PruneExpired`、与对账解耦的异步选主续约，以及 O(1) 纪元淘汰与 1 秒量化签名缓存的 `plancache`。
 - 持久化 Node 应用与恢复、revision 围栏、尊重 `SetServing(false)` 的 `Listener.Close`、瞬时 `Accept` 错误退避、熔断感知排空回退以及 O(1) 出站端点准入。
 - `memory`、独占 `file` 与共享 `etcd` 存储后端（`TransactionLimiter`、分批 fenced `DeleteObjects`、背压 `WatchRevisions`）。

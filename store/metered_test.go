@@ -182,7 +182,7 @@ func TestMeteredStoreWithoutARecorderStillWorks(t *testing.T) {
 	}
 }
 
-type objectStoreOnly struct { store.ObjectStore }
+type objectStoreOnly struct{ store.ObjectStore }
 
 func TestMeteredStoreRecordsViewOperations(t *testing.T) {
 	t.Parallel()

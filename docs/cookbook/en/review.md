@@ -11,7 +11,7 @@ findings:
 - **Phase 0 (`0c2d330`)**: added `store.TransactionLimiter` and
   `store.ErrTransactionTooLarge` with etcd `MaxTxnOps-1` prechecks and
   safety-ordered batched commits (`Controller.commitChanges`); made
-  `DeleteService` cascade referencing `BindGrant` and `ServiceAccess` objects;
+  `DeleteService` cascade referencing `BindPolicy` and `AuthorizationPolicy` objects;
   added exponential backoff for transient `Accept` errors (`EMFILE`, etc.) in
   `dataplane.Listener.acceptLoop`; made `node.Listener.close` preserve
   `SetServing(false)`; and decoupled `Controller.runElection` from
@@ -53,7 +53,7 @@ Following the 2026-11-29 audit, P0–P12 (`ed2c250`) and v0.2.0 cleanup Phases 1
 converged the control/data plane contracts, examples, tests and documentation:
 
 - **P0–P12 convergence (`ed2c250`)**: converged discovery onto the single full
-  signed stream (`StreamAggregatedResources`, with `DeltaAggregatedResources`
+  signed stream (`StreamAggregatedResources`, with `StreamAggregatedResources`
   returning `Unimplemented`); unified `node.Open` and `node.New` on a single
   `node.Option` type; shared one Node-owned `spiffe.X509Source` across control
   and data planes with on-demand HTTP/1.1 and h2c transports; added atomic
@@ -63,7 +63,7 @@ converged the control/data plane contracts, examples, tests and documentation:
   and completed `Cell`/`CellLabelKey` naming and error-prefix alignment.
 - **Phase 1 (`9bd6b8f`)**: made `Controller.DeleteService` atomically delete a
   service and its endpoints within a single fenced transaction; unified
-  `JoinTokenFile` loading inside `node.New`; stripped overridden fields
+  `RegistrationTokenFile` loading inside `node.New`; stripped overridden fields
   (`Authorize`, `Watch`, `Builder`) from `controller.WithDiscovery`; removed
   dead code and legacy shims; and aligned package error prefixes.
 - **Phase 2 (`da2c4be`)**: consolidated 153 fragmented test files into focused

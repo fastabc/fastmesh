@@ -1,0 +1,124 @@
+package registration
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"time"
+
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
+	"github.com/fastabc/fastmesh/controller/enrollment"
+	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
+	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
+	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/store"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type Server struct {
+	registrationv1.UnimplementedRegistrationServiceServer
+	Tokens              *enrollment.Manager
+	DevInsecure         bool
+	Cell, TrustDomain   string
+	CellLabelKey        string
+	ControllerAddresses func() []string
+	Now                 func() time.Time
+	AuthorizeWrite      func() error
+}
+
+// Register implements the Bootstrap service. It validates the presented join
+// token, records a Node in the system tenant, and returns the assigned node id
+// plus the trust domain and controller addresses the agent should use for the
+// steady-state ADS stream.
+func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterNodeRequest) (*registrationv1.RegisterNodeResponse, error) {
+	if s.AuthorizeWrite != nil {
+		if err := s.AuthorizeWrite(); err != nil {
+			return nil, err
+		}
+	}
+	if s.Tokens == nil {
+		return nil, status.Error(codes.Unavailable, "bootstrap not configured")
+	}
+	var err error
+	var peerID spiffeid.ID
+	if !s.DevInsecure {
+		peerID, _, err = sessionauth.PeerSVID(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	id, err := newNodeID()
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	label := s.CellLabelKey
+	if label == "" {
+		label = model.CellLabel
+	}
+	node, err := s.Tokens.Register(ctx, req.GetRegistrationToken(), peerID.String(), req.GetRequestId(), func(tok enrollment.Token) (model.Node, error) {
+		node := model.Node{Ephemeral: tok.Ephemeral,
+			ID:         id,
+			WorkloadID: peerID,
+			Name:       req.GetNodeName(),
+			Tenant:     tok.Tenant,
+			Intent:     model.IntentActive,
+		}
+		// A node belongs to the cell that enrolled it. Nothing else here knows
+		// where it is - the labels it reported are its own claim about itself -
+		// but the address it dialed to get here is a control plane in one cell,
+		// and that is the answer. An uncelled control plane claims nothing.
+		if s.Cell != "" {
+			node.ManagedLabels = map[string]string{label: s.Cell}
+		}
+		capabilities := slices.Clone(req.GetCapabilities())
+		if !slices.Contains(capabilities, model.PlanCapability) {
+			capabilities = append(capabilities, model.PlanCapability)
+		}
+		node.Status = model.NodeStatus{
+			ReportedLabels: req.GetLabels(), ReportedCapabilities: capabilities,
+			NodeVersion: req.GetNodeVersion(), Runtime: req.GetRuntime(), JoinedAt: s.now(), LastContact: s.now(),
+		}
+		return node, nil
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
+		}
+		return nil, grpcerr.FromError(err)
+	}
+	// A retry on another cell must not redirect the already-enrolled Node to
+	// addresses that cannot serve its committed cell binding.
+	if node.ManagedLabels[label] != s.Cell {
+		return nil, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller cell")
+	}
+	var addrs []string
+	if s.ControllerAddresses != nil {
+		addrs = s.ControllerAddresses()
+	}
+	return &registrationv1.RegisterNodeResponse{
+		NodeId:              node.ID,
+		TrustDomain:         s.TrustDomain,
+		ControllerAddresses: addrs,
+		Tenant:              node.Tenant,
+	}, nil
+}
+
+// newNodeID returns a random, collision-resistant node identifier.
+func newNodeID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return "node-" + hex.EncodeToString(b[:]), nil
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now().UTC()
+}

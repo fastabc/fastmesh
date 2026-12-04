@@ -15,7 +15,7 @@ import (
 type Header struct {
 	Tenant        string      `json:"tenant"`
 	NodeID        string      `json:"node_id"`
-	Workload      spiffeid.ID `json:"workload"`
+	WorkloadID    spiffeid.ID `json:"workload_id"`
 	InputRevision int64       `json:"input_revision"`
 	NotAfter      time.Time   `json:"not_after"`
 	TopologyHash  string      `json:"topology_hash"`
@@ -39,7 +39,7 @@ func FromPlan(p model.Plan) WirePlan {
 		Header: Header{
 			Tenant:        p.Tenant,
 			NodeID:        p.NodeID,
-			Workload:      p.Workload,
+			WorkloadID:    p.WorkloadID,
 			InputRevision: p.InputRevision,
 			NotAfter:      p.NotAfter,
 			TopologyHash:  p.TopologyHash,
@@ -56,7 +56,7 @@ func (w WirePlan) Plan() model.Plan {
 	return model.Plan{
 		Tenant:        w.Header.Tenant,
 		NodeID:        w.Header.NodeID,
-		Workload:      w.Header.Workload,
+		WorkloadID:    w.Header.WorkloadID,
 		InputRevision: w.Header.InputRevision,
 		NotAfter:      w.Header.NotAfter,
 		TopologyHash:  w.Header.TopologyHash,

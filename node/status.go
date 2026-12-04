@@ -17,7 +17,7 @@ type BindingStatus struct {
 
 type Status struct {
 	NodeID                string
-	Workload              spiffeid.ID
+	WorkloadID            spiffeid.ID
 	InputRevision         int64
 	TopologyHash          string
 	NotAfter              time.Time
@@ -57,7 +57,7 @@ func (n *Node) Status() Status {
 	if p == nil {
 		return s
 	}
-	s.Workload, s.InputRevision, s.TopologyHash, s.NotAfter = p.Workload, p.InputRevision, p.TopologyHash, p.NotAfter
+	s.WorkloadID, s.InputRevision, s.TopologyHash, s.NotAfter = p.WorkloadID, p.InputRevision, p.TopologyHash, p.NotAfter
 	if !dataplane.Fresh(p) {
 		return s
 	}

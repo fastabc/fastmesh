@@ -34,16 +34,16 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 	var n model.Node
 	var err error
 	if readOnly {
-		n, err = c.admission.AuthorizeReadSession(ctx, id, tenant)
+		n, err = c.sessionauth.AuthorizeReadSession(ctx, id, tenant)
 	} else {
-		n, err = c.admission.AuthorizeSession(ctx, id, tenant)
+		n, err = c.sessionauth.AuthorizeSession(ctx, id, tenant)
 	}
 	if err != nil {
 		return discovery.Session{}, err
 	}
 	observed := n.Status
 	capabilities := observed.ReportedCapabilities
-	return discovery.Session{Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, Workload: n.Workload}, Node: &discoveryv1.Node{Id: n.ID, SpiffeId: n.Workload.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
+	return discovery.Session{Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, WorkloadID: n.WorkloadID}, Node: &discoveryv1.Node{Id: n.ID, SpiffeId: n.WorkloadID.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration}}, nil
 }
 
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {

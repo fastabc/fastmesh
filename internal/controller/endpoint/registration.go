@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 )
 
@@ -23,7 +23,7 @@ func (m *Manager) Register(ctx context.Context, session model.NodeIdentity, req 
 	if !model.ExactName(req.InstanceID) || req.Generation == 0 || !req.Address.IsValid() || req.Address.Addr().IsUnspecified() || req.Address.Addr().IsMulticast() || req.Address.Port() == 0 {
 		return model.Endpoint{}, model.ErrInvalid
 	}
-	return m.updateEndpoint(ctx, session, req.Service, req.InstanceID, func(record *catalog.EndpointRecord, service model.Service, now time.Time) error {
+	return m.updateEndpoint(ctx, session, req.Service, req.InstanceID, func(record *compiler.EndpointRecord, service model.Service, now time.Time) error {
 		if _, ok := service.Port(req.Port); !ok {
 			return model.ErrInvalid
 		}
@@ -37,13 +37,13 @@ func (m *Manager) Register(ctx context.Context, session model.NodeIdentity, req 
 			}
 			return nil
 		}
-		*record = catalog.EndpointRecord{NodeID: session.NodeID, Endpoint: model.Endpoint{Tenant: session.Tenant, Service: req.Service, Port: req.Port, InstanceID: req.InstanceID, Owner: session.Workload, Address: req.Address, Ready: req.Ready, Serving: req.Serving, Terminating: req.Terminating, Generation: req.Generation, LeaseExpiresAt: now.Add(m.ttl())}}
+		*record = compiler.EndpointRecord{NodeID: session.NodeID, Endpoint: model.Endpoint{Tenant: session.Tenant, Service: req.Service, Port: req.Port, InstanceID: req.InstanceID, Owner: session.WorkloadID, Address: req.Address, Ready: req.Ready, Serving: req.Serving, Terminating: req.Terminating, Generation: req.Generation, LeaseExpiresAt: now.Add(m.ttl())}}
 		return nil
 	})
 }
 
 func (m *Manager) Renew(ctx context.Context, session model.NodeIdentity, service, instance string, generation uint64) (model.Endpoint, error) {
-	return m.updateEndpoint(ctx, session, service, instance, func(record *catalog.EndpointRecord, spec model.Service, now time.Time) error {
+	return m.updateEndpoint(ctx, session, service, instance, func(record *compiler.EndpointRecord, spec model.Service, now time.Time) error {
 		if !record.RemovedAt.IsZero() || record.Endpoint.Generation != generation || !now.Before(record.Endpoint.LeaseExpiresAt) {
 			return ErrGeneration
 		}
@@ -56,7 +56,7 @@ func (m *Manager) Renew(ctx context.Context, session model.NodeIdentity, service
 }
 
 func (m *Manager) Deregister(ctx context.Context, session model.NodeIdentity, service, instance string, generation uint64) error {
-	_, err := m.updateEndpoint(ctx, session, service, instance, func(record *catalog.EndpointRecord, _ model.Service, now time.Time) error {
+	_, err := m.updateEndpoint(ctx, session, service, instance, func(record *compiler.EndpointRecord, _ model.Service, now time.Time) error {
 		if !record.RemovedAt.IsZero() || record.Endpoint.Generation != generation || generation == 0 {
 			return ErrGeneration
 		}
@@ -67,7 +67,7 @@ func (m *Manager) Deregister(ctx context.Context, session model.NodeIdentity, se
 }
 
 func (m *Manager) SetServing(ctx context.Context, session model.NodeIdentity, service, instance string, generation uint64, serving bool) (model.Endpoint, error) {
-	return m.updateEndpoint(ctx, session, service, instance, func(r *catalog.EndpointRecord, _ model.Service, now time.Time) error {
+	return m.updateEndpoint(ctx, session, service, instance, func(r *compiler.EndpointRecord, _ model.Service, now time.Time) error {
 		if !r.RemovedAt.IsZero() || r.Endpoint.Generation != generation || !now.Before(r.Endpoint.LeaseExpiresAt) || r.Endpoint.Terminating {
 			return ErrGeneration
 		}

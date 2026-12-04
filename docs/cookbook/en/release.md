@@ -11,7 +11,7 @@ enrollment capability `mesh.plan.v1`).
 ## Included
 
 - Embedded TCP, HTTP and gRPC with SPIFFE mutual authentication and `fastmesh.Version()`.
-- Preprovisioned bootstrap (with fast-fail tenant mismatch checks) and managed HTTPS CSR enrollment (`node.Join`, `node.RenewEnrollment` with per-renewal P-256 key rotation and trust bundle continuity, `spiffe.X509Issuer`).
+- Preprovisioned bootstrap (with fast-fail tenant mismatch checks) and managed HTTPS CSR enrollment (`node.Enroll`, `node.RenewEnrollment` with per-renewal P-256 key rotation and trust bundle continuity, `spiffe.X509Issuer`).
 - Controller catalog (`Apply` with dangling reference validation and safety-ordered `commitChanges` batching, `DeleteService` cascading grants/access/endpoints, `ExplainAccess`), sharded CoW endpoint deadlines, throttled `PruneExpired`, async leader lease renewal, and O(1) `plancache` epoch eviction with 1-second quantized signature caching.
 - Durable Node apply/recovery, revision fences, `Listener.Close` preserving `SetServing(false)`, transient `Accept` error backoff, circuit-aware draining fallback and O(1) outbound endpoint admission.
 - Memory, exclusively owned file, and shared-etcd storage (`TransactionLimiter`, batched fenced `DeleteObjects`, backpressured `WatchRevisions`).

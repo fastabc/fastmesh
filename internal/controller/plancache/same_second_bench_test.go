@@ -42,9 +42,9 @@ func seedBenchIndex(tb testing.TB) (*index.TenantView, model.NodeIdentity) {
 		tb.Fatal(err)
 	}
 	recipient := model.NodeIdentity{
-		Tenant:   "default",
-		NodeID:   "node-1",
-		Workload: spiffeid.RequireFromString("spiffe://test/orders"),
+		Tenant:     "default",
+		NodeID:     "node-1",
+		WorkloadID: spiffeid.RequireFromString("spiffe://test/orders"),
 	}
 	return view, recipient
 }

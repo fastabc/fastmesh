@@ -17,7 +17,7 @@ func (r *Runtime) Publish(_ context.Context, _ *snapshot.SignedEnvelope, input *
 		return model.ErrInvalid
 	}
 	recipient := r.Recipient()
-	if recipient.NodeID != "" && (input.NodeID != recipient.NodeID || input.Tenant != recipient.Tenant || input.Workload != recipient.Workload) {
+	if recipient.NodeID != "" && (input.NodeID != recipient.NodeID || input.Tenant != recipient.Tenant || input.WorkloadID != recipient.WorkloadID) {
 		return model.ErrDenied
 	}
 	p := r.ExecutionPlan(input, restoreNotAfter)

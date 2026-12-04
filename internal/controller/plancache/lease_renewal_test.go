@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -35,7 +35,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 	record := func(time.Duration, error) { compiles++ }
 	sessions := make([]model.NodeIdentity, recipients)
 	for i := range sessions {
-		sessions[i] = model.NodeIdentity{Tenant: tenant, NodeID: fmt.Sprintf("node-%d", i), Workload: f.owner}
+		sessions[i] = model.NodeIdentity{Tenant: tenant, NodeID: fmt.Sprintf("node-%d", i), WorkloadID: f.owner}
 	}
 
 	// Round 0: warm up cache for all recipients.
@@ -57,7 +57,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}
@@ -111,7 +111,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 	f, views := newCacheFixture(t, 1, 8)
 	tenant := views[0].Tenant
-	recipient := model.NodeIdentity{Tenant: tenant, NodeID: "node-prop", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: tenant, NodeID: "node-prop", WorkloadID: f.owner}
 	var cache Cache
 	rng := rand.New(rand.NewPCG(42, 99))
 
@@ -122,17 +122,17 @@ func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("step %d: cache.Resource: %v", step, err)
 		}
-		storeView, err := f.objects.View(context.Background(), catalog.Ranges(tenant))
+		storeView, err := f.objects.View(context.Background(), compiler.Ranges(tenant))
 		if err != nil {
 			t.Fatalf("step %d: store.View: %v", step, err)
 		}
-		freshCat, err := catalog.Decode(storeView, tenant)
+		freshCat, err := compiler.Decode(storeView, tenant)
 		if err != nil {
-			t.Fatalf("step %d: catalog.Decode: %v", step, err)
+			t.Fatalf("step %d: compiler.Decode: %v", step, err)
 		}
-		wantPlan, err := catalog.Compile(freshCat, view.Revision, recipient, f.now, time.Minute)
+		wantPlan, err := compiler.Compile(freshCat, view.Revision, recipient, f.now, time.Minute)
 		if err != nil {
-			t.Fatalf("step %d: catalog.Compile: %v", step, err)
+			t.Fatalf("step %d: compiler.Compile: %v", step, err)
 		}
 		wantBody, err := json.Marshal(planwire.FromPlan(wantPlan))
 		if err != nil {
@@ -168,23 +168,23 @@ func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 			e.Serving = serving[idx]
 			e.Ready = serving[idx]
 			e.LeaseExpiresAt = deadlines[idx]
-			lastRev = f.put(tenant, model.EndpointKind, keyName, catalog.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, keyName, compiler.EndpointRecord{Endpoint: e})
 		case 2: // Serving state toggle (topology change)
 			serving[idx] = !serving[idx]
 			e := f.endpoint(tenant, svc)
 			e.Serving = serving[idx]
 			e.Ready = serving[idx]
 			e.LeaseExpiresAt = deadlines[idx]
-			lastRev = f.put(tenant, model.EndpointKind, keyName, catalog.EndpointRecord{Endpoint: e})
-		case 3: // ServiceAccess toggle (topology change)
-			accessKey := store.ObjectKey{Tenant: tenant, Kind: model.ServiceAccessKind, Name: svc}
+			lastRev = f.put(tenant, model.EndpointKind, keyName, compiler.EndpointRecord{Endpoint: e})
+		case 3: // AuthorizationPolicy toggle (topology change)
+			accessKey := store.ObjectKey{Tenant: tenant, Kind: model.AuthorizationPolicyKind, Name: svc}
 			if _, err := f.objects.GetObject(context.Background(), accessKey); err == nil {
 				if err := f.objects.DeleteObject(context.Background(), accessKey); err != nil {
 					t.Fatal(err)
 				}
 				lastRev++
 			} else {
-				lastRev = f.put(tenant, model.ServiceAccessKind, svc, map[string]any{"spec": model.ServiceAccess{Tenant: tenant, Service: svc, Source: model.Principal{ID: f.owner}}})
+				lastRev = f.put(tenant, model.AuthorizationPolicyKind, svc, map[string]any{"spec": model.AuthorizationPolicy{Tenant: tenant, Service: svc, Source: model.Principal{ID: f.owner}}})
 			}
 		}
 		verifyExact(step, lastRev)
@@ -198,7 +198,7 @@ func BenchmarkLeaseRenewal100Endpoints50Rounds(b *testing.B) {
 	)
 	f, views := newCacheFixture(b, 1, endpointsCount)
 	tenant := views[0].Tenant
-	recipient := model.NodeIdentity{Tenant: tenant, NodeID: "bench-node", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: tenant, NodeID: "bench-node", WorkloadID: f.owner}
 
 	roundViews := make([]*index.TenantView, rounds)
 	for r := range rounds {
@@ -208,7 +208,7 @@ func BenchmarkLeaseRenewal100Endpoints50Rounds(b *testing.B) {
 			svc := fmt.Sprintf("service-%d", i)
 			e := f.endpoint(tenant, svc)
 			e.LeaseExpiresAt = deadline
-			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
+			lastRev = f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, svc, f.owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
 			if (i+1)%8 == 0 {
 				_ = f.capture(tenant, lastRev)
 			}

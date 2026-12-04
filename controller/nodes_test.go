@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
@@ -47,10 +47,10 @@ func TestRevokeNodeFastFailsWhenFencedOnEndpointDelete(t *testing.T) {
 
 	owner := spiffeid.RequireFromString("spiffe://test/payments")
 	nodeRec := model.Node{
-		ID:       "node-1",
-		Tenant:   "acme",
-		Workload: owner,
-		Intent:   model.IntentActive,
+		ID:         "node-1",
+		Tenant:     "acme",
+		WorkloadID: owner,
+		Intent:     model.IntentActive,
 	}
 	rawNode, err := json.Marshal(nodeRec)
 	if err != nil {
@@ -66,16 +66,16 @@ func TestRevokeNodeFastFailsWhenFencedOnEndpointDelete(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{
-		Tenant:   "acme",
-		Name:     "payments",
-		Service:  "payments",
-		Workload: model.Principal{ID: owner},
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{
+		Tenant:    "acme",
+		Name:      "payments",
+		Service:   "payments",
+		Principal: model.Principal{ID: owner},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	m := endpoint.Manager{Objects: backing, CanBind: testCanBindFromViewer(backing)}
-	session := model.NodeIdentity{Tenant: "acme", NodeID: nodeRec.ID, Workload: owner}
+	session := model.NodeIdentity{Tenant: "acme", NodeID: nodeRec.ID, WorkloadID: owner}
 	if _, err := m.Register(ctx, session, endpoint.Registration{
 		Service:    "payments",
 		Port:       "api",
@@ -130,7 +130,7 @@ func TestEphemeralGCAndNodeEndpointOwnership(t *testing.T) {
 		{ID: "durable", Tenant: "default", Status: model.NodeStatus{LastContact: time.Now().Add(-2 * time.Second)}},
 	} {
 		put(storekeys.Node(n.ID), n)
-		put(storekeys.Endpoint(n.Tenant, "api", owner, n.ID), catalog.EndpointRecord{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
+		put(storekeys.Endpoint(n.Tenant, "api", owner, n.ID), compiler.EndpointRecord{NodeID: n.ID, Endpoint: model.Endpoint{Owner: owner, InstanceID: n.ID}})
 	}
 	objects, err := s.ListObjects(ctx, model.SystemTenant, model.NodeKind)
 	if err != nil {
@@ -187,7 +187,7 @@ func TestFollowerReadSessionDoesNotWriteAndLeaderContactSupersedesExpiry(t *test
 		t.Fatal(err)
 	}
 	// Follower read-only session must never perform unfenced writes.
-	if _, err := follower.admission.AuthorizeReadSession(ctx, n.ID, n.Tenant); err != nil {
+	if _, err := follower.sessionauth.AuthorizeReadSession(ctx, n.ID, n.Tenant); err != nil {
 		t.Fatal(err)
 	}
 	afterFollower, err := s.GetObject(ctx, old.Key)
@@ -198,7 +198,7 @@ func TestFollowerReadSessionDoesNotWriteAndLeaderContactSupersedesExpiry(t *test
 		t.Fatalf("follower read session mutated store: version %d -> %d", old.ResourceVersion, afterFollower.ResourceVersion)
 	}
 	// Leader session updates LastContact via fenced store and supersedes stale expiry.
-	if _, err := leader.admission.AuthorizeSession(ctx, n.ID, n.Tenant); err != nil {
+	if _, err := leader.sessionauth.AuthorizeSession(ctx, n.ID, n.Tenant); err != nil {
 		t.Fatal(err)
 	}
 	if err := leader.expireNode(ctx, old); !errors.Is(err, store.ErrConflict) {

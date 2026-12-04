@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
@@ -39,7 +39,7 @@ func BenchmarkCache(b *testing.B) {
 				if mode == "MissSameTenant" {
 					id = fmt.Sprintf("node-%d", worker)
 				}
-				if _, _, err := c.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, record); err != nil {
+				if _, _, err := c.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, WorkloadID: f.owner}, model.PlanTypeURL, f.now, time.Minute, record); err != nil {
 					b.Error(err)
 				}
 			}
@@ -70,9 +70,9 @@ func BenchmarkCache(b *testing.B) {
 	// Capture a real lease-only revision, then a real grant revocation.
 	e := f.endpoint(snapshots[0].Tenant, "service-0")
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
+	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
 	lease := f.capture(e.Tenant, revision)
-	if err := f.objects.DeleteObject(context.Background(), store.ObjectKey{Tenant: e.Tenant, Kind: model.BindGrantKind, Name: e.Service}); err != nil {
+	if err := f.objects.DeleteObject(context.Background(), store.ObjectKey{Tenant: e.Tenant, Kind: model.BindPolicyKind, Name: e.Service}); err != nil {
 		b.Fatal(err)
 	}
 	topology := f.capture(e.Tenant, revision+1)
@@ -81,7 +81,7 @@ func BenchmarkCache(b *testing.B) {
 			if _, err := next.Catalog(); err != nil {
 				b.Fatal(err)
 			}
-			recipient := model.NodeIdentity{Tenant: next.Tenant, NodeID: "node", Workload: f.owner}
+			recipient := model.NodeIdentity{Tenant: next.Tenant, NodeID: "node", WorkloadID: f.owner}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
@@ -111,7 +111,7 @@ func BenchmarkCacheCapacity(b *testing.B) {
 				var wg sync.WaitGroup
 				for i := range 32 {
 					wg.Go(func() {
-						recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: fmt.Sprint(i), Workload: f.owner}
+						recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: fmt.Sprint(i), WorkloadID: f.owner}
 						for range 2 {
 							if _, _, err := c.Resource(context.Background(), s, recipient, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 								b.Error(err)

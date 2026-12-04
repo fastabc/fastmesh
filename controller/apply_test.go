@@ -121,8 +121,8 @@ func TestApplyDeclarativeReconcileAndPrune(t *testing.T) {
 		t.Fatalf("Apply(spec2): %v", err)
 	}
 	svcs, _ = backing.ListObjects(ctx, model.DefaultTenant, model.ServiceKind)
-	grants, _ := backing.ListObjects(ctx, model.DefaultTenant, model.BindGrantKind)
-	access, _ := backing.ListObjects(ctx, model.DefaultTenant, model.ServiceAccessKind)
+	grants, _ := backing.ListObjects(ctx, model.DefaultTenant, model.BindPolicyKind)
+	access, _ := backing.ListObjects(ctx, model.DefaultTenant, model.AuthorizationPolicyKind)
 	groups, _ := backing.ListObjects(ctx, model.DefaultTenant, model.WorkloadGroupKind)
 	if len(svcs) != 1 || len(grants) != 1 || len(access) != 1 || len(groups) != 0 {
 		t.Fatalf("after prune: svcs=%d grants=%d access=%d groups=%d, want 1/1/1/0", len(svcs), len(grants), len(access), len(groups))
@@ -150,7 +150,7 @@ func TestApplyStableDeterministicNamesAndZeroChurnOnReorder(t *testing.T) {
 	if err := c.Apply(ctx, spec1); err != nil {
 		t.Fatalf("Apply(spec1): %v", err)
 	}
-	grants1, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindGrantKind)
+	grants1, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindPolicyKind)
 	if err != nil || len(grants1) != 2 {
 		t.Fatalf("grants1 = %d (%v), want 2", len(grants1), err)
 	}
@@ -174,7 +174,7 @@ func TestApplyStableDeterministicNamesAndZeroChurnOnReorder(t *testing.T) {
 	if err := c.Apply(ctx, specReordered); err != nil {
 		t.Fatalf("Apply(specReordered): %v", err)
 	}
-	grants2, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindGrantKind)
+	grants2, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindPolicyKind)
 	if err != nil || len(grants2) != 2 {
 		t.Fatalf("grants2 = %d (%v), want 2", len(grants2), err)
 	}
@@ -184,7 +184,7 @@ func TestApplyStableDeterministicNamesAndZeroChurnOnReorder(t *testing.T) {
 		}
 	}
 
-	// Removing pA keeps pB's BindGrant name and ResourceVersion untouched.
+	// Removing pA keeps pB's BindPolicy name and ResourceVersion untouched.
 	specTrimmed := MeshSpec{
 		Services: []ServiceSpec{{
 			Name:      "payments",
@@ -196,7 +196,7 @@ func TestApplyStableDeterministicNamesAndZeroChurnOnReorder(t *testing.T) {
 	if err := c.Apply(ctx, specTrimmed); err != nil {
 		t.Fatalf("Apply(specTrimmed): %v", err)
 	}
-	grants3, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindGrantKind)
+	grants3, err := backing.ListObjects(ctx, model.DefaultTenant, model.BindPolicyKind)
 	if err != nil || len(grants3) != 1 {
 		t.Fatalf("grants3 = %d (%v), want 1", len(grants3), err)
 	}

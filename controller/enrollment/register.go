@@ -46,10 +46,7 @@ func decodeRegistrationRecord(data []byte) (registrationRecord, error) {
 }
 
 func (m *Manager) register(ctx context.Context, raw, workload, requestID string, managed *managedRegistration, build func(storedToken) (model.Node, error)) (model.Node, [][]byte, error) {
-	prefix := tokenPrefix
-	if managed != nil {
-		prefix = managedTokenPrefix
-	}
+	kind, prefix := tokenKindAndPrefix(managed != nil)
 	id, secret, err := parseRawWithPrefix(raw, prefix)
 	if err != nil {
 		return model.Node{}, nil, err
@@ -65,7 +62,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 			return model.Node{}, nil, ErrInvalidToken
 		}
 	}
-	tokenKey := store.ObjectKey{Tenant: model.SystemTenant, Kind: KindJoinToken, Name: id}
+	tokenKey := store.ObjectKey{Tenant: model.SystemTenant, Kind: kind, Name: id}
 	var chain [][]byte
 	var issuedFor string
 	retry := backoff.Jittered{Base: 5 * time.Millisecond, Max: 200 * time.Millisecond}
@@ -110,7 +107,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 			if err := json.Unmarshal(saved.Data, &node); err != nil {
 				return model.Node{}, nil, err
 			}
-			if node.Workload.String() != workload || node.Tenant != tok.Tenant || node.Intent != model.IntentActive ||
+			if node.WorkloadID.String() != workload || node.Tenant != tok.Tenant || node.Intent != model.IntentActive ||
 				(managed != nil && node.EnrollmentKey != requestID) {
 				return model.Node{}, nil, model.ErrDenied
 			}
@@ -126,7 +123,7 @@ func (m *Manager) register(ctx context.Context, raw, workload, requestID string,
 		if err != nil {
 			return model.Node{}, nil, err
 		}
-		if node.ID == "" || node.Tenant != tok.Tenant || node.Workload.String() != workload {
+		if node.ID == "" || node.Tenant != tok.Tenant || node.WorkloadID.String() != workload {
 			return model.Node{}, nil, model.ErrInvalid
 		}
 		if managed != nil {
@@ -196,10 +193,15 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 
 	interval := m.pruneInterval()
 	earliest := now.Add(interval)
-	tokens, err := m.objects.ListObjects(ctx, model.SystemTenant, KindJoinToken)
+	regTokens, err := m.objects.ListObjects(ctx, model.SystemTenant, KindRegistrationToken)
 	if err != nil {
 		return err
 	}
+	enrollTokens, err := m.objects.ListObjects(ctx, model.SystemTenant, KindEnrollmentToken)
+	if err != nil {
+		return err
+	}
+	tokens := append(regTokens, enrollTokens...)
 	for _, obj := range tokens {
 		if err := ctx.Err(); err != nil {
 			return err

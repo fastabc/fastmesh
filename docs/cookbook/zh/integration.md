@@ -11,12 +11,12 @@
 
 为 `node.Config` 提供 SPIFFE 身份源 `Identity`、可达的 `ControllerAddrs`、精确的
 `AllowedControllerIDs` 白名单、以及用于准入的 `TrustDomain` 和 `Tenant`。首次注册使用
-`JoinToken` 或 `JoinTokenFile`（`node.Open` 与 `node.New` 统一加载）；预置入网的
-`Bootstrap.Register` 会返回令牌绑定的租户，若本地配置的 `Tenant` 不一致会立即快速失败，
+`RegistrationToken` 或 `RegistrationTokenFile`（`node.Open` 与 `node.New` 统一加载）；预置入网的
+`RegistrationService.RegisterNode` 会返回令牌绑定的租户，若本地配置的 `Tenant` 不一致会立即快速失败，
 而不会无限期卡在启动阶段。每个 Node 必须使用独立的 `StateDir`，并发占用会被拒绝。
 
 使用 `node.Open(ctx, identity, opts...)`（或 `node.New(cfg, opts...)` 加 `Start(ctx)`）启动节点。
-两者共享统一的 `node.Option` 类型（例如 `node.WithController`、`node.WithJoinTokenFile`、
+两者共享统一的 `node.Option` 类型（例如 `node.WithController`、`node.WithRegistrationTokenFile`、
 `node.WithStateDir`、`node.WithObserver`）。服务目标由 `node.ServiceRef{Service: ..., Port: ...}` 指定。
 提供方使用 `Listen`、`ServeHTTP`、`ServeGRPC` 或 `NewGRPCServer`；消费方使用 `Dial`、
 `HTTPClient` 或 `GRPCDialOptions`，按需通过 `WaitService` 等待端点可用。退出时务必关闭
@@ -51,9 +51,9 @@ Leader 租约续约运行在独立 goroutine 中，与对账解耦。`memory` �
 
 在 Leader 上可通过声明式 `Apply(ctx, spec)` 管理租户服务、提供方（SPIFFE ID 或
 `ProviderGroups` / `"group:<name>"`）与访问规则（提交前校验工作负载组与端口引用，超出后端
-事务上限时按安全顺序分批提交），也可使用 `PutService`、`PutBindGrant`、`PutServiceAccess`
-与 `DeleteService`（级联删除该服务的端点、绑定授权与访问规则）细粒度管理。`BindGrant` 控制
-发布权限，`ServiceAccess` 控制消费权限（支持端口及 HTTP 方法/路径规则），默认拒绝。可通过
+事务上限时按安全顺序分批提交），也可使用 `PutService`、`PutBindPolicy`、`PutAuthorizationPolicy`
+与 `DeleteService`（级联删除该服务的端点、绑定授权与访问规则）细粒度管理。`BindPolicy` 控制
+发布权限，`AuthorizationPolicy` 控制消费权限（支持端口及 HTTP 方法/路径规则），默认拒绝。可通过
 `ExplainAccess(ctx, req)` 基于与计划编译一致的原子 `View` 规则进行访问诊断。提供方端点租约
 绑定到已入网 Node 与认证工作负载，续期不改变拓扑。
 
@@ -86,10 +86,10 @@ created, err := mesh.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
 安全交付 `created.Raw`（零 TTL 默认 15 分钟）。可通过 `RevokeEnrollmentToken` 按 ID 吊销令牌，
 对已入网节点则使用 `DisableNode` 或 `RevokeNode`。
 
-在新主机上调用 `node.Join`，再将返回的配置传给 `node.New`：
+在新主机上调用 `node.Enroll`，再将返回的配置传给 `node.New`：
 
 ```go
-cfg, err := node.Join(ctx, node.EnrollmentOptions{
+cfg, err := node.Enroll(ctx, node.EnrollmentOptions{
     URL:      "https://control.example.org/mesh/enroll",
     Token:    token,
     StateDir: stateDir,

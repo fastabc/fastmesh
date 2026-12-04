@@ -4,7 +4,7 @@
 // - protoc             v7.36.2
 // source: fastmesh/discovery/v1/discovery.proto
 
-// Shared discovery and enrollment protocol owned by the mesh SDK.
+// Shared discovery protocol owned by the mesh SDK.
 
 package discoveryv1
 
@@ -22,7 +22,6 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	Discovery_StreamAggregatedResources_FullMethodName = "/fastmesh.discovery.v1.Discovery/StreamAggregatedResources"
-	Discovery_DeltaAggregatedResources_FullMethodName  = "/fastmesh.discovery.v1.Discovery/DeltaAggregatedResources"
 	Discovery_FetchSnapshot_FullMethodName             = "/fastmesh.discovery.v1.Discovery/FetchSnapshot"
 )
 
@@ -32,8 +31,6 @@ const (
 type DiscoveryClient interface {
 	// Full ADS: each response carries a complete resource list for type_url.
 	StreamAggregatedResources(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DiscoveryRequest, DiscoveryResponse], error)
-	// Delta ADS: each response carries resource additions/updates/removals.
-	DeltaAggregatedResources(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DeltaDiscoveryRequest, DeltaDiscoveryResponse], error)
 	// Pull fallback for cold-start, diagnostics, and environments that block gRPC streams.
 	FetchSnapshot(ctx context.Context, in *FetchSnapshotRequest, opts ...grpc.CallOption) (*FetchSnapshotResponse, error)
 }
@@ -59,19 +56,6 @@ func (c *discoveryClient) StreamAggregatedResources(ctx context.Context, opts ..
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Discovery_StreamAggregatedResourcesClient = grpc.BidiStreamingClient[DiscoveryRequest, DiscoveryResponse]
 
-func (c *discoveryClient) DeltaAggregatedResources(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DeltaDiscoveryRequest, DeltaDiscoveryResponse], error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Discovery_ServiceDesc.Streams[1], Discovery_DeltaAggregatedResources_FullMethodName, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	x := &grpc.GenericClientStream[DeltaDiscoveryRequest, DeltaDiscoveryResponse]{ClientStream: stream}
-	return x, nil
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Discovery_DeltaAggregatedResourcesClient = grpc.BidiStreamingClient[DeltaDiscoveryRequest, DeltaDiscoveryResponse]
-
 func (c *discoveryClient) FetchSnapshot(ctx context.Context, in *FetchSnapshotRequest, opts ...grpc.CallOption) (*FetchSnapshotResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FetchSnapshotResponse)
@@ -88,8 +72,6 @@ func (c *discoveryClient) FetchSnapshot(ctx context.Context, in *FetchSnapshotRe
 type DiscoveryServer interface {
 	// Full ADS: each response carries a complete resource list for type_url.
 	StreamAggregatedResources(grpc.BidiStreamingServer[DiscoveryRequest, DiscoveryResponse]) error
-	// Delta ADS: each response carries resource additions/updates/removals.
-	DeltaAggregatedResources(grpc.BidiStreamingServer[DeltaDiscoveryRequest, DeltaDiscoveryResponse]) error
 	// Pull fallback for cold-start, diagnostics, and environments that block gRPC streams.
 	FetchSnapshot(context.Context, *FetchSnapshotRequest) (*FetchSnapshotResponse, error)
 	mustEmbedUnimplementedDiscoveryServer()
@@ -104,9 +86,6 @@ type UnimplementedDiscoveryServer struct{}
 
 func (UnimplementedDiscoveryServer) StreamAggregatedResources(grpc.BidiStreamingServer[DiscoveryRequest, DiscoveryResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method StreamAggregatedResources not implemented")
-}
-func (UnimplementedDiscoveryServer) DeltaAggregatedResources(grpc.BidiStreamingServer[DeltaDiscoveryRequest, DeltaDiscoveryResponse]) error {
-	return status.Errorf(codes.Unimplemented, "method DeltaAggregatedResources not implemented")
 }
 func (UnimplementedDiscoveryServer) FetchSnapshot(context.Context, *FetchSnapshotRequest) (*FetchSnapshotResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FetchSnapshot not implemented")
@@ -138,13 +117,6 @@ func _Discovery_StreamAggregatedResources_Handler(srv interface{}, stream grpc.S
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Discovery_StreamAggregatedResourcesServer = grpc.BidiStreamingServer[DiscoveryRequest, DiscoveryResponse]
-
-func _Discovery_DeltaAggregatedResources_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(DiscoveryServer).DeltaAggregatedResources(&grpc.GenericServerStream[DeltaDiscoveryRequest, DeltaDiscoveryResponse]{ServerStream: stream})
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Discovery_DeltaAggregatedResourcesServer = grpc.BidiStreamingServer[DeltaDiscoveryRequest, DeltaDiscoveryResponse]
 
 func _Discovery_FetchSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(FetchSnapshotRequest)
@@ -183,116 +155,6 @@ var Discovery_ServiceDesc = grpc.ServiceDesc{
 			ServerStreams: true,
 			ClientStreams: true,
 		},
-		{
-			StreamName:    "DeltaAggregatedResources",
-			Handler:       _Discovery_DeltaAggregatedResources_Handler,
-			ServerStreams: true,
-			ClientStreams: true,
-		},
 	},
-	Metadata: "fastmesh/discovery/v1/discovery.proto",
-}
-
-const (
-	Bootstrap_Register_FullMethodName = "/fastmesh.discovery.v1.Bootstrap/Register"
-)
-
-// BootstrapClient is the client API for Bootstrap service.
-//
-// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
-type BootstrapClient interface {
-	// Enroll a transport-authenticated workload before steady-state discovery.
-	Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error)
-}
-
-type bootstrapClient struct {
-	cc grpc.ClientConnInterface
-}
-
-func NewBootstrapClient(cc grpc.ClientConnInterface) BootstrapClient {
-	return &bootstrapClient{cc}
-}
-
-func (c *bootstrapClient) Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RegisterResponse)
-	err := c.cc.Invoke(ctx, Bootstrap_Register_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// BootstrapServer is the server API for Bootstrap service.
-// All implementations must embed UnimplementedBootstrapServer
-// for forward compatibility.
-type BootstrapServer interface {
-	// Enroll a transport-authenticated workload before steady-state discovery.
-	Register(context.Context, *RegisterRequest) (*RegisterResponse, error)
-	mustEmbedUnimplementedBootstrapServer()
-}
-
-// UnimplementedBootstrapServer must be embedded to have
-// forward compatible implementations.
-//
-// NOTE: this should be embedded by value instead of pointer to avoid a nil
-// pointer dereference when methods are called.
-type UnimplementedBootstrapServer struct{}
-
-func (UnimplementedBootstrapServer) Register(context.Context, *RegisterRequest) (*RegisterResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Register not implemented")
-}
-func (UnimplementedBootstrapServer) mustEmbedUnimplementedBootstrapServer() {}
-func (UnimplementedBootstrapServer) testEmbeddedByValue()                   {}
-
-// UnsafeBootstrapServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to BootstrapServer will
-// result in compilation errors.
-type UnsafeBootstrapServer interface {
-	mustEmbedUnimplementedBootstrapServer()
-}
-
-func RegisterBootstrapServer(s grpc.ServiceRegistrar, srv BootstrapServer) {
-	// If the following call pancis, it indicates UnimplementedBootstrapServer was
-	// embedded by pointer and is nil.  This will cause panics if an
-	// unimplemented method is ever invoked, so we test this at initialization
-	// time to prevent it from happening at runtime later due to I/O.
-	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
-		t.testEmbeddedByValue()
-	}
-	s.RegisterService(&Bootstrap_ServiceDesc, srv)
-}
-
-func _Bootstrap_Register_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RegisterRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(BootstrapServer).Register(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Bootstrap_Register_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(BootstrapServer).Register(ctx, req.(*RegisterRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-// Bootstrap_ServiceDesc is the grpc.ServiceDesc for Bootstrap service.
-// It's only intended for direct use with grpc.RegisterService,
-// and not to be introspected or modified (even as a copy)
-var Bootstrap_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "fastmesh.discovery.v1.Bootstrap",
-	HandlerType: (*BootstrapServer)(nil),
-	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "Register",
-			Handler:    _Bootstrap_Register_Handler,
-		},
-	},
-	Streams:  []grpc.StreamDesc{},
 	Metadata: "fastmesh/discovery/v1/discovery.proto",
 }

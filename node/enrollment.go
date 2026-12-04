@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
+	"github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/state"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -37,15 +37,15 @@ type EnrollmentOptions struct {
 	// trust bundle has no overlap with the prior bundle.
 	AllowBundleReplacement bool
 	// Optional self-reported metadata for the initial registration.
-	Labels                map[string]string
-	Capabilities          []string
-	AgentVersion, Runtime string
+	Labels               map[string]string
+	Capabilities         []string
+	NodeVersion, Runtime string
 }
 
 type enrollmentRecord struct {
-	Key        []byte              `json:"key"`
-	PendingKey []byte              `json:"pending_key,omitempty"`
-	Response   *bootstrap.Response `json:"response,omitempty"`
+	Key        []byte               `json:"key"`
+	PendingKey []byte               `json:"pending_key,omitempty"`
+	Response   *enrollment.Response `json:"response,omitempty"`
 }
 
 type cachedEnrollment struct {
@@ -98,7 +98,7 @@ func (s *enrollmentSource) GetSVID(context.Context) (spiffe.SVID, error) {
 // Join enrolls a workload and returns the identity and Controller settings for
 // New. Reopening a completed StateDir needs no token or network request. Join
 // must run before New starts using the state directory.
-func Join(ctx context.Context, opts EnrollmentOptions) (Config, error) {
+func Enroll(ctx context.Context, opts EnrollmentOptions) (Config, error) {
 	st, err := state.Open(opts.StateDir)
 	if err != nil {
 		return Config{}, err
@@ -218,7 +218,7 @@ func RenewEnrollment(ctx context.Context, opts EnrollmentOptions) error {
 	return saveEnrollment(st, record)
 }
 
-func requireBundleContinuity(prior, next *bootstrap.Response, nextKey crypto.PublicKey, expectedID spiffeid.ID, allowReplace bool) error {
+func requireBundleContinuity(prior, next *enrollment.Response, nextKey crypto.PublicKey, expectedID spiffeid.ID, allowReplace bool) error {
 	if allowReplace {
 		return nil
 	}
@@ -236,7 +236,7 @@ func requireBundleContinuity(prior, next *bootstrap.Response, nextKey crypto.Pub
 	if !overlap {
 		return errors.New("node: renewal replaced the trust bundle without overlap")
 	}
-	_, id, err := bootstrap.VerifyChain(next.Chain, prior.Bundle, nextKey, prior.TrustDomain)
+	_, id, err := enrollment.VerifyChain(next.Chain, prior.Bundle, nextKey, prior.TrustDomain)
 	if err != nil || id != expectedID {
 		return errors.New("node: renewed certificate chain is not trusted by the prior trust bundle")
 	}
@@ -290,7 +290,7 @@ func (r enrollmentRecord) svid() (spiffe.SVID, error) {
 		return spiffe.SVID{}, err
 	}
 	resp := r.Response
-	leaf, id, err := bootstrap.VerifyChain(resp.Chain, resp.Bundle, key.Public(), resp.TrustDomain)
+	leaf, id, err := enrollment.VerifyChain(resp.Chain, resp.Bundle, key.Public(), resp.TrustDomain)
 	if err != nil {
 		return spiffe.SVID{}, err
 	}
@@ -314,14 +314,14 @@ func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions,
 	if err != nil {
 		return err
 	}
-	request := bootstrap.Request{CSR: csr}
+	request := enrollment.Request{CSR: csr}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.ServerRoots}
 	if cert != nil {
 		tlsConfig.Certificates = []tls.Certificate{*cert}
 		request.NodeID = r.Response.NodeID
 	} else {
 		request.Token, request.Labels, request.Capabilities = opts.Token, opts.Labels, opts.Capabilities
-		request.AgentVersion, request.Runtime = opts.AgentVersion, opts.Runtime
+		request.NodeVersion, request.Runtime = opts.NodeVersion, opts.Runtime
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -346,14 +346,14 @@ func (r *enrollmentRecord) exchange(ctx context.Context, opts EnrollmentOptions,
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("node: HTTPS request returned %s", res.Status)
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, bootstrap.MaxResponseSize+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, enrollment.MaxResponseSize+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > bootstrap.MaxResponseSize {
+	if len(data) > enrollment.MaxResponseSize {
 		return errors.New("node: HTTPS response too large")
 	}
-	var resp bootstrap.Response
+	var resp enrollment.Response
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return err
 	}
@@ -386,7 +386,7 @@ func enrollmentURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-func validateEnrollmentResponse(resp bootstrap.Response) error {
+func validateEnrollmentResponse(resp enrollment.Response) error {
 	if !model.ExactName(resp.NodeID) || !model.ExactName(resp.Tenant) || len(resp.Controllers) == 0 || len(resp.AllowedControllerIDs) == 0 {
 		return errors.New("node: incomplete controller response")
 	}

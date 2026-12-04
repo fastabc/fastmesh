@@ -3,11 +3,12 @@ package controller
 import (
 	"context"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalogrpc"
+	"github.com/fastabc/fastmesh/internal/controller/endpointrpc"
+	"github.com/fastabc/fastmesh/internal/controller/registration"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/controller/admission"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc"
@@ -20,8 +21,8 @@ func (c *Controller) RegisterServices(gs *grpc.Server) {
 	dcfg.Builder = discovery.BuilderFunc(c.build)
 	dcfg.Watch = c.watch
 	discoveryv1.RegisterDiscoveryServer(gs, discovery.New(dcfg))
-	discoveryv1.RegisterBootstrapServer(gs, &admission.Bootstrap{Tokens: c.enrollment, DevInsecure: c.cfg.DevInsecure, Cell: c.cfg.Cell, TrustDomain: c.cfg.TrustDomain, ControllerAddresses: c.controllerAddresses, AuthorizeWrite: c.requireLeader, CellLabelKey: c.cfg.CellLabelKey})
-	catalogv1.RegisterCatalogServer(gs, &catalogrpc.Server{Manager: c.endpoints, AuthorizeSession: func(ctx context.Context, id string) (model.NodeIdentity, error) {
+	registrationv1.RegisterRegistrationServiceServer(gs, &registration.Server{Tokens: c.enrollment, DevInsecure: c.cfg.DevInsecure, Cell: c.cfg.Cell, TrustDomain: c.cfg.TrustDomain, ControllerAddresses: c.controllerAddresses, AuthorizeWrite: c.requireLeader, CellLabelKey: c.cfg.CellLabelKey})
+	endpointv1.RegisterEndpointRegistryServer(gs, &endpointrpc.Server{Manager: c.endpoints, AuthorizeSession: func(ctx context.Context, id string) (model.NodeIdentity, error) {
 		session, err := c.authorize(ctx, id, "")
 		return session.Identity, err
 	}})

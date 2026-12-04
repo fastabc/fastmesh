@@ -297,7 +297,7 @@ func TestEnrollmentRequestSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := s.EnrollmentRequestID("secret-token", "spiffe://test/app")
+	id, err := s.RegistrationRequestID("secret-token", "spiffe://test/app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,22 +309,22 @@ func TestEnrollmentRequestSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	again, err := s.EnrollmentRequestID("secret-token", "spiffe://test/app")
+	again, err := s.RegistrationRequestID("secret-token", "spiffe://test/app")
 	if err != nil || id != again {
 		t.Fatalf("restart: %q %v", again, err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "enrollment.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "registration.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(data), "secret-token") {
 		t.Fatal("raw token persisted")
 	}
-	next, err := s.EnrollmentRequestID("new-token", "spiffe://test/app")
+	next, err := s.RegistrationRequestID("new-token", "spiffe://test/app")
 	if err != nil || id == next {
 		t.Fatalf("new token: %q %v", next, err)
 	}
-	nextPeer, err := s.EnrollmentRequestID("new-token", "spiffe://test/other")
+	nextPeer, err := s.RegistrationRequestID("new-token", "spiffe://test/other")
 	if err != nil || next == nextPeer {
 		t.Fatalf("new peer: %q %v", nextPeer, err)
 	}

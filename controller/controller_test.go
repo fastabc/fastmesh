@@ -16,12 +16,13 @@ import (
 	"testing"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/internal/storekeys"
@@ -94,7 +95,7 @@ func TestCacheConfigReachesBuiltInCompiler(t *testing.T) {
 	go func() { done <- c.index.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	for i := range 5 {
-		_, err := c.build(ctx, discovery.BuildRequest{TypeURL: model.PlanTypeURL, Session: discovery.Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: fmt.Sprint("node-", i), Workload: spiffeid.RequireFromString("spiffe://test/workload")}}})
+		_, err := c.build(ctx, discovery.BuildRequest{TypeURL: model.PlanTypeURL, Session: discovery.Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: fmt.Sprint("node-", i), WorkloadID: spiffeid.RequireFromString("spiffe://test/workload")}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +240,7 @@ func TestBootstrapReadsDynamicControllerAddresses(t *testing.T) {
 	c.cfg.ControllerAddrs = []string{lis.Addr().String()}
 	c.addressesMu.Unlock()
 
-	tok, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+	tok, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,10 +250,10 @@ func TestBootstrapReadsDynamicControllerAddresses(t *testing.T) {
 	}
 	defer conn.Close()
 
-	resp, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{
-		JoinToken: tok.Raw,
-		NodeName:  "dyn-node",
-		RequestId: "0123456789abcdef0123456789abcdef",
+	resp, err := registrationv1.NewRegistrationServiceClient(conn).RegisterNode(ctx, &registrationv1.RegisterNodeRequest{
+		RegistrationToken: tok.Raw,
+		NodeName:          "dyn-node",
+		RequestId:         "0123456789abcdef0123456789abcdef",
 	})
 	if err != nil {
 		t.Fatalf("Bootstrap.Register failed: %v", err)
@@ -284,7 +285,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 		Serving:        true,
 		LeaseExpiresAt: deadline,
 	}
-	epBytes, _ := json.Marshal(catalog.EndpointRecord{NodeID: "node-1", Endpoint: ep})
+	epBytes, _ := json.Marshal(compiler.EndpointRecord{NodeID: "node-1", Endpoint: ep})
 	saved, err := backing.PutObject(ctx, store.Object{
 		Key:  storekeys.Endpoint(ep.Tenant, ep.Service, ep.Owner, ep.InstanceID),
 		Data: epBytes,
@@ -307,7 +308,7 @@ func TestExpireObjectAtUsesUnifiedClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rec catalog.EndpointRecord
+	var rec compiler.EndpointRecord
 	if err := json.Unmarshal(after.Data, &rec); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +399,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "acme"})
+	token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "acme"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +412,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	register, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: token.Raw, NodeName: "payments", Capabilities: []string{model.PlanCapability, model.PlanCapability}})
+	register, err := registrationv1.NewRegistrationServiceClient(conn).RegisterNode(ctx, &registrationv1.RegisterNodeRequest{RequestId: "0123456789abcdef0123456789abcdef", RegistrationToken: token.Raw, NodeName: "payments", Capabilities: []string{model.PlanCapability, model.PlanCapability}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,20 +420,20 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "payments", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: "acme", Name: "payments", Service: "payments", Principal: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "acme", Name: "self", Service: "payments", Source: model.Principal{ID: owner}}); err != nil {
+	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: "acme", Name: "self", Service: "payments", Source: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
-	catalogClient := catalogv1.NewCatalogClient(conn)
-	endpoint := &catalogv1.RegisterEndpointRequest{NodeId: register.NodeId, Service: "payments", Port: "api", InstanceId: "payments-1", Generation: 1, Address: "127.0.0.1:8443", Ready: true}
+	catalogClient := endpointv1.NewEndpointRegistryClient(conn)
+	endpoint := &endpointv1.RegisterEndpointRequest{NodeId: register.NodeId, Service: "payments", Port: "api", InstanceId: "payments-1", Generation: 1, Address: "127.0.0.1:8443", Ready: true}
 	lease, err := catalogClient.RegisterEndpoint(ctx, endpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lease.Owner != owner.String() {
-		t.Fatalf("owner=%q", lease.Owner)
+	if lease.OwnerWorkloadId != owner.String() {
+		t.Fatalf("owner=%q", lease.OwnerWorkloadId)
 	}
 	discovery := discoveryv1.NewDiscoveryClient(conn)
 	response, err := discovery.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: register.NodeId}, TypeUrl: model.PlanTypeURL})
@@ -462,7 +463,7 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var record catalog.EndpointRecord
+		var record compiler.EndpointRecord
 		if err := json.Unmarshal(obj.Data, &record); err != nil {
 			t.Fatal(err)
 		}

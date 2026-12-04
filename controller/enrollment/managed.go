@@ -6,7 +6,7 @@ import (
 	"crypto/x509"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
+	eproto "github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
@@ -65,6 +65,6 @@ func (m *Manager) RegisterManaged(
 	if err != nil {
 		return model.Node{}, nil, model.ErrInvalid
 	}
-	return m.register(ctx, raw, "", bootstrap.KeyID(spki), &managedRegistration{cell: cell, key: csr.PublicKey, issue: issue},
+	return m.register(ctx, raw, "", eproto.KeyID(spki), &managedRegistration{cell: cell, key: csr.PublicKey, issue: issue},
 		func(tok storedToken) (model.Node, error) { return build(tok.Token, *tok.Managed) })
 }

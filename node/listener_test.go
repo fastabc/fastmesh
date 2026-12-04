@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/test/fixture"
 	"google.golang.org/grpc"
@@ -74,7 +74,7 @@ func TestTransientRenewalsKeepGenerationAndConnection(t *testing.T) {
 			fake := &fakeCatalogServer{failure: code, done: make(chan struct{})}
 			buf := bufconn.Listen(1024 * 1024)
 			gs := grpc.NewServer()
-			catalogv1.RegisterCatalogServer(gs, fake)
+			endpointv1.RegisterEndpointRegistryServer(gs, fake)
 			go func() { _ = gs.Serve(buf) }()
 			defer gs.Stop()
 			cc, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
@@ -88,7 +88,7 @@ func TestTransientRenewalsKeepGenerationAndConnection(t *testing.T) {
 			b := &Listener{listener: lis, node: server, instance: "one", generation: 1, done: make(chan struct{})}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			go b.renew(ctx, &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(2 * time.Second))})
+			go b.renew(ctx, &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(2 * time.Second))})
 			select {
 			case <-fake.done:
 			case <-time.After(3 * time.Second):
@@ -137,7 +137,7 @@ func TestLostLeaseReservesNewGeneration(t *testing.T) {
 			fake := &fakeCatalogServer{failure: test.code, done: make(chan struct{})}
 			buf := bufconn.Listen(1024 * 1024)
 			gs := grpc.NewServer()
-			catalogv1.RegisterCatalogServer(gs, fake)
+			endpointv1.RegisterEndpointRegistryServer(gs, fake)
 			go func() { _ = gs.Serve(buf) }()
 			defer gs.Stop()
 			cc, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
@@ -155,7 +155,7 @@ func TestLostLeaseReservesNewGeneration(t *testing.T) {
 			b := &Listener{listener: lis, node: server, instance: "one", generation: generation, done: make(chan struct{})}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			go b.renew(ctx, &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(test.ttl))})
+			go b.renew(ctx, &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(test.ttl))})
 			select {
 			case <-fake.done:
 			case <-time.After(2 * time.Second):
@@ -218,24 +218,24 @@ func TestListenerClosesPendingHandshakesAndEnforcesLimit(t *testing.T) {
 }
 
 type recordingCatalogServer struct {
-	catalogv1.UnimplementedCatalogServer
+	endpointv1.UnimplementedEndpointRegistryServer
 	mu        sync.Mutex
-	registers []*catalogv1.RegisterEndpointRequest
+	registers []*endpointv1.RegisterEndpointRequest
 	deregs    int
 }
 
-func (s *recordingCatalogServer) RegisterEndpoint(_ context.Context, req *catalogv1.RegisterEndpointRequest) (*catalogv1.EndpointLease, error) {
+func (s *recordingCatalogServer) RegisterEndpoint(_ context.Context, req *endpointv1.RegisterEndpointRequest) (*endpointv1.EndpointLease, error) {
 	s.mu.Lock()
 	s.registers = append(s.registers, req)
 	s.mu.Unlock()
-	return &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
+	return &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
-func (s *recordingCatalogServer) SetEndpointServing(_ context.Context, _ *catalogv1.EndpointRequest) (*catalogv1.EndpointLease, error) {
-	return &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
+func (s *recordingCatalogServer) SetEndpointServing(_ context.Context, _ *endpointv1.EndpointRequest) (*endpointv1.EndpointLease, error) {
+	return &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
-func (s *recordingCatalogServer) DeregisterEndpoint(_ context.Context, _ *catalogv1.EndpointRequest) (*emptypb.Empty, error) {
+func (s *recordingCatalogServer) DeregisterEndpoint(_ context.Context, _ *endpointv1.EndpointRequest) (*emptypb.Empty, error) {
 	s.mu.Lock()
 	s.deregs++
 	s.mu.Unlock()
@@ -247,7 +247,7 @@ func TestListenerCloseRespectsNotServing(t *testing.T) {
 	rec := &recordingCatalogServer{}
 	buf := bufconn.Listen(1024 * 1024)
 	gs := grpc.NewServer()
-	catalogv1.RegisterCatalogServer(gs, rec)
+	endpointv1.RegisterEndpointRegistryServer(gs, rec)
 	go func() { _ = gs.Serve(buf) }()
 	defer gs.Stop()
 	cc, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))

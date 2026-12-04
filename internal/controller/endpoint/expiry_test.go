@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/store/memory"
 )
@@ -27,7 +27,7 @@ func TestExpireObjectPreservesTombstoneNodeID(t *testing.T) {
 	if _, err := m.Register(context.Background(), session, req); err != nil {
 		t.Fatal(err)
 	}
-	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.WorkloadID, req.InstanceID)
 	obj, err := s.GetObject(context.Background(), key)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestExpireObjectPreservesTombstoneNodeID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetObject after expiry: %v", err)
 	}
-	var record catalog.EndpointRecord
+	var record compiler.EndpointRecord
 	if err := json.Unmarshal(after.Data, &record); err != nil {
 		t.Fatal(err)
 	}

@@ -70,7 +70,7 @@ func openNode(ctx context.Context, o options, name string, publish bool) (*node.
 		node.WithController(o.controller, id("controller").String()),
 		node.WithTrustDomain(domain),
 		node.WithTenant(model.DefaultTenant),
-		node.WithJoinTokenFile(filepath.Join(o.dir, "join-token")),
+		node.WithRegistrationTokenFile(filepath.Join(o.dir, "join-token")),
 		node.WithStateDir(filepath.Join(o.dir, "state")),
 		node.WithTimeouts(2*time.Second, 2*time.Second, time.Second),
 	}
@@ -129,7 +129,7 @@ func runController(ctx context.Context, o options) error {
 		return err
 	}
 	// Deliver this short-lived demo token to each node over a trusted channel.
-	token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: model.DefaultTenant, TTL: time.Hour})
+	token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: model.DefaultTenant, TTL: time.Hour})
 	if err != nil {
 		return err
 	}

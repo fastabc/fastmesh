@@ -71,5 +71,3 @@ func signPayload(key crypto.Signer, payload []byte) (string, []byte, error) {
 		return "", nil, fmt.Errorf("snapshot: unsupported svid key type %T", key.Public())
 	}
 }
-
-

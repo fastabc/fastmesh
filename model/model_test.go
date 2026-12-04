@@ -52,7 +52,7 @@ func TestHTTPMatchRejectsDotSegmentRuleValues(t *testing.T) {
 }
 
 func TestPlanLoadedEmptyAndDeadlineHash(t *testing.T) {
-	p := Plan{Tenant: "default", NodeID: "orders", Workload: spiffeid.RequireFromString("spiffe://test/orders"), InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
+	p := Plan{Tenant: "default", NodeID: "orders", WorkloadID: spiffeid.RequireFromString("spiffe://test/orders"), InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 	if !p.Valid() {
 		t.Fatal("loaded empty plan invalid")
 	}

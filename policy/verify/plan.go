@@ -110,7 +110,7 @@ func PlanRecipient(p model.Plan, recipient model.NodeIdentity, highWater int64, 
 	if !p.EnvelopeValid() || p.TopologyHash == "" {
 		return fmt.Errorf("%w: invalid plan header", ErrVerificationFailed)
 	}
-	if p.Tenant != recipient.Tenant || p.NodeID != recipient.NodeID || p.Workload != recipient.Workload {
+	if p.Tenant != recipient.Tenant || p.NodeID != recipient.NodeID || p.WorkloadID != recipient.WorkloadID {
 		return fmt.Errorf("%w: wrong plan recipient", ErrVerificationFailed)
 	}
 	if p.InputRevision < highWater {

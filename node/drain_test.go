@@ -170,7 +170,7 @@ func TestNodeBindRevocationClosesRealConnectionWithinOneSecond(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if err := controller.DeleteBindGrant(ctx, "default", "payments"); err != nil {
+	if err := controller.DeleteBindPolicy(ctx, "default", "payments"); err != nil {
 		t.Fatal(err)
 	}
 	_ = conn.SetReadDeadline(start.Add(time.Second))

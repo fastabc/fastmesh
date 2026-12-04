@@ -20,7 +20,7 @@ import (
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/grpcerr"
-	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
+	eproto "github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -154,10 +154,10 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "enrollment unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, bootstrap.MaxRequestSize)
+	r.Body = http.MaxBytesReader(w, r.Body, eproto.MaxRequestSize)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	var req bootstrap.Request
+	var req eproto.Request
 	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF || (req.Token == "") == (req.NodeID == "") {
 		http.Error(w, "invalid enrollment request", http.StatusBadRequest)
 		return
@@ -187,7 +187,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, issuedID, err := bootstrap.VerifyChain(chain, svid.Bundle, key, c.cfg.TrustDomain)
+		_, issuedID, err := eproto.VerifyChain(chain, svid.Bundle, key, c.cfg.TrustDomain)
 		if err != nil || issuedID != id {
 			return nil, spiffe.ErrInvalidSVID
 		}
@@ -205,7 +205,7 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A committed result remains bound to its original workload and cell.
-	if _, err := enrollmentWorkload(node.Workload.String(), svid, ids); err != nil || node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
+	if _, err := enrollmentWorkload(node.WorkloadID.String(), svid, ids); err != nil || node.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
 		http.Error(w, "enrollment failed", http.StatusForbidden)
 		return
 	}
@@ -214,14 +214,14 @@ func (c *Controller) serveEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(bootstrap.Response{
+	_ = json.NewEncoder(w).Encode(eproto.Response{
 		NodeID: node.ID, Tenant: node.Tenant, TrustDomain: c.cfg.TrustDomain,
 		Controllers: addrs, AllowedControllerIDs: ids,
 		Chain: chain, Bundle: svid.Bundle,
 	})
 }
 
-func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Request, csr *x509.CertificateRequest,
+func (c *Controller) registerEnrollment(ctx context.Context, req eproto.Request, csr *x509.CertificateRequest,
 	issue func(context.Context, string, crypto.PublicKey) ([][]byte, error),
 ) (model.Node, [][]byte, error) {
 	return c.enrollment.RegisterManaged(ctx, req.Token, c.cfg.Cell, csr, func(tok enrollment.Token, identity enrollment.ManagedIdentity) (model.Node, error) {
@@ -240,9 +240,9 @@ func (c *Controller) registerEnrollment(ctx context.Context, req bootstrap.Reque
 		}
 		node := model.Node{
 			ID: "node-" + hex.EncodeToString(id[:]), Name: identity.NodeName, Tenant: tok.Tenant,
-			Workload: workload, Ephemeral: tok.Ephemeral, Intent: model.IntentActive,
+			WorkloadID: workload, Ephemeral: tok.Ephemeral, Intent: model.IntentActive,
 			Status: model.NodeStatus{JoinedAt: now, LastContact: now, ReportedCapabilities: capabilities,
-				ReportedLabels: req.Labels, AgentVersion: req.AgentVersion, Runtime: req.Runtime},
+				ReportedLabels: req.Labels, NodeVersion: req.NodeVersion, Runtime: req.Runtime},
 		}
 		if c.cfg.Cell != "" {
 			node.ManagedLabels = map[string]string{c.enrollmentCellLabel(): c.cfg.Cell}
@@ -262,12 +262,12 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 	for i, peer := range peers {
 		peerChain[i] = peer.Raw
 	}
-	leaf, id, err := bootstrap.VerifyChain(peerChain, bundle, nil, c.cfg.TrustDomain)
+	leaf, id, err := eproto.VerifyChain(peerChain, bundle, nil, c.cfg.TrustDomain)
 	if err != nil {
 		return model.Node{}, nil, model.ErrDenied
 	}
-	peerKey := bootstrap.KeyID(leaf.RawSubjectPublicKeyInfo)
-	nextKey, err := bootstrap.KeyIDFromPublicKey(csr.PublicKey)
+	peerKey := eproto.KeyID(leaf.RawSubjectPublicKeyInfo)
+	nextKey, err := eproto.KeyIDFromPublicKey(csr.PublicKey)
 	if err != nil || nextKey == peerKey {
 		return model.Node{}, nil, model.ErrDenied
 	}
@@ -277,7 +277,7 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 	var updatedNode model.Node
 	errReplay := errors.New("enrollment: renewal replay")
 	_, err = store.UpdateJSON(ctx, c.objects, storekeys.Node(nodeID), 8, func(n *model.Node, exists bool) error {
-		if !exists || n.ID != nodeID || n.Intent != model.IntentActive || n.Workload != id ||
+		if !exists || n.ID != nodeID || n.Intent != model.IntentActive || n.WorkloadID != id ||
 			n.ManagedLabels[c.enrollmentCellLabel()] != c.cfg.Cell {
 			return model.ErrDenied
 		}
@@ -285,7 +285,7 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 		case n.EnrollmentKey == peerKey:
 			if issuedChain == nil {
 				var issueErr error
-				issuedChain, issueErr = issue(ctx, n.Workload.String(), csr.PublicKey)
+				issuedChain, issueErr = issue(ctx, n.WorkloadID.String(), csr.PublicKey)
 				if issueErr != nil {
 					return issueErr
 				}
@@ -298,7 +298,7 @@ func (c *Controller) renewEnrollment(r *http.Request, nodeID string, csr *x509.C
 		case n.PreviousEnrollmentKey == peerKey && n.EnrollmentKey == nextKey && !n.PreviousEnrollmentKeyUntil.IsZero() && now.Before(n.PreviousEnrollmentKeyUntil):
 			if issuedChain == nil {
 				var issueErr error
-				issuedChain, issueErr = issue(ctx, n.Workload.String(), csr.PublicKey)
+				issuedChain, issueErr = issue(ctx, n.WorkloadID.String(), csr.PublicKey)
 				if issueErr != nil {
 					return issueErr
 				}

@@ -31,7 +31,7 @@ type PlanApplier struct {
 }
 
 func NewPlanApplier(cfg PlanApplierConfig) (*PlanApplier, error) {
-	if cfg.Pipeline == nil || cfg.Verifier == nil || cfg.HighWater == nil || cfg.Recipient.NodeID == "" || !model.ExactName(cfg.Recipient.Tenant) || cfg.Recipient.Workload.IsZero() {
+	if cfg.Pipeline == nil || cfg.Verifier == nil || cfg.HighWater == nil || cfg.Recipient.NodeID == "" || !model.ExactName(cfg.Recipient.Tenant) || cfg.Recipient.WorkloadID.IsZero() {
 		return nil, errors.New("control: incomplete plan applier configuration")
 	}
 	return &PlanApplier{cfg: cfg}, nil

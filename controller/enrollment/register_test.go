@@ -78,7 +78,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 			id := "0123456789abcdef0123456789abcdef"
 			workload := "spiffe://test/app"
 			build := func(tok Token) (model.Node, error) {
-				return model.Node{ID: "node-one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString(workload), Intent: model.IntentActive, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}, nil
+				return model.Node{ID: "node-one", Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString(workload), Intent: model.IntentActive, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}, nil
 			}
 			fault.failure = errors.New("before commit")
 			if _, err := m.Register(ctx, token.Raw, workload, id, build); !errors.Is(err, fault.failure) {
@@ -105,7 +105,7 @@ func TestRegistrationAtomicityAndRetry(t *testing.T) {
 				t.Fatalf("uses: %+v %v", tok, err)
 			}
 			n, _ := objects.GetObject(ctx, storekeys.Node(node.ID))
-			tk, _ := objects.GetObject(ctx, store.ObjectKey{Tenant: model.SystemTenant, Kind: KindJoinToken, Name: tok.ID})
+			tk, _ := objects.GetObject(ctx, store.ObjectKey{Tenant: model.SystemTenant, Kind: KindRegistrationToken, Name: tok.ID})
 			if n.ResourceVersion != tk.ResourceVersion {
 				t.Fatal("node and token not in one revision")
 			}
@@ -133,7 +133,7 @@ func TestRegistrationConcurrentReplays(t *testing.T) {
 	for range 100 {
 		wg.Go(func() {
 			node, err := m.Register(ctx, token.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", func(tok Token) (model.Node, error) {
-				return model.Node{ID: "one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
+				return model.Node{ID: "one", Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			})
 			if err != nil || node.ID != "one" {
 				t.Errorf("replay: %+v %v", node, err)
@@ -160,7 +160,7 @@ func TestRegistrationDistinctAttemptsCannotExceedTokenUses(t *testing.T) {
 	for i := range 100 {
 		wg.Go(func() {
 			_, err := m.Register(ctx, token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", i), func(tok Token) (model.Node, error) {
-				return model.Node{ID: fmt.Sprint(i), Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
+				return model.Node{ID: fmt.Sprint(i), Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			})
 			if err == nil {
 				successes.Add(1)
@@ -189,7 +189,7 @@ func TestRegistrationReplayFailsClosed(t *testing.T) {
 			}
 			id := "0123456789abcdef0123456789abcdef"
 			build := func(tok Token) (model.Node, error) {
-				return model.Node{ID: "one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
+				return model.Node{ID: "one", Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			}
 			if _, err := m.Register(ctx, token.Raw, "spiffe://test/app", id, build); err != nil {
 				t.Fatal(err)
@@ -248,7 +248,7 @@ func TestRegistrationRejectsLostFence(t *testing.T) {
 				t.Fatalf("new lease: %v", err)
 			}
 			_, err = m.Register(ctx, token.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", func(tok Token) (model.Node, error) {
-				return model.Node{ID: "one", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
+				return model.Node{ID: "one", Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 			})
 			var lost *store.NotLeaderError
 			if !errors.As(err, &lost) {

@@ -18,12 +18,13 @@ import (
 	"testing"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
@@ -50,7 +51,7 @@ func TestPlanApplierPersistsWatermarkAndRejectsInvalidEnvelopes(t *testing.T) {
 func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	ctx := context.Background()
 	controllerID, workloadID, roots := lifecycleIdentities(t)
-	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node-payments", Workload: spiffeid.RequireFromString(workloadID.svid.ID.String())}
+	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node-payments", WorkloadID: spiffeid.RequireFromString(workloadID.svid.ID.String())}
 	st := fixture.OpenState(t, t.TempDir())
 	verifier := func(context.Context) (verify.PayloadVerifier, error) {
 		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: []string{controllerID.svid.ID.String()}}, nil
@@ -83,10 +84,10 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if a.CurrentTopologyHash() != "" {
 		t.Fatal("unloaded plan reported topology hash")
 	}
-	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, Workload: recipient.Workload, InputRevision: 100, NotAfter: time.Now().Add(time.Minute)}
+	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, WorkloadID: recipient.WorkloadID, InputRevision: 100, NotAfter: time.Now().Add(time.Minute)}
 	response := func(p model.Plan) *discoveryv1.DiscoveryResponse {
 		t.Helper()
-		p.TopologyHash = catalog.ComputeTopologyHash(p)
+		p.TopologyHash = compiler.ComputeTopologyHash(p)
 		resource, err := fixture.PackPlan(p)
 		if err != nil {
 			t.Fatal(err)
@@ -105,7 +106,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	if err := a.AcceptFull(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if a.CurrentTopologyHash() != catalog.ComputeTopologyHash(p) {
+	if a.CurrentTopologyHash() != compiler.ComputeTopologyHash(p) {
 		t.Fatal("loaded-empty plan lost")
 	}
 	if got, err := st.InputRevision(); err != nil || got != 100 {
@@ -120,7 +121,7 @@ func testPlanApplierPersistsWatermark(t *testing.T, typeURL string) {
 	}
 	for name, mutate := range map[string]func(*model.Plan){
 		"old revision":   func(p *model.Plan) { p.InputRevision = 99 },
-		"wrong workload": func(p *model.Plan) { p.Workload = spiffeid.RequireFromString("spiffe://test/other") },
+		"wrong workload": func(p *model.Plan) { p.WorkloadID = spiffeid.RequireFromString("spiffe://test/other") },
 		"wrong node":     func(p *model.Plan) { p.NodeID = "other" },
 		"wrong tenant":   func(p *model.Plan) { p.Tenant = "other" },
 		"expired":        func(p *model.Plan) { p.NotAfter = time.Now().Add(-time.Second) },
@@ -268,7 +269,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				case <-time.After(time.Millisecond):
 				}
 			}
-			token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+			token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "default"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -286,7 +287,7 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			registration, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: token.Raw, NodeName: workload.svid.ID.String(), Capabilities: []string{model.PlanCapability, model.PlanCapability}})
+			registration, err := registrationv1.NewRegistrationServiceClient(conn).RegisterNode(ctx, &registrationv1.RegisterNodeRequest{RequestId: "0123456789abcdef0123456789abcdef", RegistrationToken: token.Raw, NodeName: workload.svid.ID.String(), Capabilities: []string{model.PlanCapability, model.PlanCapability}})
 			_ = conn.Close()
 			if err != nil {
 				t.Fatal(err)
@@ -295,9 +296,9 @@ func TestHistoricalSignerRecoveryRemainsExpiredAndAcceptsFreshADS(t *testing.T) 
 				t.Fatal(err)
 			}
 			envelope, origPlan, response := historicalRecord(t, expired, registration.NodeId, workload)
-			n.runtime.SetRecipient(model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)})
+			n.runtime.SetRecipient(model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, WorkloadID: controllerIDToID(workload)})
 			// The network receiver still rejects an expired signing credential.
-			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, Workload: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.PayloadVerifier, error) { return n.verifier(ctx) }})
+			a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: cfg.Tenant, NodeID: registration.NodeId, WorkloadID: controllerIDToID(workload)}, Pipeline: n.pipeline, HighWater: st.InputRevision, Verifier: func(ctx context.Context) (verify.PayloadVerifier, error) { return n.verifier(ctx) }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -362,7 +363,7 @@ func TestHAFailoverOnPrimaryDeadlineExceeded(t *testing.T) {
 	for _, server := range []*fakeCatalogServer{primary, standby} {
 		lis := bufconn.Listen(1 << 20)
 		gs := grpc.NewServer()
-		catalogv1.RegisterCatalogServer(gs, server)
+		endpointv1.RegisterEndpointRegistryServer(gs, server)
 		go func() { _ = gs.Serve(lis) }()
 		t.Cleanup(gs.Stop)
 		conn, err := grpc.NewClient("passthrough:///ha-failover",
@@ -376,8 +377,8 @@ func TestHAFailoverOnPrimaryDeadlineExceeded(t *testing.T) {
 		n.conns = append(n.conns, conn)
 	}
 
-	lease, err := n.lease(context.Background(), func(ctx context.Context, client catalogv1.CatalogClient) (*catalogv1.EndpointLease, error) {
-		return client.RenewEndpoint(ctx, &catalogv1.EndpointRequest{Generation: 7})
+	lease, err := n.lease(context.Background(), func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
+		return client.RenewEndpoint(ctx, &endpointv1.EndpointRequest{Generation: 7})
 	})
 	if err != nil {
 		t.Fatalf("expected failover to standby on primary DeadlineExceeded, got err: %v", err)
@@ -503,7 +504,7 @@ func TestPlanApplierUpdatesRevisionAcrossPlans(t *testing.T) {
 	controllerID, identity, roots := lifecycleIdentities(t)
 	workload := spiffeid.RequireFromString(identity.svid.ID.String())
 	_, p1 := runtimePlans(spiffeid.RequireFromString(controllerID.svid.ID.String()), workload)
-	p1.TopologyHash = catalog.ComputeTopologyHash(p1)
+	p1.TopologyHash = compiler.ComputeTopologyHash(p1)
 
 	p2 := p1
 	p2.InputRevision = p1.InputRevision + 1
@@ -511,7 +512,7 @@ func TestPlanApplierUpdatesRevisionAcrossPlans(t *testing.T) {
 	extra := p1.Inbound[0]
 	extra.Service = "billing"
 	p2.Inbound = append(p2.Inbound, extra)
-	p2.TopologyHash = catalog.ComputeTopologyHash(p2)
+	p2.TopologyHash = compiler.ComputeTopologyHash(p2)
 	if p1.TopologyHash == p2.TopologyHash {
 		t.Fatal("expected distinct plan hashes")
 	}
@@ -550,7 +551,7 @@ func TestPlanApplierUpdatesRevisionAcrossPlans(t *testing.T) {
 	rt := dataplane.New(testX509Source(identity), time.Second)
 	pipeline := apply.NewPipeline(st, nil, rt.Publish)
 	applier, err := control.NewPlanApplier(control.PlanApplierConfig{
-		Recipient: model.NodeIdentity{Tenant: p1.Tenant, NodeID: p1.NodeID, Workload: p1.Workload},
+		Recipient: model.NodeIdentity{Tenant: p1.Tenant, NodeID: p1.NodeID, WorkloadID: p1.WorkloadID},
 		Pipeline:  pipeline,
 		HighWater: st.InputRevision,
 		Verifier: func(context.Context) (verify.PayloadVerifier, error) {
@@ -620,7 +621,7 @@ func TestLivePlanApplierSkipsDuplicateVerifyWhileColdRestoreVerifies(t *testing.
 	if err := n.state.SaveNodeID(origPlan.NodeID); err != nil {
 		t.Fatal(err)
 	}
-	recipient := model.NodeIdentity{Tenant: origPlan.Tenant, NodeID: origPlan.NodeID, Workload: identity.svid.ID}
+	recipient := model.NodeIdentity{Tenant: origPlan.Tenant, NodeID: origPlan.NodeID, WorkloadID: identity.svid.ID}
 	n.runtime.SetRecipient(recipient)
 
 	var storedVerifyCalls atomic.Int32
@@ -669,7 +670,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 	malformed.Allow = []model.InboundAllow{{Source: controllerIDToID(controllerID), L7: &model.HTTPMatch{Path: "no-leading-slash"}}}
 	p.Inbound = append(p.Inbound, unknown, malformed)
 	p.Outbound = []model.OutboundService{{Service: "future", Port: unknown.Port}}
-	p.TopologyHash = catalog.ComputeTopologyHash(p)
+	p.TopologyHash = compiler.ComputeTopologyHash(p)
 	body, err := json.Marshal(planwire.FromPlan(p))
 	if err != nil {
 		t.Fatal(err)
@@ -704,7 +705,7 @@ func TestSignedUnknownEntriesFailClosedAfterVerification(t *testing.T) {
 		return &decoded, restoreNotAfter, nil
 	}
 	pipeline := apply.NewPipeline(st, restoreVerify, runtime.Publish)
-	config := control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, Workload: p.Workload}, Pipeline: pipeline, HighWater: st.InputRevision, Verifier: verifier}
+	config := control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, WorkloadID: p.WorkloadID}, Pipeline: pipeline, HighWater: st.InputRevision, Verifier: verifier}
 	applier, err := control.NewPlanApplier(config)
 	if err != nil {
 		t.Fatal(err)
@@ -804,7 +805,7 @@ func TestWirePlanRawAuthenticationEvolutionAndRecovery(t *testing.T) {
 	if err := n.state.SaveNodeID(p.NodeID); err != nil {
 		t.Fatal(err)
 	}
-	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, Workload: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (verify.PayloadVerifier, error) {
+	a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: model.NodeIdentity{Tenant: p.Tenant, NodeID: p.NodeID, WorkloadID: workload}, Pipeline: n.pipeline, HighWater: n.state.InputRevision, Verifier: func(context.Context) (verify.PayloadVerifier, error) {
 		return verify.PayloadVerifier{Roots: roots, TrustDomain: spiffeid.RequireTrustDomainFromString("test"), AllowedControllerIDs: cfg.AllowedControllerIDs}, nil
 	}})
 	if err != nil {

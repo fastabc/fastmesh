@@ -1,0 +1,24 @@
+syntax = "proto3";
+package fastmesh.registration.v1;
+option go_package = "github.com/fastabc/fastmesh/api/registration/v1;registrationv1";
+
+service RegistrationService {
+  rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse);
+}
+
+message RegisterNodeRequest {
+  string registration_token = 1;
+  string node_name = 2;
+  map<string, string> labels = 3;
+  repeated string capabilities = 4;
+  optional string node_version = 5;
+  optional string runtime = 6;
+  string request_id = 7;
+}
+
+message RegisterNodeResponse {
+  string node_id = 1;
+  string trust_domain = 2;
+  repeated string controller_addresses = 3;
+  string tenant = 4;
+}

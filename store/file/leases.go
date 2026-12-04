@@ -102,5 +102,3 @@ func (s *Store) ReleaseLease(_ context.Context, req store.LeaseRequest) error {
 	candidate.Version++
 	return s.commitStateLocked(candidate)
 }
-
-

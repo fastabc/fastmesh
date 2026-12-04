@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -31,14 +31,14 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
 	caller := spiffeid.RequireFromString("spiffe://test/caller")
 	service := object(t, model.ServiceKind, "api", model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}})
-	grant := object(t, model.BindGrantKind, "grant", model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{ID: owner}})
-	access := object(t, model.ServiceAccessKind, "access", model.ServiceAccess{Tenant: "default", Service: "api", Source: model.Principal{ID: caller}})
+	grant := object(t, model.BindPolicyKind, "grant", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: owner}})
+	access := object(t, model.AuthorizationPolicyKind, "access", model.AuthorizationPolicy{Tenant: "default", Service: "api", Source: model.Principal{ID: caller}})
 	for _, obj := range []store.Object{service, grant, access} {
 		if _, err := backing.PutObject(ctx, obj); err != nil {
 			t.Fatal(err)
 		}
 	}
-	v, err := backing.View(ctx, catalog.Ranges(""))
+	v, err := backing.View(ctx, compiler.Ranges(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,9 +54,9 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T
 	}
 	// One transaction removes the old owner and grants a replacement. Readers
 	// must see the whole revision, never an intermediate union of authorities.
-	replacement := object(t, model.BindGrantKind, "new", model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{ID: caller}})
+	replacement := object(t, model.BindPolicyKind, "new", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: caller}})
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "new", Owner: owner, Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(time.Minute)}
-	data, err := json.Marshal(catalog.EndpointRecord{Endpoint: e})
+	data, err := json.Marshal(compiler.EndpointRecord{Endpoint: e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T
 	if next.CanBind("api", owner) || !next.CanBind("api", caller) || !old.CanBind("api", owner) {
 		t.Fatal("lease admission index mixed grant revisions")
 	}
-	p, err := catalog.Compile(nextCat, next.Revision, model.NodeIdentity{Tenant: "default", NodeID: "node", Workload: caller}, time.Now(), time.Minute)
+	p, err := compiler.Compile(nextCat, next.Revision, model.NodeIdentity{Tenant: "default", NodeID: "node", WorkloadID: caller}, time.Now(), time.Minute)
 	if err != nil || len(p.Outbound) != 1 || len(p.Outbound[0].Endpoints) != 0 || len(p.Outbound[0].Owners) != 1 || p.Outbound[0].Owners[0] != caller {
 		t.Fatalf("new endpoint combined with revoked grant: %+v %v", p, err)
 	}
@@ -102,7 +102,7 @@ func TestCompleteRevisionPublishesAtomicCatalogAndKeepsPreviousView(t *testing.T
 			view.Objects[r] = objects
 		}
 	}
-	cat, err := catalog.Decode(next.View(), "default")
+	cat, err := compiler.Decode(next.View(), "default")
 	if err != nil || len(cat.Services) != 1 {
 		t.Fatalf("view alias mutated index: %v", err)
 	}
@@ -191,13 +191,13 @@ func TestGroupMembershipChangesInvalidateBindIndexWithoutMutatingPreviousView(t 
 	s := memory.New()
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
 	group := object(t, model.WorkloadGroupKind, "owners", model.WorkloadGroup{Tenant: "default", Name: "owners", Members: []spiffeid.ID{owner}})
-	grant := object(t, model.BindGrantKind, "grant", model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{Group: "owners"}})
+	grant := object(t, model.BindPolicyKind, "grant", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{Group: "owners"}})
 	for _, o := range []store.Object{group, grant} {
 		if _, err := s.PutObject(ctx, o); err != nil {
 			t.Fatal(err)
 		}
 	}
-	v, err := s.View(ctx, catalog.Ranges(""))
+	v, err := s.View(ctx, compiler.Ranges(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestIndexApplyAllPutThenDeleteAndDeleteThenPutDeadlines(t *testing.T) {
 			Generation: 1, Ready: removedAt.IsZero(), Serving: removedAt.IsZero(),
 			LeaseExpiresAt: expiresAt,
 		}
-		data, err := json.Marshal(catalog.EndpointRecord{Endpoint: e, RemovedAt: removedAt})
+		data, err := json.Marshal(compiler.EndpointRecord{Endpoint: e, RemovedAt: removedAt})
 		if err != nil {
 			t.Fatal(err)
 		}

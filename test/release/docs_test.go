@@ -77,8 +77,19 @@ func TestDocumentationNoStaleTerms(t *testing.T) {
 		{"Full and delta Discovery", "discovery converged to single full stream"},
 		{"Full, delta and fetch responses", "delta discovery stream is unsupported"},
 		{"examples.py", "smoke tests migrated to pure Go in test/smoke"},
+		{"BindGrant", "renamed to BindPolicy in v0.4.0"},
+		{"ServiceAccess", "renamed to AuthorizationPolicy in v0.4.0"},
+		{"CreateJoinToken", "renamed to CreateRegistrationToken in v0.4.0"},
+		{"node.Join", "renamed to node.Enroll in v0.4.0"},
+		{"fmboot.", "renamed to fmreg. in v0.4.0"},
+		{"fmjoin.", "renamed to fmenroll. in v0.4.0"},
+		{"fastmesh.catalog.v1", "replaced by fastmesh.endpoint.v1 in v0.4.0"},
+		{"controller/admission", "split into internal/controller/sessionauth and internal/controller/registration in v0.4.0"},
 	}
 	for _, path := range shippedMarkdownPaths(t) {
+		if path == "CHANGELOG.md" || path == "docs/glossary.md" || path == "docs/migration-v0.4.0.md" {
+			continue
+		}
 		raw, err := os.ReadFile(filepath.Join("../..", path))
 		if err != nil {
 			t.Fatal(err)

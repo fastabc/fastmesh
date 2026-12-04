@@ -10,7 +10,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
@@ -217,10 +217,10 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 			if err == nil {
 				compileStarted := time.Now()
 				compiled = true
-				var decoded catalog.Catalog
+				var decoded compiler.State
 				decoded, err = view.Catalog()
 				if err == nil {
-					p.plan, err = catalog.CompileWithDeadlines(decoded, view.Revision, key.recipient, now, validity, view.EndpointDeadline)
+					p.plan, err = compiler.CompileWithDeadlines(decoded, view.Revision, key.recipient, now, validity, view.EndpointDeadline)
 				}
 				if err == nil {
 					p.topology, err = planwire.MarshalTopology(p.plan)

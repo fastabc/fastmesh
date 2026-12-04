@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"google.golang.org/grpc"
@@ -94,11 +94,11 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 	return b, nil
 }
 
-func (b *Listener) register(ctx context.Context, serving bool) (*catalogv1.EndpointLease, error) {
+func (b *Listener) register(ctx context.Context, serving bool) (*endpointv1.EndpointLease, error) {
 	return b.registerConditions(ctx, serving, false)
 }
 
-func (b *Listener) registerConditions(ctx context.Context, serving, terminating bool) (*catalogv1.EndpointLease, error) {
+func (b *Listener) registerConditions(ctx context.Context, serving, terminating bool) (*endpointv1.EndpointLease, error) {
 	if serving {
 		p := b.node.runtime.CurrentPlan()
 		if !dataplane.Fresh(p) || b.node.runtime.Inbound(p, b.listener.Service()) == nil {
@@ -110,8 +110,8 @@ func (b *Listener) registerConditions(ctx context.Context, serving, terminating 
 		return nil, err
 	}
 	b.generation = generation
-	lease, err := b.node.lease(ctx, func(ctx context.Context, client catalogv1.CatalogClient) (*catalogv1.EndpointLease, error) {
-		return client.RegisterEndpoint(ctx, &catalogv1.RegisterEndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, Port: b.listener.Service().Port, InstanceId: b.instance, Generation: generation, Address: b.advertiseAddress(), Ready: serving && !terminating, Serving: serving, Terminating: terminating})
+	lease, err := b.node.lease(ctx, func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
+		return client.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, Port: b.listener.Service().Port, InstanceId: b.instance, Generation: generation, Address: b.advertiseAddress(), Ready: serving && !terminating, Serving: serving, Terminating: terminating})
 	})
 	if err == nil {
 		b.recordLease(lease, serving)
@@ -119,7 +119,7 @@ func (b *Listener) registerConditions(ctx context.Context, serving, terminating 
 	return lease, err
 }
 
-func (b *Listener) renew(ctx context.Context, lease *catalogv1.EndpointLease) {
+func (b *Listener) renew(ctx context.Context, lease *endpointv1.EndpointLease) {
 	defer close(b.done)
 	retryBackoff := backoff.Jittered{Base: 100 * time.Millisecond, Max: time.Second}
 	retry := time.Duration(0)
@@ -145,13 +145,13 @@ func (b *Listener) renew(ctx context.Context, lease *catalogv1.EndpointLease) {
 			lease = nil
 		}
 		b.leaseMu.Lock()
-		var next *catalogv1.EndpointLease
+		var next *endpointv1.EndpointLease
 		var err error
 		if lease == nil {
 			next, err = b.register(ctx, b.serving)
 		} else {
-			next, err = b.node.lease(ctx, func(ctx context.Context, client catalogv1.CatalogClient) (*catalogv1.EndpointLease, error) {
-				return client.RenewEndpoint(ctx, &catalogv1.EndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation})
+			next, err = b.node.lease(ctx, func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
+				return client.RenewEndpoint(ctx, &endpointv1.EndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation})
 			})
 		}
 		if err == nil {
@@ -189,8 +189,8 @@ func (b *Listener) SetServing(ok bool) error {
 	}
 	ctx, cancel := context.WithTimeout(b.node.ctx, b.node.cfg.ConnectTimeout)
 	defer cancel()
-	lease, err := b.node.lease(ctx, func(ctx context.Context, client catalogv1.CatalogClient) (*catalogv1.EndpointLease, error) {
-		return client.SetEndpointServing(ctx, &catalogv1.EndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation, Serving: ok})
+	lease, err := b.node.lease(ctx, func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
+		return client.SetEndpointServing(ctx, &endpointv1.EndpointRequest{NodeId: b.node.nodeID, Service: b.listener.Service().Service, InstanceId: b.instance, Generation: b.generation, Serving: ok})
 	})
 	if err == nil {
 		b.serving = ok
@@ -203,7 +203,7 @@ func (b *Listener) Accept() (net.Conn, error) { return b.listener.Accept() }
 
 func (b *Listener) Addr() net.Addr { return b.listener.Addr() }
 
-func (b *Listener) recordLease(lease *catalogv1.EndpointLease, serving bool) {
+func (b *Listener) recordLease(lease *endpointv1.EndpointLease, serving bool) {
 	b.node.mu.Lock()
 	defer b.node.mu.Unlock()
 	b.status = BindingStatus{Serving: serving, LeaseExpiresAt: lease.GetExpiresAt().AsTime()}
@@ -282,7 +282,7 @@ func (b *Listener) deregisterBestEffort(ctx context.Context, generations ...uint
 		}
 		last = generation
 		for _, conn := range b.node.conns {
-			_, err := catalogv1.NewCatalogClient(conn).DeregisterEndpoint(ctx, &catalogv1.EndpointRequest{
+			_, err := endpointv1.NewEndpointRegistryClient(conn).DeregisterEndpoint(ctx, &endpointv1.EndpointRequest{
 				NodeId:     b.node.nodeID,
 				Service:    b.listener.Service().Service,
 				InstanceId: b.instance,

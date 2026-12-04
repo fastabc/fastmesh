@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc"
@@ -20,12 +20,12 @@ func (n *Node) dialOptions(ctx context.Context) ([]grpc.DialOption, error) {
 	return []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg)), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(model.MaxPlanEnvelopeBytes))}, nil
 }
 
-func (n *Node) lease(ctx context.Context, call func(context.Context, catalogv1.CatalogClient) (*catalogv1.EndpointLease, error)) (*catalogv1.EndpointLease, error) {
+func (n *Node) lease(ctx context.Context, call func(context.Context, endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error)) (*endpointv1.EndpointLease, error) {
 	var err error = ErrDenied
 	for _, conn := range n.conns {
 		callCtx, cancel := context.WithTimeout(ctx, n.cfg.ConnectTimeout)
-		var lease *catalogv1.EndpointLease
-		lease, err = call(callCtx, catalogv1.NewCatalogClient(conn))
+		var lease *endpointv1.EndpointLease
+		lease, err = call(callCtx, endpointv1.NewEndpointRegistryClient(conn))
 		cancel()
 		if err == nil {
 			return lease, nil

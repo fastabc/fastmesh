@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
@@ -38,9 +38,9 @@ func put(t *testing.T, s store.ObjectStore, key store.ObjectKey, value any) stor
 func seed(t *testing.T, s store.ObjectStore) (model.NodeIdentity, endpoint.Registration) {
 	t.Helper()
 
-	session := model.NodeIdentity{Tenant: "acme", NodeID: "node-payments", Workload: spiffeid.RequireFromString("spiffe://test/payments")}
+	session := model.NodeIdentity{Tenant: "acme", NodeID: "node-payments", WorkloadID: spiffeid.RequireFromString("spiffe://test/payments")}
 	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}, map[string]any{"spec": model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}})
-	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.BindGrantKind, Name: "payments"}, map[string]any{"spec": model.BindGrant{Tenant: "acme", Service: "payments", Workload: model.Principal{ID: session.Workload}}})
+	put(t, s, store.ObjectKey{Tenant: "acme", Kind: model.BindPolicyKind, Name: "payments"}, map[string]any{"spec": model.BindPolicy{Tenant: "acme", Service: "payments", Principal: model.Principal{ID: session.WorkloadID}}})
 	return session, endpoint.Registration{Service: "payments", Port: "api", InstanceID: "instance-1", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:10001"), Ready: true}
 }
 
@@ -56,7 +56,7 @@ func expireCatalog(m *endpoint.Manager, ctx context.Context, tenant string) erro
 		return err
 	}
 	for _, obj := range view.Objects[r] {
-		if _, err := catalog.DecodeEndpoint(obj); err != nil {
+		if _, err := compiler.DecodeEndpoint(obj); err != nil {
 			continue
 		}
 		if err := m.ExpireObject(ctx, obj); err != nil {
@@ -66,12 +66,12 @@ func expireCatalog(m *endpoint.Manager, ctx context.Context, tenant string) erro
 	return nil
 }
 
-func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (catalog.Catalog, error) {
-	v, err := viewer.View(ctx, catalog.Ranges(tenant))
+func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (compiler.State, error) {
+	v, err := viewer.View(ctx, compiler.Ranges(tenant))
 	if err != nil {
-		return catalog.Catalog{}, err
+		return compiler.State{}, err
 	}
-	return catalog.Decode(v, tenant)
+	return compiler.Decode(v, tenant)
 }
 
 func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string, spiffeid.ID) (bool, error) {
@@ -92,7 +92,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 	now := time.Now().UTC()
 	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s), TTL: time.Minute, Now: func() time.Time { return now }}
 	imposter := session
-	imposter.Workload = spiffeid.RequireFromString("spiffe://test/imposter")
+	imposter.WorkloadID = spiffeid.RequireFromString("spiffe://test/imposter")
 	if _, err := m.Register(ctx, imposter, req); !errors.Is(err, endpoint.ErrDenied) {
 		t.Fatalf("imposter: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Owner != session.Workload || e.Tenant != session.Tenant || e.Generation != 1 {
+	if e.Owner != session.WorkloadID || e.Tenant != session.Tenant || e.Generation != 1 {
 		t.Fatalf("wrong binding: %+v", e)
 	}
 	before, _ := s.GetObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"})
@@ -113,7 +113,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 		t.Fatal("lease not renewed")
 	}
 	after, _ := s.GetObject(ctx, before.Key)
-	if catalog.TopologyChanged(before, after) {
+	if compiler.TopologyChanged(before, after) {
 		t.Fatal("renewal rebuilt topology")
 	}
 	req.Generation = 2
@@ -137,7 +137,7 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 	if _, err = m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.DeleteObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.BindGrantKind, Name: "payments"}); err != nil {
+	if err = s.DeleteObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.BindPolicyKind, Name: "payments"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = m.Renew(ctx, session, req.Service, req.InstanceID, 3); !errors.Is(err, endpoint.ErrDenied) {
@@ -249,12 +249,12 @@ func TestExpirySurvivesRestartAndLeaderHandoff(t *testing.T) {
 }
 
 func TestViewRequiresLoadedRangesAndExactRules(t *testing.T) {
-	if _, err := catalog.Decode(store.View{Objects: map[store.Range][]store.Object{}}, "acme"); err == nil {
+	if _, err := compiler.Decode(store.View{Objects: map[store.Range][]store.Object{}}, "acme"); err == nil {
 		t.Fatal("unloaded catalog accepted")
 	}
 	s := memory.New()
 	seed(t, s)
-	for _, rule := range []model.ServiceAccess{
+	for _, rule := range []model.AuthorizationPolicy{
 		{Tenant: "acme", Service: "*", Source: model.Principal{ID: spiffeid.RequireFromString("spiffe://test/orders")}},
 		{Tenant: "acme", Service: "payments", Port: "*", Source: model.Principal{ID: spiffeid.RequireFromString("spiffe://test/orders")}},
 		{Tenant: "acme", Service: "payments", Source: model.Principal{ID: spiffeid.RequireFromString("spiffe://test/orders")}, L7: &model.HTTPMatch{Path: "/*"}},
@@ -340,7 +340,7 @@ func TestInFlightRenewalCannotOverwriteNewGeneration(t *testing.T) {
 	if _, err := current.Register(ctx, session, next); err != nil {
 		t.Fatal(err)
 	}
-	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.WorkloadID, req.InstanceID)
 	before, err := backing.GetObject(ctx, key)
 	if err != nil {
 		t.Fatal(err)
@@ -389,7 +389,7 @@ func TestThousandInstancesRenewIndependentObjectsAtTTLThird(t *testing.T) {
 	now := time.Now().UTC()
 	ttl := 30 * time.Second
 	m := endpoint.Manager{Objects: s, TTL: ttl, Now: func() time.Time { return now }, CanBind: func(_ context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
-		return tenant == session.Tenant && service == req.Service && workload == session.Workload, nil
+		return tenant == session.Tenant && service == req.Service && workload == session.WorkloadID, nil
 	}}
 	original, err := backing.GetObject(ctx, store.ObjectKey{Tenant: session.Tenant, Kind: model.ServiceKind, Name: req.Service})
 	if err != nil {
@@ -444,7 +444,7 @@ func TestEndpointExpiryVersionFenceAndTombstoneRetention(t *testing.T) {
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
-	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.WorkloadID, req.InstanceID)
 	scheduled, err := s.GetObject(ctx, key)
 	if err != nil {
 		t.Fatal(err)
@@ -458,7 +458,7 @@ func TestEndpointExpiryVersionFenceAndTombstoneRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, _ := s.GetObject(ctx, key)
-	active, err := catalog.DecodeEndpoint(current)
+	active, err := compiler.DecodeEndpoint(current)
 	if err != nil || !active.RemovedAt.IsZero() {
 		t.Fatalf("old expiry invalidated renewal: %+v %v", active, err)
 	}
@@ -467,7 +467,7 @@ func TestEndpointExpiryVersionFenceAndTombstoneRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	tombstone, _ := s.GetObject(ctx, key)
-	record, err := catalog.DecodeEndpoint(tombstone)
+	record, err := compiler.DecodeEndpoint(tombstone)
 	if err != nil || record.RemovedAt.IsZero() || record.RetainUntil.Sub(record.RemovedAt) < 2*m.TTL+m.RPCDeadline {
 		t.Fatalf("retention=%+v error=%v", record, err)
 	}
@@ -498,24 +498,24 @@ func TestEndpointTopologyIgnoresLeaseAndTombstoneOnlyUpdates(t *testing.T) {
 	if _, err := m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
-	key := storekeys.Endpoint(session.Tenant, req.Service, session.Workload, req.InstanceID)
+	key := storekeys.Endpoint(session.Tenant, req.Service, session.WorkloadID, req.InstanceID)
 	before, _ := s.GetObject(ctx, key)
 	now = now.Add(time.Second)
 	if _, err := m.Renew(ctx, session, req.Service, req.InstanceID, req.Generation); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := s.GetObject(ctx, key)
-	if catalog.TopologyChanged(before, after) {
+	if compiler.TopologyChanged(before, after) {
 		t.Fatal("lease-only update rebuilt topology")
 	}
 	if err := m.Deregister(ctx, session, req.Service, req.InstanceID, req.Generation); err != nil {
 		t.Fatal(err)
 	}
 	removed, _ := s.GetObject(ctx, key)
-	if !catalog.TopologyChanged(after, removed) {
+	if !compiler.TopologyChanged(after, removed) {
 		t.Fatal("removal was not a topology change")
 	}
-	record, err := catalog.DecodeEndpoint(removed)
+	record, err := compiler.DecodeEndpoint(removed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestEndpointTopologyIgnoresLeaseAndTombstoneOnlyUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if catalog.TopologyChanged(removed, updated) {
+	if compiler.TopologyChanged(removed, updated) {
 		t.Fatal("inactive fence rebuilt topology")
 	}
 }

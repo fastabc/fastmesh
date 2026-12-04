@@ -35,11 +35,11 @@ func TestManagerCreateRegisterRevokeWithMemoryStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)
 	}
-	if !strings.HasPrefix(created.Raw, "fmboot.") {
+	if !strings.HasPrefix(created.Raw, "fmreg.") {
 		t.Fatalf("raw token %q missing prefix", created.Raw)
 	}
 	build := func(tok Token) (model.Node, error) {
-		return model.Node{ID: "node-1", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
+		return model.Node{ID: "node-1", Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 	}
 	if _, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "", build); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("Register empty requestID err=%v want ErrInvalidToken", err)
@@ -71,7 +71,7 @@ func TestManagerRejectsExpiredToken(t *testing.T) {
 
 	now = now.Add(2 * time.Second)
 	build := func(tok Token) (model.Node, error) {
-		return model.Node{ID: "node-1", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
+		return model.Node{ID: "node-1", Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 	}
 	if _, err := m.Register(context.Background(), created.Raw, "spiffe://test/app", "0123456789abcdef0123456789abcdef", build); !errors.Is(err, ErrExpiredToken) {
 		t.Fatalf("Register expired err=%v want ErrExpiredToken", err)
@@ -175,12 +175,12 @@ func TestManagedTokenEphemeralAndPruneExpired(t *testing.T) {
 	node, _, err := mgr.RegisterManaged(ctx, created.Raw, "us-west", csr,
 		func(tok Token, identity ManagedIdentity) (model.Node, error) {
 			return model.Node{
-				ID:        "node-ephemeral-1",
-				Name:      identity.NodeName,
-				Tenant:    tok.Tenant,
-				Workload:  spiffeid.RequireFromString(identity.WorkloadID),
-				Ephemeral: tok.Ephemeral,
-				Intent:    model.IntentActive,
+				ID:         "node-ephemeral-1",
+				Name:       identity.NodeName,
+				Tenant:     tok.Tenant,
+				WorkloadID: spiffeid.RequireFromString(identity.WorkloadID),
+				Ephemeral:  tok.Ephemeral,
+				Intent:     model.IntentActive,
 			}, nil
 		},
 		func(context.Context, string, crypto.PublicKey) ([][]byte, error) {
@@ -238,11 +238,11 @@ func TestMaxUsesConcurrentConsumption(t *testing.T) {
 			}
 			node, err := m.Register(context.Background(), token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", i+1), func(tok Token) (model.Node, error) {
 				return model.Node{
-					ID:        fmt.Sprintf("node-%d", i),
-					Tenant:    tok.Tenant,
-					Workload:  spiffeid.RequireFromString("spiffe://test/app"),
-					Ephemeral: tok.Ephemeral,
-					Intent:    model.IntentActive,
+					ID:         fmt.Sprintf("node-%d", i),
+					Tenant:     tok.Tenant,
+					WorkloadID: spiffeid.RequireFromString("spiffe://test/app"),
+					Ephemeral:  tok.Ephemeral,
+					Intent:     model.IntentActive,
 				}, nil
 			})
 			if err == nil {
@@ -260,7 +260,7 @@ func TestMaxUsesConcurrentConsumption(t *testing.T) {
 		t.Fatalf("accepted=%d", accepted.Load())
 	}
 	build := func(tok Token) (model.Node, error) {
-		return model.Node{ID: "node-extra", Tenant: tok.Tenant, Workload: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
+		return model.Node{ID: "node-extra", Tenant: tok.Tenant, WorkloadID: spiffeid.RequireFromString("spiffe://test/app"), Intent: model.IntentActive}, nil
 	}
 	if _, err := a.Register(context.Background(), token.Raw, "spiffe://test/app", fmt.Sprintf("%032x", 100), build); !errors.Is(err, ErrExhaustedToken) {
 		t.Fatalf("exhausted token registered: %v", err)

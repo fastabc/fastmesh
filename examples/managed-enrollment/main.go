@@ -2,7 +2,7 @@
 // credential lifecycle using only fastmesh's public APIs:
 //   - spiffe.X509Issuer + controller.WithEnrollment + EnrollmentHandler (HTTPS)
 //   - CreateEnrollmentToken + node.Join (CSR signing & local key generation)
-//   - Offline reload via node.Join(StateDir-only)
+//   - Offline reload via node.Enroll(StateDir-only)
 //   - Certificate rotation via node.RenewEnrollment (no token required)
 //   - Real-time revocation via RevokeNode + policy update draining live traffic
 package main
@@ -163,7 +163,7 @@ func run(ctx context.Context) error {
 	echoStateDir := filepath.Join(workDir, "echo-state")
 	workerStateDir := filepath.Join(workDir, "worker-state")
 
-	echoCfg, err := node.Join(ctx, node.EnrollmentOptions{
+	echoCfg, err := node.Enroll(ctx, node.EnrollmentOptions{
 		URL:         enrollURL,
 		Token:       echoToken.Raw,
 		StateDir:    echoStateDir,
@@ -172,7 +172,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("join echo: %w", err)
 	}
-	workerCfg, err := node.Join(ctx, node.EnrollmentOptions{
+	workerCfg, err := node.Enroll(ctx, node.EnrollmentOptions{
 		URL:         enrollURL,
 		Token:       workerToken.Raw,
 		StateDir:    workerStateDir,
@@ -189,7 +189,7 @@ func run(ctx context.Context) error {
 	fmt.Printf("joined workload=%s\n", initialSVID.ID)
 
 	// 6. Reload worker configuration offline using only StateDir (no URL, no token).
-	reloadedCfg, err := node.Join(ctx, node.EnrollmentOptions{StateDir: workerStateDir})
+	reloadedCfg, err := node.Enroll(ctx, node.EnrollmentOptions{StateDir: workerStateDir})
 	if err != nil {
 		return fmt.Errorf("offline reload: %w", err)
 	}

@@ -6,19 +6,19 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
 
-func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity, service, instance string, change func(*catalog.EndpointRecord, model.Service, time.Time) error) (model.Endpoint, error) {
-	if !model.ExactName(session.Tenant) || !model.ExactName(service) || !model.ExactName(instance) || session.NodeID == "" || session.Workload.IsZero() {
+func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity, service, instance string, change func(*compiler.EndpointRecord, model.Service, time.Time) error) (model.Endpoint, error) {
+	if !model.ExactName(session.Tenant) || !model.ExactName(service) || !model.ExactName(instance) || session.NodeID == "" || session.WorkloadID.IsZero() {
 		return model.Endpoint{}, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.rpcDeadline())
 	defer cancel()
-	key := storekeys.Endpoint(session.Tenant, service, session.Workload, instance)
+	key := storekeys.Endpoint(session.Tenant, service, session.WorkloadID, instance)
 	for attempt := 0; attempt < 8; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return model.Endpoint{}, err
@@ -27,7 +27,7 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity
 		if err != nil {
 			return model.Endpoint{}, err
 		}
-		allowed, err := m.allowed(ctx, session.Tenant, service, session.Workload)
+		allowed, err := m.allowed(ctx, session.Tenant, service, session.WorkloadID)
 		if err != nil {
 			return model.Endpoint{}, err
 		}
@@ -39,9 +39,9 @@ func (m *Manager) updateEndpoint(ctx context.Context, session model.NodeIdentity
 		if err != nil && !missing {
 			return model.Endpoint{}, err
 		}
-		var record catalog.EndpointRecord
+		var record compiler.EndpointRecord
 		if !missing {
-			record, err = catalog.DecodeEndpoint(obj)
+			record, err = compiler.DecodeEndpoint(obj)
 			if err != nil {
 				return model.Endpoint{}, err
 			}

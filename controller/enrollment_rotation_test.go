@@ -19,7 +19,7 @@ import (
 
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/controller/enrollment"
-	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
+	eproto "github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/node"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -77,7 +77,7 @@ func TestRenewEnrollmentRotatesKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := node.EnrollmentOptions{URL: server.URL, Token: token.Raw, StateDir: t.TempDir(), ServerRoots: roots}
-	cfg, err := node.Join(ctx, opts)
+	cfg, err := node.Enroll(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestRenewEnrollmentRotatesKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(bootstrap.Request{NodeID: rotated.ID.String(), CSR: csr})
+	body, _ := json.Marshal(eproto.Request{NodeID: rotated.ID.String(), CSR: csr})
 	_ = body
 	// Extract node ID via a second renewal using the rotated key (must succeed).
 	if err := node.RenewEnrollment(ctx, opts); err != nil {
@@ -161,7 +161,7 @@ func TestRenewEnrollmentReplayAfterResponseLoss(t *testing.T) {
 	roots.AddCert(server.Certificate())
 
 	opts := node.EnrollmentOptions{URL: server.URL, Token: token.Raw, StateDir: t.TempDir(), ServerRoots: roots}
-	cfg, err := node.Join(ctx, opts)
+	cfg, err := node.Enroll(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestRenewEnrollmentRejectsDisjointBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := node.EnrollmentOptions{URL: server.URL, Token: token.Raw, StateDir: t.TempDir(), ServerRoots: roots}
-	cfg, err := node.Join(ctx, opts)
+	cfg, err := node.Enroll(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestRenewEnrollmentRejectsDisjointBundle(t *testing.T) {
 	// Stand up a rogue renewal endpoint signed by a completely disjoint CA bundle.
 	rogueIssuer := enrollmentTestIssuer(t)
 	rogueServer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req bootstrap.Request
+		var req eproto.Request
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad", http.StatusBadRequest)
 			return
@@ -222,7 +222,7 @@ func TestRenewEnrollmentRejectsDisjointBundle(t *testing.T) {
 			http.Error(w, "issue", http.StatusInternalServerError)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(bootstrap.Response{
+		_ = json.NewEncoder(w).Encode(eproto.Response{
 			NodeID:               req.NodeID,
 			Tenant:               "acme",
 			TrustDomain:          "test",
@@ -258,7 +258,7 @@ func TestRenewEnrollmentRejectsRogueRootAppendedToPriorBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := node.EnrollmentOptions{URL: server.URL, Token: token.Raw, StateDir: t.TempDir(), ServerRoots: roots}
-	cfg, err := node.Join(ctx, opts)
+	cfg, err := node.Enroll(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestRenewEnrollmentRejectsRogueRootAppendedToPriorBundle(t *testing.T) {
 	// rogue root CA, and signs the renewed leaf with the rogue root.
 	rogueIssuer := enrollmentTestIssuer(t)
 	rogueServer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req bootstrap.Request
+		var req eproto.Request
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad", http.StatusBadRequest)
 			return
@@ -287,7 +287,7 @@ func TestRenewEnrollmentRejectsRogueRootAppendedToPriorBundle(t *testing.T) {
 			return
 		}
 		combinedBundle := append(append([][]byte(nil), priorSVID.Bundle...), rogueIssuer.Chain[0].Raw)
-		_ = json.NewEncoder(w).Encode(bootstrap.Response{
+		_ = json.NewEncoder(w).Encode(eproto.Response{
 			NodeID:               req.NodeID,
 			Tenant:               "acme",
 			TrustDomain:          "test",

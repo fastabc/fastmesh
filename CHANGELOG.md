@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.4.0 — 2026-12-03
+
+Industry-aligned five-domain concept refactoring (Envoy xDS, Istio / Ambient, SPIFFE / SPIRE, Consul, OpenZiti, Kubernetes) with zero compatibility shims (retaining `fastmesh.plan.v1` during active development):
+
+- **Wire protocols (`api/`)**: Replaced `fastmesh.catalog.v1.Catalog` with `fastmesh.endpoint.v1.EndpointRegistry` (`EndpointLease.owner_workload_id`), extracted pre-provisioned mTLS node registration from `discovery.proto` into `fastmesh.registration.v1.RegistrationService` (`RegisterNode`, `registration_token`, `node_version`), and removed the unimplemented `DeltaAggregatedResources` / `DeltaDiscovery*` contracts.
+- **Domain models & internal protocol**: Split `model/catalog.go` into `model/{service,principal,policy,endpoint}.go`; renamed `BindGrant` → `BindPolicy` (`mesh.BindPolicy`, field `Principal`) and `ServiceAccess` → `AuthorizationPolicy` (`mesh.AuthorizationPolicy`); standardized SPIFFE identity fields to `WorkloadID` (`workload_id`) and `AgentVersion` → `NodeVersion` (`node_version`); renamed `internal/protocol/bootstrap` → `internal/protocol/enrollment`.
+- **Control-plane five-domain decoupling**: Replaced `controller/admission` with `internal/controller/sessionauth` (`Authenticator`) and `internal/controller/registration` (`Server`); replaced `controller/catalog.go` with `controller/{topology,policy,registration}.go` (`CreateRegistrationToken` / `RevokeRegistrationToken`, `PutBindPolicy` / `DeleteBindPolicy`, `PutAuthorizationPolicy` / `DeleteAuthorizationPolicy`); renamed `internal/controller/{catalog,catalogrpc}` → `internal/controller/{compiler,endpointrpc}`; physically isolated `KindRegistrationToken` (`fmreg.*`) and `KindEnrollmentToken` (`fmenroll.*`).
+- **Node SDK & local state**: Renamed `node.Join` → `node.Enroll`, `Config.JoinToken` / `WithJoinToken` / `WithJoinTokenFile` → `Config.RegistrationToken` / `WithRegistrationToken` / `WithRegistrationTokenFile`, and `EnrollmentOptions.AgentVersion` → `NodeVersion`; fixed inverted local state filenames (`policy/state/enrollment_identity.go` for `credentials.json`, `policy/state/registration.go` for `registration.json` / `RegistrationRequestID`).
+- **Documentation & release guards**: Added bilingual [docs/glossary.md](docs/glossary.md) and the five-domain orthogonal architecture in `README.md` / `README.zh.md`, synced all cookbook and example guides, and added permanent stale-term checks in `test/release/docs_test.go`.
+
 ## v0.3.0 — 2026-12-03
 
 Production hardening, declarative control-plane APIs, bilingual documentation, and scalability improvements over `v0.2.0`:

@@ -37,7 +37,7 @@ flowchart TB
 
 1. **Enrollment**: Binds a Node ID to the authenticated workload and tenant—either
    via mTLS Bootstrap for preprovisioned certificates (returning `tenant` for
-   fast-fail mismatch checks) or managed HTTPS CSR enrollment (`node.Join` /
+   fast-fail mismatch checks) or managed HTTPS CSR enrollment (`node.Enroll` /
    `controller.WithEnrollment`), which issues a short-lived SVID and rotates the
    local P-256 private key on every `node.RenewEnrollment`.
 2. **Coherent indexing**: The Controller reads a coherent object `View` and
@@ -86,7 +86,7 @@ flowchart TB
 
 Endpoint leases and retained generation tombstones are independent objects;
 `Service` specs do not embed endpoint state. `DeleteService` removes the
-service, its endpoints, and all referencing `BindGrant` and `ServiceAccess`
+service, its endpoints, and all referencing `BindPolicy` and `AuthorizationPolicy`
 objects. When a changeset exceeds a backend's `TransactionLimiter` capacity
 (such as etcd's `--max-txn-ops`), `Controller.commitChanges` commits in safety
 order (permission revocations first, then base objects, then grants/rules, then

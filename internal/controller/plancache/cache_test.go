@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/internal/storekeys"
@@ -39,10 +39,10 @@ func newCacheFixture(t testing.TB, tenants, services int) (*cacheFixture, []*ind
 		for i := range services {
 			name := fmt.Sprintf("service-%d", i)
 			f.put(tenant, model.ServiceKind, name, map[string]any{"spec": model.Service{Tenant: tenant, Name: name, Ports: []model.ServicePort{{Name: "api", Protocol: "tcp"}}}})
-			f.put(tenant, model.BindGrantKind, name, map[string]any{"spec": model.BindGrant{Tenant: tenant, Service: name, Workload: model.Principal{ID: f.owner}}})
-			f.put(tenant, model.ServiceAccessKind, name, map[string]any{"spec": model.ServiceAccess{Tenant: tenant, Service: name, Source: model.Principal{ID: f.owner}}})
+			f.put(tenant, model.BindPolicyKind, name, map[string]any{"spec": model.BindPolicy{Tenant: tenant, Service: name, Principal: model.Principal{ID: f.owner}}})
+			f.put(tenant, model.AuthorizationPolicyKind, name, map[string]any{"spec": model.AuthorizationPolicy{Tenant: tenant, Service: name, Source: model.Principal{ID: f.owner}}})
 			e := f.endpoint(tenant, name)
-			f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, name, f.owner, "one").Name, catalog.EndpointRecord{Endpoint: e})
+			f.put(tenant, model.EndpointKind, storekeys.Endpoint(tenant, name, f.owner, "one").Name, compiler.EndpointRecord{Endpoint: e})
 		}
 	}
 	f.index = index.New(f.objects, f.objects)
@@ -113,9 +113,9 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 		return obj
 	}
 	put(model.ServiceKind, "api", map[string]any{"spec": model.Service{Tenant: "default", Name: "api", Ports: []model.ServicePort{{Name: "tcp", Number: 80, Protocol: "tcp"}}}})
-	put(model.BindGrantKind, "grant", map[string]any{"spec": model.BindGrant{Tenant: "default", Service: "api", Workload: model.Principal{ID: owner}}})
-	put(model.ServiceAccessKind, "access", map[string]any{"spec": model.ServiceAccess{Tenant: "default", Service: "api", Source: model.Principal{ID: owner}}})
-	endpoint := put(model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
+	put(model.BindPolicyKind, "grant", map[string]any{"spec": model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: owner}}})
+	put(model.AuthorizationPolicyKind, "access", map[string]any{"spec": model.AuthorizationPolicy{Tenant: "default", Service: "api", Source: model.Principal{ID: owner}}})
+	endpoint := put(model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
 	idx := index.New(s, s)
 	done := make(chan error, 1)
 	go func() { done <- idx.Run(ctx) }()
@@ -127,7 +127,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	var cache Cache
 	compiles := 0
 	record := func(time.Duration, error) { compiles++ }
-	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node", Workload: owner}
+	recipient := model.NodeIdentity{Tenant: "default", NodeID: "node", WorkloadID: owner}
 	initial, plan, err := cache.Resource(context.Background(), snap, recipient, model.PlanTypeURL, now, time.Minute, record)
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +161,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 	// Actual lease renewal has a new revision and must refresh signed endpoint
 	// deadlines, even though its authorization/topology hash is unchanged.
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	endpoint.Data, _ = json.Marshal(catalog.EndpointRecord{Endpoint: e})
+	endpoint.Data, _ = json.Marshal(compiler.EndpointRecord{Endpoint: e})
 	saved, err := s.PutObject(ctx, endpoint)
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestHeartbeatReusesTopologyAndRenewalNeverInventsLease(t *testing.T) {
 func TestFailedCompileCanRetryFromObserver(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	s := snapshots[0]
-	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "node", WorkloadID: f.owner}
 	var cache Cache
 	done := make(chan error, 1)
 	go func() {
@@ -230,7 +230,7 @@ func TestConcurrentColdRecipientsShareEachProjection(t *testing.T) {
 			<-start
 			s := snapshots[i%2]
 			typeURL := model.PlanTypeURL
-			_, p, err := cache.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: fmt.Sprintf("node-%d", i%4), Workload: f.owner}, typeURL, f.now, time.Minute, func(time.Duration, error) { compiles.Add(1) })
+			_, p, err := cache.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: fmt.Sprintf("node-%d", i%4), WorkloadID: f.owner}, typeURL, f.now, time.Minute, func(time.Duration, error) { compiles.Add(1) })
 			if err == nil && (!p.Valid() || len(p.Outbound) != 100) {
 				err = model.ErrInvalid
 			}
@@ -253,7 +253,7 @@ func TestConcurrentColdRecipientsShareEachProjection(t *testing.T) {
 func TestCompileObserverCanReenterSameCacheEntry(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	s := snapshots[0]
-	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "node", WorkloadID: f.owner}
 	var cache Cache
 	done := make(chan error, 1)
 	go func() {
@@ -278,7 +278,7 @@ func TestCompileObserverCanReenterSameCacheEntry(t *testing.T) {
 func TestConcurrentRecipientCompilesOnceAndObserverDoesNotBlockPeers(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 2, 100)
 	s := snapshots[0]
-	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "node", WorkloadID: f.owner}
 	var cache Cache
 	var compiles atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
@@ -309,7 +309,7 @@ func TestConcurrentRecipientCompilesOnceAndObserverDoesNotBlockPeers(t *testing.
 		})
 	}
 	wg.Go(func() {
-		_, _, err := cache.Resource(context.Background(), snapshots[1], model.NodeIdentity{Tenant: snapshots[1].Tenant, NodeID: "other", Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
+		_, _, err := cache.Resource(context.Background(), snapshots[1], model.NodeIdentity{Tenant: snapshots[1].Tenant, NodeID: "other", WorkloadID: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
 		errs <- err
 	})
 	done := make(chan struct{})
@@ -333,17 +333,17 @@ func TestConcurrentRecipientCompilesOnceAndObserverDoesNotBlockPeers(t *testing.
 func TestStaleIndexViewCannotDisplaceNewerCacheEntry(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	old := snapshots[0]
-	recipient := model.NodeIdentity{Tenant: old.Tenant, NodeID: "node", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: old.Tenant, NodeID: "node", WorkloadID: f.owner}
 	var cache Cache
 	compiles := 0
 	record := func(time.Duration, error) { compiles++ }
 	e := f.endpoint(old.Tenant, "service-0")
 	e.LeaseExpiresAt = e.LeaseExpiresAt.Add(time.Minute)
-	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, catalog.EndpointRecord{Endpoint: e})
+	revision := f.put(e.Tenant, model.EndpointKind, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID).Name, compiler.EndpointRecord{Endpoint: e})
 	current := f.capture(e.Tenant, revision)
 	for _, revoke := range []bool{false, true} {
 		if revoke {
-			if err := f.objects.DeleteObject(context.Background(), store.ObjectKey{Tenant: e.Tenant, Kind: model.BindGrantKind, Name: e.Service}); err != nil {
+			if err := f.objects.DeleteObject(context.Background(), store.ObjectKey{Tenant: e.Tenant, Kind: model.BindPolicyKind, Name: e.Service}); err != nil {
 				t.Fatal(err)
 			}
 			current = f.capture(e.Tenant, revision+1)
@@ -385,7 +385,7 @@ func TestCacheCanceledWaiterDoesNotCancelOtherWaiters(t *testing.T) {
 	f, snapshots := newCacheFixture(t, 1, 1)
 	s := snapshots[0]
 	c := &Cache{Parallelism: 1}
-	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "warm", Workload: f.owner}
+	recipient := model.NodeIdentity{Tenant: s.Tenant, NodeID: "warm", WorkloadID: f.owner}
 	if _, _, err := c.Resource(context.Background(), s, recipient, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestCacheAdmissionCancellationAndChurn(t *testing.T) {
 	c := &Cache{MaxEntries: 3, MaxPending: 1, Parallelism: 1}
 	call := func(ctx context.Context, tenant int, id string) error {
 		s := snapshots[tenant]
-		_, _, err := c.Resource(ctx, s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
+		_, _, err := c.Resource(ctx, s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, WorkloadID: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
 		return err
 	}
 	if err := call(context.Background(), 0, "warm"); err != nil {
@@ -486,7 +486,7 @@ func TestCacheTopologyByteBudget(t *testing.T) {
 	call := func(c *Cache, tenant int, id string) {
 		t.Helper()
 		s := snapshots[tenant]
-		if _, _, err := c.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
+		if _, _, err := c.Resource(context.Background(), s, model.NodeIdentity{Tenant: s.Tenant, NodeID: id, WorkloadID: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -518,7 +518,7 @@ func TestCatalogPlanBodyBudget(t *testing.T) {
 	for _, count := range []int{1000, 10000} {
 		f, snaps := newCacheFixture(t, 1, count)
 		var c Cache
-		resource, _, err := c.Resource(context.Background(), snaps[0], model.NodeIdentity{Tenant: snaps[0].Tenant, NodeID: "node", Workload: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
+		resource, _, err := c.Resource(context.Background(), snaps[0], model.NodeIdentity{Tenant: snaps[0].Tenant, NodeID: "node", WorkloadID: f.owner}, model.PlanTypeURL, f.now, time.Minute, nil)
 		if count == 1000 {
 			if err != nil {
 				t.Fatal(err)

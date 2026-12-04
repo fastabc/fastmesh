@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
@@ -269,7 +269,7 @@ func TestLeaderGenerationErrorIsNotHiddenByFollower(t *testing.T) {
 	for _, server := range servers {
 		lis := bufconn.Listen(1 << 20)
 		gs := grpc.NewServer()
-		catalogv1.RegisterCatalogServer(gs, server)
+		endpointv1.RegisterEndpointRegistryServer(gs, server)
 		go func() { _ = gs.Serve(lis) }()
 		t.Cleanup(gs.Stop)
 		conn, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
@@ -279,8 +279,8 @@ func TestLeaderGenerationErrorIsNotHiddenByFollower(t *testing.T) {
 		t.Cleanup(func() { _ = conn.Close() })
 		n.conns = append(n.conns, conn)
 	}
-	_, err := n.lease(context.Background(), func(ctx context.Context, client catalogv1.CatalogClient) (*catalogv1.EndpointLease, error) {
-		return client.RenewEndpoint(ctx, &catalogv1.EndpointRequest{Generation: 1})
+	_, err := n.lease(context.Background(), func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
+		return client.RenewEndpoint(ctx, &endpointv1.EndpointRequest{Generation: 1})
 	})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("leader's lost-generation result hidden: %v", err)

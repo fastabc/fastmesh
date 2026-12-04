@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-// Shared discovery and enrollment protocol owned by the mesh SDK.
+// Shared discovery protocol owned by the mesh SDK.
 package fastmesh.discovery.v1;
 option go_package = "github.com/fastabc/fastmesh/api/discovery/v1;discoveryv1";
 
@@ -12,17 +12,8 @@ service Discovery {
   rpc StreamAggregatedResources(stream DiscoveryRequest)
       returns (stream DiscoveryResponse);
 
-  // Delta ADS: each response carries resource additions/updates/removals.
-  rpc DeltaAggregatedResources(stream DeltaDiscoveryRequest)
-      returns (stream DeltaDiscoveryResponse);
-
   // Pull fallback for cold-start, diagnostics, and environments that block gRPC streams.
   rpc FetchSnapshot(FetchSnapshotRequest) returns (FetchSnapshotResponse);
-}
-
-service Bootstrap {
-  // Enroll a transport-authenticated workload before steady-state discovery.
-  rpc Register(RegisterRequest) returns (RegisterResponse);
 }
 
 message DiscoveryRequest {
@@ -40,27 +31,7 @@ message DiscoveryResponse {
   string nonce = 3;
   string type_url = 4;
   SnapshotSignature snapshot_signature = 5;
-	Node node = 6;
-}
-
-message DeltaDiscoveryRequest {
-  string type_url = 1;
-  Node node = 2;
-  map<string, string> initial_resource_versions = 3;
-  repeated string resource_names_subscribe = 4;
-  repeated string resource_names_unsubscribe = 5;
-  string response_nonce = 6;
-  google.rpc.Status error_detail = 7;
-}
-
-message DeltaDiscoveryResponse {
-  string system_version_info = 1;
-  repeated Resource resources = 2;
-  repeated string removed_resources = 3;
-  string nonce = 4;
-  string type_url = 5;
-  SnapshotSignature snapshot_signature = 6;
-	Node node = 7;
+  Node node = 6;
 }
 
 message FetchSnapshotRequest {
@@ -77,7 +48,7 @@ message FetchSnapshotResponse {
   bytes snapshot = 3;
   reserved 4;
   SnapshotSignature snapshot_signature = 5;
-	Node node = 6;
+  Node node = 6;
 }
 
 message Resource {
@@ -98,26 +69,8 @@ message Node {
   string spiffe_id = 2;
   map<string, string> labels = 3;
   repeated string capabilities = 4;
-	string intent = 5;
-	uint64 generation = 6;
-	string observed_intent = 7;
-	uint64 observed_generation = 8;
-}
-
-message RegisterRequest {
-  string join_token = 1;
-  string node_name = 2;
-  map<string, string> labels = 3;
-  repeated string capabilities = 4;
-  optional string agent_version = 5;
-  optional string runtime = 6;
-  // 16 random bytes encoded as 32 hex characters; persisted across retries.
-  string request_id = 7;
-}
-
-message RegisterResponse {
-  string node_id = 1;
-  string trust_domain = 2;
-  repeated string controller_addresses = 3;
-  string tenant = 4;
+  string intent = 5;
+  uint64 generation = 6;
+  string observed_intent = 7;
+  uint64 observed_generation = 8;
 }

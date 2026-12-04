@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/policy/state"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
@@ -16,12 +16,12 @@ import (
 )
 
 type tenantBootstrapServer struct {
-	discoveryv1.UnimplementedBootstrapServer
+	registrationv1.UnimplementedRegistrationServiceServer
 	tenant string
 }
 
-func (s *tenantBootstrapServer) Register(_ context.Context, _ *discoveryv1.RegisterRequest) (*discoveryv1.RegisterResponse, error) {
-	return &discoveryv1.RegisterResponse{
+func (s *tenantBootstrapServer) RegisterNode(_ context.Context, _ *registrationv1.RegisterNodeRequest) (*registrationv1.RegisterNodeResponse, error) {
+	return &registrationv1.RegisterNodeResponse{
 		NodeId:      "node-mismatch",
 		TrustDomain: "test",
 		Tenant:      s.tenant,
@@ -31,7 +31,7 @@ func (s *tenantBootstrapServer) Register(_ context.Context, _ *discoveryv1.Regis
 func TestEnrollRejectsTenantMismatch(t *testing.T) {
 	buf := bufconn.Listen(1024 * 1024)
 	gs := grpc.NewServer()
-	discoveryv1.RegisterBootstrapServer(gs, &tenantBootstrapServer{tenant: "other-tenant"})
+	registrationv1.RegisterRegistrationServiceServer(gs, &tenantBootstrapServer{tenant: "other-tenant"})
 	go func() { _ = gs.Serve(buf) }()
 	defer gs.Stop()
 
@@ -51,9 +51,9 @@ func TestEnrollRejectsTenantMismatch(t *testing.T) {
 
 	n := &Node{
 		cfg: Config{
-			Tenant:         "acme",
-			JoinToken:      "fmboot.id.secret",
-			ConnectTimeout: time.Second,
+			Tenant:            "acme",
+			RegistrationToken: "fmreg.id.secret",
+			ConnectTimeout:    time.Second,
 		},
 		state: st,
 		conns: []*grpc.ClientConn{cc},

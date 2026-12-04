@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -109,18 +109,18 @@ func TestApplyLargeSpecSplitsSafelyOnBoundedBackend(t *testing.T) {
 	// grant permissions within old ∪ new.
 	allowedSources := map[spiffeid.ID]bool{callerOld: true, callerNew: true}
 	backing.onBatch = func() {
-		view, err := backing.Store.View(ctx, catalog.Ranges(model.DefaultTenant))
+		view, err := backing.Store.View(ctx, compiler.Ranges(model.DefaultTenant))
 		if err != nil {
 			t.Errorf("intermediate View: %v", err)
 			return
 		}
-		cat, err := catalog.Decode(view, model.DefaultTenant)
+		cat, err := compiler.Decode(view, model.DefaultTenant)
 		if err != nil {
 			t.Errorf("intermediate Decode: %v", err)
 			return
 		}
-		plan, err := catalog.Compile(cat, view.Revision, model.NodeIdentity{
-			Tenant: model.DefaultTenant, NodeID: "p", Workload: providerOld,
+		plan, err := compiler.Compile(cat, view.Revision, model.NodeIdentity{
+			Tenant: model.DefaultTenant, NodeID: "p", WorkloadID: providerOld,
 		}, time.Now().UTC(), time.Minute)
 		if err != nil {
 			t.Errorf("intermediate Compile: %v", err)

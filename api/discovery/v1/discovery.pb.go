@@ -4,7 +4,7 @@
 // 	protoc        v7.36.2
 // source: fastmesh/discovery/v1/discovery.proto
 
-// Shared discovery and enrollment protocol owned by the mesh SDK.
+// Shared discovery protocol owned by the mesh SDK.
 
 package discoveryv1
 
@@ -193,190 +193,6 @@ func (x *DiscoveryResponse) GetNode() *Node {
 	return nil
 }
 
-type DeltaDiscoveryRequest struct {
-	state                    protoimpl.MessageState `protogen:"open.v1"`
-	TypeUrl                  string                 `protobuf:"bytes,1,opt,name=type_url,json=typeUrl,proto3" json:"type_url,omitempty"`
-	Node                     *Node                  `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	InitialResourceVersions  map[string]string      `protobuf:"bytes,3,rep,name=initial_resource_versions,json=initialResourceVersions,proto3" json:"initial_resource_versions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	ResourceNamesSubscribe   []string               `protobuf:"bytes,4,rep,name=resource_names_subscribe,json=resourceNamesSubscribe,proto3" json:"resource_names_subscribe,omitempty"`
-	ResourceNamesUnsubscribe []string               `protobuf:"bytes,5,rep,name=resource_names_unsubscribe,json=resourceNamesUnsubscribe,proto3" json:"resource_names_unsubscribe,omitempty"`
-	ResponseNonce            string                 `protobuf:"bytes,6,opt,name=response_nonce,json=responseNonce,proto3" json:"response_nonce,omitempty"`
-	ErrorDetail              *status.Status         `protobuf:"bytes,7,opt,name=error_detail,json=errorDetail,proto3" json:"error_detail,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
-}
-
-func (x *DeltaDiscoveryRequest) Reset() {
-	*x = DeltaDiscoveryRequest{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeltaDiscoveryRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeltaDiscoveryRequest) ProtoMessage() {}
-
-func (x *DeltaDiscoveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeltaDiscoveryRequest.ProtoReflect.Descriptor instead.
-func (*DeltaDiscoveryRequest) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *DeltaDiscoveryRequest) GetTypeUrl() string {
-	if x != nil {
-		return x.TypeUrl
-	}
-	return ""
-}
-
-func (x *DeltaDiscoveryRequest) GetNode() *Node {
-	if x != nil {
-		return x.Node
-	}
-	return nil
-}
-
-func (x *DeltaDiscoveryRequest) GetInitialResourceVersions() map[string]string {
-	if x != nil {
-		return x.InitialResourceVersions
-	}
-	return nil
-}
-
-func (x *DeltaDiscoveryRequest) GetResourceNamesSubscribe() []string {
-	if x != nil {
-		return x.ResourceNamesSubscribe
-	}
-	return nil
-}
-
-func (x *DeltaDiscoveryRequest) GetResourceNamesUnsubscribe() []string {
-	if x != nil {
-		return x.ResourceNamesUnsubscribe
-	}
-	return nil
-}
-
-func (x *DeltaDiscoveryRequest) GetResponseNonce() string {
-	if x != nil {
-		return x.ResponseNonce
-	}
-	return ""
-}
-
-func (x *DeltaDiscoveryRequest) GetErrorDetail() *status.Status {
-	if x != nil {
-		return x.ErrorDetail
-	}
-	return nil
-}
-
-type DeltaDiscoveryResponse struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	SystemVersionInfo string                 `protobuf:"bytes,1,opt,name=system_version_info,json=systemVersionInfo,proto3" json:"system_version_info,omitempty"`
-	Resources         []*Resource            `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
-	RemovedResources  []string               `protobuf:"bytes,3,rep,name=removed_resources,json=removedResources,proto3" json:"removed_resources,omitempty"`
-	Nonce             string                 `protobuf:"bytes,4,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	TypeUrl           string                 `protobuf:"bytes,5,opt,name=type_url,json=typeUrl,proto3" json:"type_url,omitempty"`
-	SnapshotSignature *SnapshotSignature     `protobuf:"bytes,6,opt,name=snapshot_signature,json=snapshotSignature,proto3" json:"snapshot_signature,omitempty"`
-	Node              *Node                  `protobuf:"bytes,7,opt,name=node,proto3" json:"node,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
-
-func (x *DeltaDiscoveryResponse) Reset() {
-	*x = DeltaDiscoveryResponse{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeltaDiscoveryResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeltaDiscoveryResponse) ProtoMessage() {}
-
-func (x *DeltaDiscoveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeltaDiscoveryResponse.ProtoReflect.Descriptor instead.
-func (*DeltaDiscoveryResponse) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *DeltaDiscoveryResponse) GetSystemVersionInfo() string {
-	if x != nil {
-		return x.SystemVersionInfo
-	}
-	return ""
-}
-
-func (x *DeltaDiscoveryResponse) GetResources() []*Resource {
-	if x != nil {
-		return x.Resources
-	}
-	return nil
-}
-
-func (x *DeltaDiscoveryResponse) GetRemovedResources() []string {
-	if x != nil {
-		return x.RemovedResources
-	}
-	return nil
-}
-
-func (x *DeltaDiscoveryResponse) GetNonce() string {
-	if x != nil {
-		return x.Nonce
-	}
-	return ""
-}
-
-func (x *DeltaDiscoveryResponse) GetTypeUrl() string {
-	if x != nil {
-		return x.TypeUrl
-	}
-	return ""
-}
-
-func (x *DeltaDiscoveryResponse) GetSnapshotSignature() *SnapshotSignature {
-	if x != nil {
-		return x.SnapshotSignature
-	}
-	return nil
-}
-
-func (x *DeltaDiscoveryResponse) GetNode() *Node {
-	if x != nil {
-		return x.Node
-	}
-	return nil
-}
-
 type FetchSnapshotRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Node          *Node                  `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"`
@@ -389,7 +205,7 @@ type FetchSnapshotRequest struct {
 
 func (x *FetchSnapshotRequest) Reset() {
 	*x = FetchSnapshotRequest{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[4]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -401,7 +217,7 @@ func (x *FetchSnapshotRequest) String() string {
 func (*FetchSnapshotRequest) ProtoMessage() {}
 
 func (x *FetchSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[4]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -414,7 +230,7 @@ func (x *FetchSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*FetchSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{4}
+	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *FetchSnapshotRequest) GetNode() *Node {
@@ -459,7 +275,7 @@ type FetchSnapshotResponse struct {
 
 func (x *FetchSnapshotResponse) Reset() {
 	*x = FetchSnapshotResponse{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[5]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -471,7 +287,7 @@ func (x *FetchSnapshotResponse) String() string {
 func (*FetchSnapshotResponse) ProtoMessage() {}
 
 func (x *FetchSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[5]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -484,7 +300,7 @@ func (x *FetchSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*FetchSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{5}
+	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *FetchSnapshotResponse) GetTypeUrl() string {
@@ -540,7 +356,7 @@ type Resource struct {
 
 func (x *Resource) Reset() {
 	*x = Resource{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[6]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -552,7 +368,7 @@ func (x *Resource) String() string {
 func (*Resource) ProtoMessage() {}
 
 func (x *Resource) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[6]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -565,7 +381,7 @@ func (x *Resource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resource.ProtoReflect.Descriptor instead.
 func (*Resource) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{6}
+	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Resource) GetName() string {
@@ -601,7 +417,7 @@ type SnapshotSignature struct {
 
 func (x *SnapshotSignature) Reset() {
 	*x = SnapshotSignature{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[7]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -613,7 +429,7 @@ func (x *SnapshotSignature) String() string {
 func (*SnapshotSignature) ProtoMessage() {}
 
 func (x *SnapshotSignature) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[7]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -626,7 +442,7 @@ func (x *SnapshotSignature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotSignature.ProtoReflect.Descriptor instead.
 func (*SnapshotSignature) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{7}
+	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SnapshotSignature) GetAlgorithm() string {
@@ -673,7 +489,7 @@ type Node struct {
 
 func (x *Node) Reset() {
 	*x = Node{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[8]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -685,7 +501,7 @@ func (x *Node) String() string {
 func (*Node) ProtoMessage() {}
 
 func (x *Node) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[8]
+	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -698,7 +514,7 @@ func (x *Node) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Node.ProtoReflect.Descriptor instead.
 func (*Node) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{8}
+	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Node) GetId() string {
@@ -757,167 +573,6 @@ func (x *Node) GetObservedGeneration() uint64 {
 	return 0
 }
 
-type RegisterRequest struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	JoinToken    string                 `protobuf:"bytes,1,opt,name=join_token,json=joinToken,proto3" json:"join_token,omitempty"`
-	NodeName     string                 `protobuf:"bytes,2,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
-	Labels       map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Capabilities []string               `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	AgentVersion *string                `protobuf:"bytes,5,opt,name=agent_version,json=agentVersion,proto3,oneof" json:"agent_version,omitempty"`
-	Runtime      *string                `protobuf:"bytes,6,opt,name=runtime,proto3,oneof" json:"runtime,omitempty"`
-	// 16 random bytes encoded as 32 hex characters; persisted across retries.
-	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RegisterRequest) Reset() {
-	*x = RegisterRequest{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RegisterRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RegisterRequest) ProtoMessage() {}
-
-func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RegisterRequest.ProtoReflect.Descriptor instead.
-func (*RegisterRequest) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{9}
-}
-
-func (x *RegisterRequest) GetJoinToken() string {
-	if x != nil {
-		return x.JoinToken
-	}
-	return ""
-}
-
-func (x *RegisterRequest) GetNodeName() string {
-	if x != nil {
-		return x.NodeName
-	}
-	return ""
-}
-
-func (x *RegisterRequest) GetLabels() map[string]string {
-	if x != nil {
-		return x.Labels
-	}
-	return nil
-}
-
-func (x *RegisterRequest) GetCapabilities() []string {
-	if x != nil {
-		return x.Capabilities
-	}
-	return nil
-}
-
-func (x *RegisterRequest) GetAgentVersion() string {
-	if x != nil && x.AgentVersion != nil {
-		return *x.AgentVersion
-	}
-	return ""
-}
-
-func (x *RegisterRequest) GetRuntime() string {
-	if x != nil && x.Runtime != nil {
-		return *x.Runtime
-	}
-	return ""
-}
-
-func (x *RegisterRequest) GetRequestId() string {
-	if x != nil {
-		return x.RequestId
-	}
-	return ""
-}
-
-type RegisterResponse struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	NodeId              string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	TrustDomain         string                 `protobuf:"bytes,2,opt,name=trust_domain,json=trustDomain,proto3" json:"trust_domain,omitempty"`
-	ControllerAddresses []string               `protobuf:"bytes,3,rep,name=controller_addresses,json=controllerAddresses,proto3" json:"controller_addresses,omitempty"`
-	Tenant              string                 `protobuf:"bytes,4,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
-}
-
-func (x *RegisterResponse) Reset() {
-	*x = RegisterResponse{}
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RegisterResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RegisterResponse) ProtoMessage() {}
-
-func (x *RegisterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_fastmesh_discovery_v1_discovery_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RegisterResponse.ProtoReflect.Descriptor instead.
-func (*RegisterResponse) Descriptor() ([]byte, []int) {
-	return file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *RegisterResponse) GetNodeId() string {
-	if x != nil {
-		return x.NodeId
-	}
-	return ""
-}
-
-func (x *RegisterResponse) GetTrustDomain() string {
-	if x != nil {
-		return x.TrustDomain
-	}
-	return ""
-}
-
-func (x *RegisterResponse) GetControllerAddresses() []string {
-	if x != nil {
-		return x.ControllerAddresses
-	}
-	return nil
-}
-
-func (x *RegisterResponse) GetTenant() string {
-	if x != nil {
-		return x.Tenant
-	}
-	return ""
-}
-
 var File_fastmesh_discovery_v1_discovery_proto protoreflect.FileDescriptor
 
 const file_fastmesh_discovery_v1_discovery_proto_rawDesc = "" +
@@ -936,26 +591,7 @@ const file_fastmesh_discovery_v1_discovery_proto_rawDesc = "" +
 	"\x05nonce\x18\x03 \x01(\tR\x05nonce\x12\x19\n" +
 	"\btype_url\x18\x04 \x01(\tR\atypeUrl\x12W\n" +
 	"\x12snapshot_signature\x18\x05 \x01(\v2(.fastmesh.discovery.v1.SnapshotSignatureR\x11snapshotSignature\x12/\n" +
-	"\x04node\x18\x06 \x01(\v2\x1b.fastmesh.discovery.v1.NodeR\x04node\"\x8d\x04\n" +
-	"\x15DeltaDiscoveryRequest\x12\x19\n" +
-	"\btype_url\x18\x01 \x01(\tR\atypeUrl\x12/\n" +
-	"\x04node\x18\x02 \x01(\v2\x1b.fastmesh.discovery.v1.NodeR\x04node\x12\x85\x01\n" +
-	"\x19initial_resource_versions\x18\x03 \x03(\v2I.fastmesh.discovery.v1.DeltaDiscoveryRequest.InitialResourceVersionsEntryR\x17initialResourceVersions\x128\n" +
-	"\x18resource_names_subscribe\x18\x04 \x03(\tR\x16resourceNamesSubscribe\x12<\n" +
-	"\x1aresource_names_unsubscribe\x18\x05 \x03(\tR\x18resourceNamesUnsubscribe\x12%\n" +
-	"\x0eresponse_nonce\x18\x06 \x01(\tR\rresponseNonce\x125\n" +
-	"\ferror_detail\x18\a \x01(\v2\x12.google.rpc.StatusR\verrorDetail\x1aJ\n" +
-	"\x1cInitialResourceVersionsEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xef\x02\n" +
-	"\x16DeltaDiscoveryResponse\x12.\n" +
-	"\x13system_version_info\x18\x01 \x01(\tR\x11systemVersionInfo\x12=\n" +
-	"\tresources\x18\x02 \x03(\v2\x1f.fastmesh.discovery.v1.ResourceR\tresources\x12+\n" +
-	"\x11removed_resources\x18\x03 \x03(\tR\x10removedResources\x12\x14\n" +
-	"\x05nonce\x18\x04 \x01(\tR\x05nonce\x12\x19\n" +
-	"\btype_url\x18\x05 \x01(\tR\atypeUrl\x12W\n" +
-	"\x12snapshot_signature\x18\x06 \x01(\v2(.fastmesh.discovery.v1.SnapshotSignatureR\x11snapshotSignature\x12/\n" +
-	"\x04node\x18\a \x01(\v2\x1b.fastmesh.discovery.v1.NodeR\x04node\"\xa1\x01\n" +
+	"\x04node\x18\x06 \x01(\v2\x1b.fastmesh.discovery.v1.NodeR\x04node\"\xa1\x01\n" +
 	"\x14FetchSnapshotRequest\x12/\n" +
 	"\x04node\x18\x01 \x01(\v2\x1b.fastmesh.discovery.v1.NodeR\x04node\x12\x16\n" +
 	"\x06tenant\x18\x02 \x01(\tR\x06tenant\x12%\n" +
@@ -991,34 +627,10 @@ const file_fastmesh_discovery_v1_discovery_proto_rawDesc = "" +
 	"\x13observed_generation\x18\b \x01(\x04R\x12observedGeneration\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfe\x02\n" +
-	"\x0fRegisterRequest\x12\x1d\n" +
-	"\n" +
-	"join_token\x18\x01 \x01(\tR\tjoinToken\x12\x1b\n" +
-	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12J\n" +
-	"\x06labels\x18\x03 \x03(\v22.fastmesh.discovery.v1.RegisterRequest.LabelsEntryR\x06labels\x12\"\n" +
-	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\x12(\n" +
-	"\ragent_version\x18\x05 \x01(\tH\x00R\fagentVersion\x88\x01\x01\x12\x1d\n" +
-	"\aruntime\x18\x06 \x01(\tH\x01R\aruntime\x88\x01\x01\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\a \x01(\tR\trequestId\x1a9\n" +
-	"\vLabelsEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x10\n" +
-	"\x0e_agent_versionB\n" +
-	"\n" +
-	"\b_runtime\"\x99\x01\n" +
-	"\x10RegisterResponse\x12\x17\n" +
-	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12!\n" +
-	"\ftrust_domain\x18\x02 \x01(\tR\vtrustDomain\x121\n" +
-	"\x14controller_addresses\x18\x03 \x03(\tR\x13controllerAddresses\x12\x16\n" +
-	"\x06tenant\x18\x04 \x01(\tR\x06tenant2\xe8\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xeb\x01\n" +
 	"\tDiscovery\x12r\n" +
-	"\x19StreamAggregatedResources\x12'.fastmesh.discovery.v1.DiscoveryRequest\x1a(.fastmesh.discovery.v1.DiscoveryResponse(\x010\x01\x12{\n" +
-	"\x18DeltaAggregatedResources\x12,.fastmesh.discovery.v1.DeltaDiscoveryRequest\x1a-.fastmesh.discovery.v1.DeltaDiscoveryResponse(\x010\x01\x12j\n" +
-	"\rFetchSnapshot\x12+.fastmesh.discovery.v1.FetchSnapshotRequest\x1a,.fastmesh.discovery.v1.FetchSnapshotResponse2h\n" +
-	"\tBootstrap\x12[\n" +
-	"\bRegister\x12&.fastmesh.discovery.v1.RegisterRequest\x1a'.fastmesh.discovery.v1.RegisterResponseB:Z8github.com/fastabc/fastmesh/api/discovery/v1;discoveryv1b\x06proto3"
+	"\x19StreamAggregatedResources\x12'.fastmesh.discovery.v1.DiscoveryRequest\x1a(.fastmesh.discovery.v1.DiscoveryResponse(\x010\x01\x12j\n" +
+	"\rFetchSnapshot\x12+.fastmesh.discovery.v1.FetchSnapshotRequest\x1a,.fastmesh.discovery.v1.FetchSnapshotResponseB:Z8github.com/fastabc/fastmesh/api/discovery/v1;discoveryv1b\x06proto3"
 
 var (
 	file_fastmesh_discovery_v1_discovery_proto_rawDescOnce sync.Once
@@ -1032,56 +644,39 @@ func file_fastmesh_discovery_v1_discovery_proto_rawDescGZIP() []byte {
 	return file_fastmesh_discovery_v1_discovery_proto_rawDescData
 }
 
-var file_fastmesh_discovery_v1_discovery_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_fastmesh_discovery_v1_discovery_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_fastmesh_discovery_v1_discovery_proto_goTypes = []any{
-	(*DiscoveryRequest)(nil),       // 0: fastmesh.discovery.v1.DiscoveryRequest
-	(*DiscoveryResponse)(nil),      // 1: fastmesh.discovery.v1.DiscoveryResponse
-	(*DeltaDiscoveryRequest)(nil),  // 2: fastmesh.discovery.v1.DeltaDiscoveryRequest
-	(*DeltaDiscoveryResponse)(nil), // 3: fastmesh.discovery.v1.DeltaDiscoveryResponse
-	(*FetchSnapshotRequest)(nil),   // 4: fastmesh.discovery.v1.FetchSnapshotRequest
-	(*FetchSnapshotResponse)(nil),  // 5: fastmesh.discovery.v1.FetchSnapshotResponse
-	(*Resource)(nil),               // 6: fastmesh.discovery.v1.Resource
-	(*SnapshotSignature)(nil),      // 7: fastmesh.discovery.v1.SnapshotSignature
-	(*Node)(nil),                   // 8: fastmesh.discovery.v1.Node
-	(*RegisterRequest)(nil),        // 9: fastmesh.discovery.v1.RegisterRequest
-	(*RegisterResponse)(nil),       // 10: fastmesh.discovery.v1.RegisterResponse
-	nil,                            // 11: fastmesh.discovery.v1.DeltaDiscoveryRequest.InitialResourceVersionsEntry
-	nil,                            // 12: fastmesh.discovery.v1.Node.LabelsEntry
-	nil,                            // 13: fastmesh.discovery.v1.RegisterRequest.LabelsEntry
-	(*status.Status)(nil),          // 14: google.rpc.Status
-	(*anypb.Any)(nil),              // 15: google.protobuf.Any
+	(*DiscoveryRequest)(nil),      // 0: fastmesh.discovery.v1.DiscoveryRequest
+	(*DiscoveryResponse)(nil),     // 1: fastmesh.discovery.v1.DiscoveryResponse
+	(*FetchSnapshotRequest)(nil),  // 2: fastmesh.discovery.v1.FetchSnapshotRequest
+	(*FetchSnapshotResponse)(nil), // 3: fastmesh.discovery.v1.FetchSnapshotResponse
+	(*Resource)(nil),              // 4: fastmesh.discovery.v1.Resource
+	(*SnapshotSignature)(nil),     // 5: fastmesh.discovery.v1.SnapshotSignature
+	(*Node)(nil),                  // 6: fastmesh.discovery.v1.Node
+	nil,                           // 7: fastmesh.discovery.v1.Node.LabelsEntry
+	(*status.Status)(nil),         // 8: google.rpc.Status
+	(*anypb.Any)(nil),             // 9: google.protobuf.Any
 }
 var file_fastmesh_discovery_v1_discovery_proto_depIdxs = []int32{
-	8,  // 0: fastmesh.discovery.v1.DiscoveryRequest.node:type_name -> fastmesh.discovery.v1.Node
-	14, // 1: fastmesh.discovery.v1.DiscoveryRequest.error_detail:type_name -> google.rpc.Status
-	6,  // 2: fastmesh.discovery.v1.DiscoveryResponse.resources:type_name -> fastmesh.discovery.v1.Resource
-	7,  // 3: fastmesh.discovery.v1.DiscoveryResponse.snapshot_signature:type_name -> fastmesh.discovery.v1.SnapshotSignature
-	8,  // 4: fastmesh.discovery.v1.DiscoveryResponse.node:type_name -> fastmesh.discovery.v1.Node
-	8,  // 5: fastmesh.discovery.v1.DeltaDiscoveryRequest.node:type_name -> fastmesh.discovery.v1.Node
-	11, // 6: fastmesh.discovery.v1.DeltaDiscoveryRequest.initial_resource_versions:type_name -> fastmesh.discovery.v1.DeltaDiscoveryRequest.InitialResourceVersionsEntry
-	14, // 7: fastmesh.discovery.v1.DeltaDiscoveryRequest.error_detail:type_name -> google.rpc.Status
-	6,  // 8: fastmesh.discovery.v1.DeltaDiscoveryResponse.resources:type_name -> fastmesh.discovery.v1.Resource
-	7,  // 9: fastmesh.discovery.v1.DeltaDiscoveryResponse.snapshot_signature:type_name -> fastmesh.discovery.v1.SnapshotSignature
-	8,  // 10: fastmesh.discovery.v1.DeltaDiscoveryResponse.node:type_name -> fastmesh.discovery.v1.Node
-	8,  // 11: fastmesh.discovery.v1.FetchSnapshotRequest.node:type_name -> fastmesh.discovery.v1.Node
-	7,  // 12: fastmesh.discovery.v1.FetchSnapshotResponse.snapshot_signature:type_name -> fastmesh.discovery.v1.SnapshotSignature
-	8,  // 13: fastmesh.discovery.v1.FetchSnapshotResponse.node:type_name -> fastmesh.discovery.v1.Node
-	15, // 14: fastmesh.discovery.v1.Resource.resource:type_name -> google.protobuf.Any
-	12, // 15: fastmesh.discovery.v1.Node.labels:type_name -> fastmesh.discovery.v1.Node.LabelsEntry
-	13, // 16: fastmesh.discovery.v1.RegisterRequest.labels:type_name -> fastmesh.discovery.v1.RegisterRequest.LabelsEntry
-	0,  // 17: fastmesh.discovery.v1.Discovery.StreamAggregatedResources:input_type -> fastmesh.discovery.v1.DiscoveryRequest
-	2,  // 18: fastmesh.discovery.v1.Discovery.DeltaAggregatedResources:input_type -> fastmesh.discovery.v1.DeltaDiscoveryRequest
-	4,  // 19: fastmesh.discovery.v1.Discovery.FetchSnapshot:input_type -> fastmesh.discovery.v1.FetchSnapshotRequest
-	9,  // 20: fastmesh.discovery.v1.Bootstrap.Register:input_type -> fastmesh.discovery.v1.RegisterRequest
-	1,  // 21: fastmesh.discovery.v1.Discovery.StreamAggregatedResources:output_type -> fastmesh.discovery.v1.DiscoveryResponse
-	3,  // 22: fastmesh.discovery.v1.Discovery.DeltaAggregatedResources:output_type -> fastmesh.discovery.v1.DeltaDiscoveryResponse
-	5,  // 23: fastmesh.discovery.v1.Discovery.FetchSnapshot:output_type -> fastmesh.discovery.v1.FetchSnapshotResponse
-	10, // 24: fastmesh.discovery.v1.Bootstrap.Register:output_type -> fastmesh.discovery.v1.RegisterResponse
-	21, // [21:25] is the sub-list for method output_type
-	17, // [17:21] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	6,  // 0: fastmesh.discovery.v1.DiscoveryRequest.node:type_name -> fastmesh.discovery.v1.Node
+	8,  // 1: fastmesh.discovery.v1.DiscoveryRequest.error_detail:type_name -> google.rpc.Status
+	4,  // 2: fastmesh.discovery.v1.DiscoveryResponse.resources:type_name -> fastmesh.discovery.v1.Resource
+	5,  // 3: fastmesh.discovery.v1.DiscoveryResponse.snapshot_signature:type_name -> fastmesh.discovery.v1.SnapshotSignature
+	6,  // 4: fastmesh.discovery.v1.DiscoveryResponse.node:type_name -> fastmesh.discovery.v1.Node
+	6,  // 5: fastmesh.discovery.v1.FetchSnapshotRequest.node:type_name -> fastmesh.discovery.v1.Node
+	5,  // 6: fastmesh.discovery.v1.FetchSnapshotResponse.snapshot_signature:type_name -> fastmesh.discovery.v1.SnapshotSignature
+	6,  // 7: fastmesh.discovery.v1.FetchSnapshotResponse.node:type_name -> fastmesh.discovery.v1.Node
+	9,  // 8: fastmesh.discovery.v1.Resource.resource:type_name -> google.protobuf.Any
+	7,  // 9: fastmesh.discovery.v1.Node.labels:type_name -> fastmesh.discovery.v1.Node.LabelsEntry
+	0,  // 10: fastmesh.discovery.v1.Discovery.StreamAggregatedResources:input_type -> fastmesh.discovery.v1.DiscoveryRequest
+	2,  // 11: fastmesh.discovery.v1.Discovery.FetchSnapshot:input_type -> fastmesh.discovery.v1.FetchSnapshotRequest
+	1,  // 12: fastmesh.discovery.v1.Discovery.StreamAggregatedResources:output_type -> fastmesh.discovery.v1.DiscoveryResponse
+	3,  // 13: fastmesh.discovery.v1.Discovery.FetchSnapshot:output_type -> fastmesh.discovery.v1.FetchSnapshotResponse
+	12, // [12:14] is the sub-list for method output_type
+	10, // [10:12] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_fastmesh_discovery_v1_discovery_proto_init() }
@@ -1089,16 +684,15 @@ func file_fastmesh_discovery_v1_discovery_proto_init() {
 	if File_fastmesh_discovery_v1_discovery_proto != nil {
 		return
 	}
-	file_fastmesh_discovery_v1_discovery_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fastmesh_discovery_v1_discovery_proto_rawDesc), len(file_fastmesh_discovery_v1_discovery_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   8,
 			NumExtensions: 0,
-			NumServices:   2,
+			NumServices:   1,
 		},
 		GoTypes:           file_fastmesh_discovery_v1_discovery_proto_goTypes,
 		DependencyIndexes: file_fastmesh_discovery_v1_discovery_proto_depIdxs,

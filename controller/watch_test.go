@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
@@ -93,7 +93,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	defer cancel()
 
 	owner := spiffeid.RequireFromString(identity.svid.ID.String())
-	node := model.Node{ID: "node", Tenant: "acme", Workload: owner, Intent: "active", ManagedLabels: map[string]string{model.CellLabel: "east"}, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}
+	node := model.Node{ID: "node", Tenant: "acme", WorkloadID: owner, Intent: "active", ManagedLabels: map[string]string{model.CellLabel: "east"}, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}
 	data, _ := json.Marshal(node)
 	if _, err := backing.PutObject(ctx, store.Object{Key: storekeys.Node(node.ID), Data: data}); err != nil {
 		t.Fatal(err)
@@ -119,14 +119,14 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	if err := leader.PutService(ctx, service); err != nil {
 		t.Fatal(err)
 	}
-	if err := leader.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "owner", Service: service.Name, Workload: model.Principal{ID: owner}}); err != nil {
+	if err := leader.PutBindPolicy(ctx, model.BindPolicy{Tenant: "acme", Name: "owner", Service: service.Name, Principal: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := leader.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "acme", Name: "self", Service: service.Name, Source: model.Principal{ID: owner}}); err != nil {
+	if err := leader.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: "acme", Name: "self", Service: service.Name, Source: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
 	manager := endpoint.Manager{Objects: leader.objects, CanBind: testCanBindFromViewer(backing)}
-	if _, err := manager.Register(ctx, model.NodeIdentity{Tenant: "acme", NodeID: node.ID, Workload: owner}, endpoint.Registration{Service: service.Name, Port: "api", InstanceID: "one", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true}); err != nil {
+	if _, err := manager.Register(ctx, model.NodeIdentity{Tenant: "acme", NodeID: node.ID, WorkloadID: owner}, endpoint.Registration{Service: service.Name, Port: "api", InstanceID: "one", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8443"), Ready: true}); err != nil {
 		t.Fatal(err)
 	}
 	clients := make([]discoveryv1.DiscoveryClient, 2)
@@ -164,7 +164,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	if _, err := clients[1].FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: "forged"}, TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("follower forged peer: %v", err)
 	}
-	if _, err := catalogv1.NewCatalogClient(connections[1]).RenewEndpoint(ctx, &catalogv1.EndpointRequest{NodeId: node.ID, Service: service.Name, InstanceId: "one", Generation: 1}); status.Code(err) != codes.Unavailable {
+	if _, err := endpointv1.NewEndpointRegistryClient(connections[1]).RenewEndpoint(ctx, &endpointv1.EndpointRequest{NodeId: node.ID, Service: service.Name, InstanceId: "one", Generation: 1}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("follower accepted write: %v", err)
 	}
 	for _, client := range clients {
@@ -246,7 +246,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	var renewErr error
 	go func() {
 		defer close(renewDone)
-		_, renewErr = delayed.Renew(renewCtx, model.NodeIdentity{Tenant: "acme", NodeID: node.ID, Workload: owner}, service.Name, "one", 1)
+		_, renewErr = delayed.Renew(renewCtx, model.NodeIdentity{Tenant: "acme", NodeID: node.ID, WorkloadID: owner}, service.Name, "one", 1)
 	}()
 	defer func() { stopRenew(); <-renewDone }()
 	select {
@@ -261,7 +261,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	if active, err := controllers[1].elector.TryAcquire(ctx); err != nil || !active {
 		t.Fatalf("handoff: %v %v", active, err)
 	}
-	if err := controllers[1].DeleteBindGrant(ctx, "acme", "owner"); err != nil {
+	if err := controllers[1].DeleteBindPolicy(ctx, "acme", "owner"); err != nil {
 		t.Fatal(err)
 	}
 	close(resume)
@@ -289,7 +289,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 			}
 		}
 	}
-	if _, err := controllers[1].endpoints.Renew(ctx, model.NodeIdentity{Tenant: "acme", NodeID: node.ID, Workload: owner}, service.Name, "one", 1); !errors.Is(err, endpoint.ErrDenied) {
+	if _, err := controllers[1].endpoints.Renew(ctx, model.NodeIdentity{Tenant: "acme", NodeID: node.ID, WorkloadID: owner}, service.Name, "one", 1); !errors.Is(err, endpoint.ErrDenied) {
 		t.Fatalf("new leader renewed revoked binding: %v", err)
 	}
 	// The former leader can now serve the same revoked read projection.
@@ -316,7 +316,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 func TestDiscoveryRejectsUnassignedCell(t *testing.T) {
 	ctx := context.Background()
 	s := memory.New()
-	node := model.Node{ID: "unclaimed", Tenant: "default", Workload: spiffeid.RequireFromString("spiffe://test/workload"), Intent: "active"}
+	node := model.Node{ID: "unclaimed", Tenant: "default", WorkloadID: spiffeid.RequireFromString("spiffe://test/workload"), Intent: "active"}
 	data, _ := json.Marshal(node)
 	if _, err := s.PutObject(ctx, store.Object{Key: storekeys.Node(node.ID), Data: data}); err != nil {
 		t.Fatal(err)

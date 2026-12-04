@@ -6,7 +6,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/protobuf/proto"
@@ -79,7 +79,7 @@ func TestDecodePlanBodyIsolatesUnknownL7RuleAndRejectsDuplicateServicePort(t *te
 	p := model.Plan{
 		Tenant:        "acme",
 		NodeID:        "node-1",
-		Workload:      spiffeid.RequireFromString("spiffe://test/payments"),
+		WorkloadID:    spiffeid.RequireFromString("spiffe://test/payments"),
 		InputRevision: 10,
 		NotAfter:      now.Add(time.Minute),
 		Inbound: []model.InboundService{
@@ -92,7 +92,7 @@ func TestDecodePlanBodyIsolatesUnknownL7RuleAndRejectsDuplicateServicePort(t *te
 			},
 		},
 	}
-	p.TopologyHash = catalog.ComputeTopologyHash(p)
+	p.TopologyHash = compiler.ComputeTopologyHash(p)
 
 	// Inject a second allow rule with an unknown future L7 field ("headers") on the same port.
 	rawWire, err := json.Marshal(FromPlan(p))
@@ -153,7 +153,7 @@ func TestDecodePlanBodyIsolatesMalformedAllowRuleJSONTypes(t *testing.T) {
 	base := model.Plan{
 		Tenant:        "acme",
 		NodeID:        "node-1",
-		Workload:      spiffeid.RequireFromString("spiffe://test/payments"),
+		WorkloadID:    spiffeid.RequireFromString("spiffe://test/payments"),
 		InputRevision: 11,
 		NotAfter:      now.Add(time.Minute),
 		Inbound: []model.InboundService{
@@ -166,7 +166,7 @@ func TestDecodePlanBodyIsolatesMalformedAllowRuleJSONTypes(t *testing.T) {
 			},
 		},
 	}
-	base.TopologyHash = catalog.ComputeTopologyHash(base)
+	base.TopologyHash = compiler.ComputeTopologyHash(base)
 
 	cases := []struct {
 		name      string

@@ -6,16 +6,18 @@ messages describe the wire protocol rather than the application's domain model.
 
 ```text
 api/
-  proto/fastmesh/catalog/v1/catalog.proto       Catalog source
-  proto/fastmesh/discovery/v1/discovery.proto   Discovery and Bootstrap source
-  catalog/v1/                                 generated Go package catalogv1
-  discovery/v1/                               generated Go package discoveryv1
-  third_party/                                external protoc includes
+  proto/fastmesh/endpoint/v1/endpoint.proto          EndpointRegistry source
+  proto/fastmesh/registration/v1/registration.proto  RegistrationService source
+  proto/fastmesh/discovery/v1/discovery.proto        Discovery source
+  endpoint/v1/                                       generated Go package endpointv1
+  registration/v1/                                   generated Go package registrationv1
+  discovery/v1/                                      generated Go package discoveryv1
+  third_party/                                       external protoc includes
 ```
 
-The protobuf namespaces are `fastmesh.catalog.v1` and `fastmesh.discovery.v1`.
-Discovery and Bootstrap share a protobuf package and descriptor owner. Internal
-implementation packages can evolve independently of these protocol namespaces.
+The protobuf namespaces are `fastmesh.endpoint.v1`, `fastmesh.registration.v1`,
+and `fastmesh.discovery.v1`. Internal implementation packages can evolve
+independently of these protocol namespaces.
 
 ## Generation
 
@@ -42,24 +44,26 @@ protobuf imports come from protoc, and google/rpc/status.proto comes from
 ## Mesh plan payload
 
 Discovery carries one complete `fastmesh.plan.v1` JSON resource with `header` and
-`topology` fields. Header binds tenant, workload, Node ID, input revision, deadline
-and topology hash. The enrollment capability is `mesh.plan.v1`. A detached
+`topology` fields. Header binds tenant, workload ID, Node ID, input revision,
+deadline, and topology hash. The plan capability is `mesh.plan.v1`. A detached
 asymmetric signature uses DSSE PAE over the TypeURL and exact body bytes.
 Verify before decoding. Unknown permission requirements fail closed.
 
 `model.WirePlan` describes the wire body; `model.Plan` is local execution state.
 The internal planwire codec does not verify signatures. Discovery streams
-complete signed plans exclusively over `StreamAggregatedResources`
-(`DeltaAggregatedResources` returns `Unimplemented`). Catalog endpoint messages
-carry serving and terminating state plus generation fencing. See
+complete signed plans exclusively over `StreamAggregatedResources` (with
+`FetchSnapshot` as pull fallback). EndpointRegistry messages carry serving and
+terminating state plus generation fencing. See
 [security](../docs/cookbook/en/security.md).
 
-## Enrollment retries
+## Node registration retries
 
-Bootstrap `RegisterRequest.request_id` (field 7) is optional: 16 random bytes as
-32 hexadecimal characters, persisted before sending. The server keys the result by
-join-token ID, transport-authenticated workload and request ID, and commits it with
-token consumption and complete Node creation. Retry while the token remains valid;
-a revoked/expired token or deleted/disabled Node rejects replay. Omit the field for
-legacy atomic registration without response-loss recovery. Preserve the field number
-and committed result records during a rollback.
+`RegistrationService.RegisterNode` accepts an optional
+`RegisterNodeRequest.request_id` (field 7): 16 random bytes as 32 hexadecimal
+characters, persisted before sending. The server keys the result by
+registration-token ID, transport-authenticated workload ID, and request ID, and
+commits it with token consumption and complete Node creation. Retry while the
+token remains valid; a revoked/expired token or deleted/disabled Node rejects
+replay. Omit the field for legacy atomic registration without response-loss
+recovery. Preserve the field number and committed result records during a
+rollback.

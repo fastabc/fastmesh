@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -39,7 +39,7 @@ func (m *Manager) ExpireObjectAt(ctx context.Context, obj store.Object, now time
 	if obj.Key.Kind != model.EndpointKind {
 		return nil
 	}
-	record, err := catalog.DecodeEndpoint(current)
+	record, err := compiler.DecodeEndpoint(current)
 	if err != nil {
 		return err
 	}

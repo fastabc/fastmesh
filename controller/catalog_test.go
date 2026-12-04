@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
@@ -26,11 +26,11 @@ func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, model.
 	// the controller's concurrent election/index lifecycle.
 	c := &Controller{objects: s}
 	owner := spiffeid.RequireFromString("spiffe://test/payments")
-	session := model.NodeIdentity{Tenant: "acme", NodeID: "payments", Workload: owner}
+	session := model.NodeIdentity{Tenant: "acme", NodeID: "payments", WorkloadID: owner}
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "payments", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: "acme", Name: "payments", Service: "payments", Principal: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
 	return c, s, session
@@ -78,7 +78,7 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "other", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "other", Service: "other", Workload: model.Principal{ID: session.Workload}}); err != nil {
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: "acme", Name: "other", Service: "other", Principal: model.Principal{ID: session.WorkloadID}}); err != nil {
 		t.Fatal(err)
 	}
 	req.Service = "other"
@@ -92,7 +92,7 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 	if err != nil || len(objects) != 1 {
 		t.Fatalf("cascade left endpoints=%d err=%v", len(objects), err)
 	}
-	var remaining catalog.EndpointRecord
+	var remaining compiler.EndpointRecord
 	if err := json.Unmarshal(objects[0].Data, &remaining); err != nil {
 		t.Fatal(err)
 	}
@@ -130,11 +130,11 @@ func TestDeleteServiceAndAdminDeletesRejectInvalidInputWithoutSideEffects(t *tes
 		if err := c.DeleteService(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
 			t.Fatalf("DeleteService(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
 		}
-		if err := c.DeleteBindGrant(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
-			t.Fatalf("DeleteBindGrant(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
+		if err := c.DeleteBindPolicy(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("DeleteBindPolicy(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
 		}
-		if err := c.DeleteServiceAccess(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
-			t.Fatalf("DeleteServiceAccess(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
+		if err := c.DeleteAuthorizationPolicy(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("DeleteAuthorizationPolicy(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
 		}
 		if err := c.DeleteWorkloadGroup(ctx, tc.tenant, tc.name); !errors.Is(err, model.ErrInvalid) {
 			t.Fatalf("DeleteWorkloadGroup(%q, %q) err=%v want model.ErrInvalid", tc.tenant, tc.name, err)
@@ -163,11 +163,11 @@ func TestDeleteServiceAndAdminDeletesRejectInvalidInputWithoutSideEffects(t *tes
 
 func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string, spiffeid.ID) (bool, error) {
 	return func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
-		view, err := v.View(ctx, catalog.Ranges(tenant))
+		view, err := v.View(ctx, compiler.Ranges(tenant))
 		if err != nil {
 			return false, err
 		}
-		c, err := catalog.Decode(view, tenant)
+		c, err := compiler.Decode(view, tenant)
 		if err != nil {
 			return false, err
 		}
@@ -196,11 +196,11 @@ func TestDeleteServiceAtomicRemovesEndpointsInSingleTransaction(t *testing.T) {
 	backing := &txCountingStore{Store: memory.New()}
 	c := &Controller{objects: backing, viewer: backing}
 	owner := spiffeid.RequireFromString("spiffe://test/payments")
-	session := model.NodeIdentity{Tenant: "acme", NodeID: "payments", Workload: owner}
+	session := model.NodeIdentity{Tenant: "acme", NodeID: "payments", WorkloadID: owner}
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "payments", Service: "payments", Workload: model.Principal{ID: owner}}); err != nil {
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: "acme", Name: "payments", Service: "payments", Principal: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
 	m := endpoint.Manager{Objects: backing.Store, CanBind: testCanBindFromViewer(backing.Store)}
@@ -278,7 +278,7 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 	check(false, "port_not_found", ExplainRequest{Source: orders, Service: "payments", Port: "grpc"})
 	check(false, "missing_service_access", req)
 
-	if err := c.PutServiceAccess(ctx, model.ServiceAccess{
+	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{
 		Tenant:  model.DefaultTenant,
 		Name:    "orders-pay",
 		Service: "payments",
@@ -291,11 +291,11 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 	check(false, "l7_rule_mismatch", ExplainRequest{Source: orders, Service: "payments", Port: "http", Method: "POST", Path: "/other"})
 	check(false, "missing_bind_grant", req)
 
-	if err := c.PutBindGrant(ctx, model.BindGrant{
-		Tenant:   model.DefaultTenant,
-		Name:     "payments-owner",
-		Service:  "payments",
-		Workload: model.Principal{ID: payments},
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{
+		Tenant:    model.DefaultTenant,
+		Name:      "payments-owner",
+		Service:   "payments",
+		Principal: model.Principal{ID: payments},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 		Serving:        true,
 		LeaseExpiresAt: time.Now().Add(time.Minute),
 	}
-	raw, err := json.Marshal(catalog.EndpointRecord{NodeID: "n1", Endpoint: ep})
+	raw, err := json.Marshal(compiler.EndpointRecord{NodeID: "n1", Endpoint: ep})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,19 +325,19 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 	}
 	check(true, "allowed", req)
 
-	// Verify 100% parity between ExplainAccess and catalog.Compile on the same atomic View.
-	view, err := backing.View(ctx, catalog.Ranges(model.DefaultTenant))
+	// Verify 100% parity between ExplainAccess and compiler.Compile on the same atomic View.
+	view, err := backing.View(ctx, compiler.Ranges(model.DefaultTenant))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := catalog.Decode(view, model.DefaultTenant)
+	cat, err := compiler.Decode(view, model.DefaultTenant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := catalog.Compile(cat, view.Revision, model.NodeIdentity{
-		Tenant:   model.DefaultTenant,
-		NodeID:   "orders-node",
-		Workload: orders,
+	plan, err := compiler.Compile(cat, view.Revision, model.NodeIdentity{
+		Tenant:     model.DefaultTenant,
+		NodeID:     "orders-node",
+		WorkloadID: orders,
 	}, time.Now().UTC(), time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -356,7 +356,7 @@ func TestDeleteServiceRevokesGrantsAndAccess(t *testing.T) {
 	ctx := context.Background()
 	consumer := spiffeid.RequireFromString("spiffe://test/orders")
 
-	if err := c.PutServiceAccess(ctx, model.ServiceAccess{
+	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{
 		Tenant:  "acme",
 		Name:    "orders-to-payments",
 		Service: "payments",
@@ -368,10 +368,10 @@ func TestDeleteServiceRevokesGrantsAndAccess(t *testing.T) {
 	if err := c.PutService(ctx, model.Service{Tenant: "acme", Name: "other", Ports: []model.ServicePort{{Name: "api", Number: 8080, Protocol: "tcp"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "acme", Name: "other-grant", Service: "other", Workload: model.Principal{ID: session.Workload}}); err != nil {
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: "acme", Name: "other-grant", Service: "other", Principal: model.Principal{ID: session.WorkloadID}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "acme", Name: "other-access", Service: "other", Port: "api", Source: model.Principal{ID: consumer}}); err != nil {
+	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: "acme", Name: "other-access", Service: "other", Port: "api", Source: model.Principal{ID: consumer}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -392,16 +392,16 @@ func TestDeleteServiceRevokesGrantsAndAccess(t *testing.T) {
 		t.Fatalf("RegisterEndpoint after DeleteService + recreate err=%v, want endpoint.ErrDenied", err)
 	}
 
-	view, err := s.View(ctx, catalog.Ranges("acme"))
+	view, err := s.View(ctx, compiler.Ranges("acme"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := catalog.Decode(view, "acme")
+	cat, err := compiler.Decode(view, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := catalog.Compile(cat, view.Revision, model.NodeIdentity{
-		Tenant: "acme", NodeID: "orders-node", Workload: consumer,
+	plan, err := compiler.Compile(cat, view.Revision, model.NodeIdentity{
+		Tenant: "acme", NodeID: "orders-node", WorkloadID: consumer,
 	}, time.Now().UTC(), time.Minute)
 	if err != nil {
 		t.Fatal(err)

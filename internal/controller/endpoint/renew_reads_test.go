@@ -53,9 +53,9 @@ func TestRenewEndpointUsesIndexServiceSpecAndSingleGet(t *testing.T) {
 		},
 	}
 	session := model.NodeIdentity{
-		Tenant:   "acme",
-		NodeID:   "n1",
-		Workload: spiffeid.RequireFromString("spiffe://test/payments"),
+		Tenant:     "acme",
+		NodeID:     "n1",
+		WorkloadID: spiffeid.RequireFromString("spiffe://test/payments"),
 	}
 	if _, err := m.Register(ctx, session, Registration{
 		Service: "payments", Port: "api", InstanceID: "inst-1", Generation: 1,

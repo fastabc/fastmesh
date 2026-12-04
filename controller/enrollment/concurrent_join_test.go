@@ -38,10 +38,10 @@ func TestSharedTokenConcurrentJoin64(t *testing.T) {
 			<-start
 			_, err := m.Register(ctx, created.Raw, workload.String(), hex.EncodeToString(reqID[:]), func(tok Token) (model.Node, error) {
 				return model.Node{
-					ID:       fmt.Sprintf("node-%02d", idx),
-					Tenant:   tok.Tenant,
-					Workload: workload,
-					Intent:   model.IntentActive,
+					ID:         fmt.Sprintf("node-%02d", idx),
+					Tenant:     tok.Tenant,
+					WorkloadID: workload,
+					Intent:     model.IntentActive,
 				}, nil
 			})
 			errs <- err

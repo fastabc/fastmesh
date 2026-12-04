@@ -37,7 +37,7 @@ flowchart TB
 
 1. **入网绑定**：将 Node ID 绑定到传输层认证的工作负载身份与租户——既支持预置证书的
    mTLS Bootstrap（返回 `tenant` 供节点快速校验租户配置），也支持托管 HTTPS CSR 入网
-   （`node.Join` / `controller.WithEnrollment`），签发短有效期 SVID 并在每次
+   （`node.Enroll` / `controller.WithEnrollment`），签发短有效期 SVID 并在每次
    `node.RenewEnrollment` 时轮换本机 P-256 私钥。
 2. **一致索引**：Controller 读取一致对象快照 `View` 并监听完整修订批次（etcd 后端支持
    阻塞背压，`Index.consume` 批量排空合并应用）。纯端点续期仅更新按服务分片的写时复制
@@ -62,7 +62,7 @@ flowchart TB
 | `.`（`fastmesh`） | 顶层 SDK 元信息（基于 `runtime/debug.ReadBuildInfo` 的 `fastmesh.Version()`） |
 | `node` | 应用客户端、服务端处理器、托管入网与密钥轮换、生命周期、就绪控制与有界关闭 |
 | `controller` | 异步选主续约、安全顺序 `commitChanges`、声明式 `Apply`、`DeleteService`、入网、对账与发现 |
-| `model` | Service、ServiceAccess、WorkloadGroup、BindGrant、Endpoint、Node 与 Plan 契约 |
+| `model` | Service、AuthorizationPolicy、WorkloadGroup、BindPolicy、Endpoint、Node 与 Plan 契约 |
 | `identity/spiffe` | 身份源、SVID 签发（`X509Issuer`）与信任包校验 |
 | `policy` | 快照签名、验签、事务式应用与持久化状态 |
 | `store` | 对象 CAS、`TransactionLimiter`、一致 `View`、修订监听、租约与后端契约 |
@@ -75,7 +75,7 @@ flowchart TB
 ## 持久化与故障语义
 
 端点租约与保留代际墓碑是独立对象，`Service` 规格不内嵌端点状态。`DeleteService` 会级联
-删除服务本身、关联端点以及引用该服务的 `BindGrant` 和 `ServiceAccess`。当变更数超过后端
+删除服务本身、关联端点以及引用该服务的 `BindPolicy` 和 `AuthorizationPolicy`。当变更数超过后端
 `TransactionLimiter` 上限（例如 etcd 的 `--max-txn-ops`）时，`Controller.commitChanges`
 按“先撤权、再写基础对象、再授新权、最后退役旧对象”的安全顺序分批提交，确保任意中间态
 授予的权限均不超过 `旧 ∪ 新`。

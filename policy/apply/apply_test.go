@@ -19,7 +19,7 @@ func testPlan(rev int64, hash string) (*snapshot.SignedEnvelope, *model.Plan) {
 	p := &model.Plan{
 		Tenant:        "default",
 		NodeID:        "node-1",
-		Workload:      spiffeid.RequireFromString("spiffe://example.org/workload/orders"),
+		WorkloadID:    spiffeid.RequireFromString("spiffe://example.org/workload/orders"),
 		InputRevision: rev,
 		NotAfter:      time.Now().Add(5 * time.Minute),
 		TopologyHash:  hash,

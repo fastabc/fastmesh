@@ -17,7 +17,7 @@ Controller 分配 SPIFFE URI 并在 Node 记录中保存公钥摘要绑定，令
 `PendingKey`，保证响应丢失或崩溃后可安全重放）；Controller 通过 CAS 原子更新 `EnrollmentKey`，
 并仅在旧叶证书 `NotAfter` 之前保留 `PreviousEnrollmentKey` 以便平滑切换。续期同时强制要求新旧
 信任包存在交集，防止中间人无连续性替换信任根（除非显式开启 `AllowBundleReplacement`）。
-预置入网 `Bootstrap.Register` 返回令牌绑定的租户，租户配置不匹配时节点立即快速失败。宿主应用
+预置入网 `RegistrationService.RegisterNode` 返回令牌绑定的租户，租户配置不匹配时节点立即快速失败。宿主应用
 必须在创建令牌前完成租户与工作负载身份授权；节点私钥始终在本地生成并保存在受保护的状态目录中。
 
 ## 签名计划边界
@@ -32,8 +32,8 @@ Controller 分配 SPIFFE URI 并在 Node 记录中保存公钥摘要绑定，令
 
 ## 授权与生命周期
 
-`BindGrant` 控制服务发布权限，`ServiceAccess` 控制消费权限，工作负载组成员在编译期展开。
-`DeleteService` 会级联删除服务、关联端点及引用该服务的全部 `BindGrant` 和 `ServiceAccess`，
+`BindPolicy` 控制服务发布权限，`AuthorizationPolicy` 控制消费权限，工作负载组成员在编译期展开。
+`DeleteService` 会级联删除服务、关联端点及引用该服务的全部 `BindPolicy` 和 `AuthorizationPolicy`，
 确保重建同名服务不会静默复活旧权限。当大批量目录变更超出后端 `TransactionLimiter` 容量上限时，
 `Controller.commitChanges` 按“先撤权、后扩权、最后退役”的安全顺序分批提交，任意中间态授予的
 权限均不超过 `旧 ∪ 新`。已建立的出站连接持续遵循合法 Owner；新建连接还要求端点租约有效。

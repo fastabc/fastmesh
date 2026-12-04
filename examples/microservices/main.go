@@ -61,7 +61,7 @@ func run(ctx context.Context, role, dir, address, listen, advertise, mode, reque
 
 	opts := []node.Option{
 		node.WithController(address, id("controller").String()),
-		node.WithJoinTokenFile(filepath.Join(dir, "join-token")),
+		node.WithRegistrationTokenFile(filepath.Join(dir, "join-token")),
 		node.WithStateDir(filepath.Join(dir, "state")),
 		node.WithTimeouts(2*time.Second, 2*time.Second, time.Second),
 	}
@@ -166,7 +166,7 @@ func runController(ctx context.Context, dir, address string, source fileIdentity
 		return err
 	}
 
-	token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: model.DefaultTenant, TTL: time.Hour})
+	token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: model.DefaultTenant, TTL: time.Hour})
 	if err != nil {
 		return err
 	}

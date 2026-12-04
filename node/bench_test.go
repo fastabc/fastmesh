@@ -21,7 +21,7 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/controller/discovery"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node/control"
@@ -202,7 +202,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 	// Admission and control-transport TLS are deliberately isolated; plan signing,
 	// verification, watches, compiler, ACK flow control and journal remain real.
 	c, err := controller.New(controller.Config{ID: "measurement", Objects: backing, Leases: backing, Identity: controllerIdentity, DevInsecure: true, LeaseTTL: time.Hour, EndpointTTL: time.Hour, PlanValidity: time.Hour, ReconcileInterval: time.Hour}, controller.WithDiscovery(discovery.Config{HeartbeatInterval: 200 * time.Millisecond, CoalesceWindow: time.Millisecond, Metrics: metrics, Authorize: func(_ context.Context, id, _ string) (discovery.Session, error) {
-		return discovery.Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id, Workload: controllerIDToID(workloadIdentity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
+		return discovery.Session{Identity: model.NodeIdentity{Tenant: "default", NodeID: id, WorkloadID: controllerIDToID(workloadIdentity)}, Node: &discoveryv1.Node{Id: id, Capabilities: []string{model.PlanCapability}}}, nil
 	}}))
 	if err != nil {
 		b.Fatal(err)
@@ -225,10 +225,10 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 		if err := c.PutService(ctx, s); err != nil {
 			b.Fatal(err)
 		}
-		if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: s.Tenant, Name: s.Name, Service: s.Name, Workload: model.Principal{ID: controllerIDToID(ownerIdentity)}}); err != nil {
+		if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: s.Tenant, Name: s.Name, Service: s.Name, Principal: model.Principal{ID: controllerIDToID(ownerIdentity)}}); err != nil {
 			b.Fatal(err)
 		}
-		if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: s.Tenant, Name: s.Name, Service: s.Name, Source: model.Principal{ID: controllerIDToID(workloadIdentity)}}); err != nil {
+		if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: s.Tenant, Name: s.Name, Service: s.Name, Source: model.Principal{ID: controllerIDToID(workloadIdentity)}}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -256,7 +256,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 		if err := n.state.SaveNodeID(id); err != nil {
 			b.Fatal(err)
 		}
-		n.runtime.SetRecipient(model.NodeIdentity{Tenant: "default", NodeID: id, Workload: controllerIDToID(workloadIdentity)})
+		n.runtime.SetRecipient(model.NodeIdentity{Tenant: "default", NodeID: id, WorkloadID: controllerIDToID(workloadIdentity)})
 		pipeline := measurementPipeline{n.pipeline, metrics, applied}
 		a, err := control.NewPlanApplier(control.PlanApplierConfig{Recipient: n.runtime.Recipient(), Pipeline: pipeline, HighWater: n.state.InputRevision, Verifier: n.verifier})
 		if err != nil {
@@ -354,7 +354,7 @@ func runControlPlaneMeasurement(b *testing.B, workload controlPlaneWorkload) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if !catalog.TopologyChanged(previous, obj) {
+		if !compiler.TopologyChanged(previous, obj) {
 			b.Fatal("measurement write did not change topology")
 		}
 		var written struct {
@@ -426,7 +426,7 @@ func benchmarkPeers(b *testing.B, protocol string) (*Node, *Node, *dataplane.Lis
 	if err != nil {
 		b.Fatal(err)
 	}
-	cp.Outbound = []model.OutboundService{{Service: ref.Service, Port: sp.Inbound[0].Port, Endpoints: []model.Endpoint{{Tenant: "default", Service: ref.Service, Port: ref.Port, InstanceID: "one", Owner: sp.Workload, Address: netip.MustParseAddrPort(lis.Addr().String()), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: cp.NotAfter}}}}
+	cp.Outbound = []model.OutboundService{{Service: ref.Service, Port: sp.Inbound[0].Port, Endpoints: []model.Endpoint{{Tenant: "default", Service: ref.Service, Port: ref.Port, InstanceID: "one", Owner: sp.WorkloadID, Address: netip.MustParseAddrPort(lis.Addr().String()), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: cp.NotAfter}}}}
 	installPlan(b, client.runtime, cp)
 	b.Cleanup(func() {
 		lis.Close()

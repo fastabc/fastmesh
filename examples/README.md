@@ -11,7 +11,7 @@ in their build graph.
 | 1 | [quickstart](quickstart/README.md) | Single-process zero-config (`go run`) | `devmesh.Start`, `controller.Apply` (`WorkloadGroup` + L7 prefix), `ServeHTTP`, `HTTPClient`, 403 path denial, and `ExplainAccess` diagnostics |
 | 2 | [app-config](app-config/README.md) | 4 independent processes & dirs | `store/file`, `controller.Apply`, `node.Open`, ETag 304 hot config distribution, bad-config fallback, and offline resilience |
 | 3 | [microservices](microservices/README.md) | 3 independent processes & dirs | Unified HTTP (`/pay` prefix) + gRPC (`Health/Check` allowed, `Watch` denied) governance, `ServeHTTP`, `ServeGRPC`, `HTTPClient(WithHTTPVersion)`, `GRPCDialOptions`, `WaitService` |
-| 4 | [managed-enrollment](managed-enrollment/README.md) | HTTPS enrollment + mTLS mesh | `spiffe.X509Issuer`, `controller.WithEnrollment`, `EnrollmentHandler`, `CreateEnrollmentToken`, `node.Join` (CSR issuance & offline reload), `node.RenewEnrollment`, `RevokeNode` live disconnect & drain |
+| 4 | [managed-enrollment](managed-enrollment/README.md) | HTTPS enrollment + mTLS mesh | `spiffe.X509Issuer`, `controller.WithEnrollment`, `EnrollmentHandler`, `CreateEnrollmentToken`, `node.Enroll` (CSR issuance & offline reload), `node.RenewEnrollment`, `RevokeNode` live disconnect & drain |
 | 5 | [observability](observability/README.md) | Host Observer adapters + `devmesh` live demo | `node.Observer`, `controller.Observer`, `node.WithObserver`, `controller.Config.Observer`, `node.Status`, `Inspect` |
 
 ## Offline Identity Provisioning & Standalone Module Builds

@@ -13,7 +13,7 @@ import (
 
 // resource refreshes plan validity and, when a lease-only renewal advanced the
 // view revision within the same TopologyEpoch, updates endpoint lease deadlines
-// without recompiling the catalog.
+// without recompiling the compiler.
 func resource(p projection, view *index.TenantView, typeURL string, now time.Time, validity time.Duration) (*discoveryv1.Resource, model.Plan, error) {
 	plan := p.plan
 	plan.NotAfter = now.Add(validity).UTC()

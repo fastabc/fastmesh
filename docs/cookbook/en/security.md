@@ -25,7 +25,7 @@ replay on response loss); the Controller atomically updates `EnrollmentKey` via
 CAS and retains `PreviousEnrollmentKey` only until the prior leaf certificate's
 `NotAfter` so active streams transition smoothly. Renewal also requires trust
 bundle overlap with the prior bundle unless `AllowBundleReplacement` is
-explicitly enabled. Pre-provisioned `Bootstrap.Register` returns the token's
+explicitly enabled. Pre-provisioned `RegistrationService.RegisterNode` returns the token's
 bound tenant so Nodes fail fast on tenant configuration mismatches. The host
 must authorize token creation for the requested workload and tenant. Node
 private keys are generated locally and persisted in the protected state
@@ -46,9 +46,9 @@ retained for recovery; parsed journal fields are reconstructed from verified byt
 
 ## Authorization and lifecycle
 
-`BindGrant` controls publication; `ServiceAccess` controls consumption. Group
+`BindPolicy` controls publication; `AuthorizationPolicy` controls consumption. Group
 membership is resolved during compilation. `DeleteService` cascades the service,
-its endpoints, and all referencing `BindGrant` and `ServiceAccess` objects so
+its endpoints, and all referencing `BindPolicy` and `AuthorizationPolicy` objects so
 recreating a same-named service never resurrects old permissions. When a large
 catalog mutation exceeds a backend's `TransactionLimiter` capacity,
 `Controller.commitChanges` commits in safety order (revocations before grants

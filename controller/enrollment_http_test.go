@@ -22,10 +22,11 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/protocol/bootstrap"
+	eproto "github.com/fastabc/fastmesh/internal/protocol/enrollment"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/node"
 	"github.com/fastabc/fastmesh/store"
@@ -99,7 +100,7 @@ func testManagedEnrollment(t *testing.T, backing interface {
 
 	handler := c.EnrollmentHandler()
 	var lost atomic.Bool
-	commits := make(chan bootstrap.Response, 1)
+	commits := make(chan eproto.Response, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if lost.CompareAndSwap(false, true) {
 			result := httptest.NewRecorder()
@@ -107,7 +108,7 @@ func testManagedEnrollment(t *testing.T, backing interface {
 			if result.Code != http.StatusOK {
 				t.Errorf("first server response: %d", result.Code)
 			}
-			var committed bootstrap.Response
+			var committed eproto.Response
 			if err := json.Unmarshal(result.Body.Bytes(), &committed); err != nil {
 				t.Error(err)
 			}
@@ -136,14 +137,14 @@ func testManagedEnrollment(t *testing.T, backing interface {
 	opts.Token = token.Raw
 	untrusted := opts
 	untrusted.StateDir, untrusted.ServerRoots = t.TempDir(), x509.NewCertPool()
-	if _, err := node.Join(ctx, untrusted); err == nil || lost.Load() {
+	if _, err := node.Enroll(ctx, untrusted); err == nil || lost.Load() {
 		t.Fatal("sent the token without trusting the HTTPS server")
 	}
-	if _, err := node.Join(ctx, opts); err == nil || !strings.Contains(err.Error(), "503") {
+	if _, err := node.Enroll(ctx, opts); err == nil || !strings.Contains(err.Error(), "503") {
 		t.Fatalf("response loss: %v", err)
 	}
 	committed := <-commits
-	cfg, err := node.Join(ctx, opts)
+	cfg, err := node.Enroll(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func testManagedEnrollment(t *testing.T, backing interface {
 	}
 	other := opts
 	other.StateDir = t.TempDir()
-	if _, err := node.Join(ctx, other); err == nil || !strings.Contains(err.Error(), "403") {
+	if _, err := node.Enroll(ctx, other); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("different key reused token: %v", err)
 	}
 	objects, err := backing.ListObjects(ctx, model.SystemTenant, model.NodeKind)
@@ -186,9 +187,9 @@ func testManagedEnrollment(t *testing.T, backing interface {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	bootstrapClient := discoveryv1.NewBootstrapClient(conn)
-	rewritten := "fmboot" + strings.TrimPrefix(token.Raw, "fmjoin")
-	if _, err := bootstrapClient.Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: rewritten}); status.Code(err) != codes.PermissionDenied {
+	bootstrapClient := registrationv1.NewRegistrationServiceClient(conn)
+	rewritten := "fmreg" + strings.TrimPrefix(token.Raw, "fmenroll")
+	if _, err := bootstrapClient.RegisterNode(ctx, &registrationv1.RegisterNodeRequest{RequestId: "0123456789abcdef0123456789abcdef", RegistrationToken: rewritten}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("managed token accepted by bootstrap enrollment: %v", err)
 	}
 	otherPeer := discoveryv1.NewDiscoveryClient(conn)
@@ -204,7 +205,7 @@ func testManagedEnrollment(t *testing.T, backing interface {
 	if err := running.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := running.Status(); got.NodeID != committed.NodeID || got.Workload != workloadID || got.InputRevision == 0 {
+	if got := running.Status(); got.NodeID != committed.NodeID || got.WorkloadID != workloadID || got.InputRevision == 0 {
 		t.Fatalf("node has no verified plan: %+v", got)
 	}
 
@@ -222,7 +223,7 @@ func testManagedEnrollment(t *testing.T, backing interface {
 	if err := running.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := node.Join(ctx, node.EnrollmentOptions{StateDir: opts.StateDir})
+	reopened, err := node.Enroll(ctx, node.EnrollmentOptions{StateDir: opts.StateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +271,7 @@ func enrollmentTestIdentity(t *testing.T, issuer spiffe.X509Issuer, id spiffeid.
 		t.Fatal(err)
 	}
 	bundle := [][]byte{issuer.Chain[0].Raw}
-	leaf, workload, err := bootstrap.VerifyChain(chain, bundle, pub, "test")
+	leaf, workload, err := eproto.VerifyChain(chain, bundle, pub, "test")
 	if err != nil {
 		t.Fatal(err)
 	}

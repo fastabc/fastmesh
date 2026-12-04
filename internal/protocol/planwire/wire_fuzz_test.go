@@ -7,7 +7,7 @@ import (
 	"time"
 
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -15,11 +15,11 @@ import (
 
 func fuzzPlan() model.Plan {
 	id := spiffeid.RequireFromString("spiffe://test/orders")
-	p := model.Plan{Tenant: "default", NodeID: "orders", Workload: id, InputRevision: 1,
+	p := model.Plan{Tenant: "default", NodeID: "orders", WorkloadID: id, InputRevision: 1,
 		NotAfter: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 		Inbound: []model.InboundService{{Service: "orders", Port: model.ServicePort{Name: "http", Protocol: "http"},
 			RequiresL7: true, Allow: []model.InboundAllow{{Source: id, L7: &model.HTTPMatch{Method: "GET", Path: "/ok"}}}}}}
-	p.TopologyHash = catalog.ComputeTopologyHash(p)
+	p.TopologyHash = compiler.ComputeTopologyHash(p)
 	return p
 }
 

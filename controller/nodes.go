@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -77,12 +77,12 @@ func (c *Controller) removeNodeEndpoints(ctx context.Context, n model.Node) erro
 		return err
 	}
 	for _, obj := range objects {
-		var r catalog.EndpointRecord
+		var r compiler.EndpointRecord
 		if json.Unmarshal(obj.Data, &r) != nil || r.NodeID != n.ID {
 			continue
 		}
 		if err := deleteObjectIfMatches(ctx, c.objects, obj.Key, obj.ResourceVersion, func(latest store.Object) bool {
-			var latestRec catalog.EndpointRecord
+			var latestRec compiler.EndpointRecord
 			return json.Unmarshal(latest.Data, &latestRec) == nil && latestRec.NodeID == n.ID
 		}); err != nil {
 			return err

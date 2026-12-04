@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	catalogv1 "github.com/fastabc/fastmesh/api/catalog/v1"
-	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
+	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
+	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller"
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/controller/enrollment"
 	"github.com/fastabc/fastmesh/identity/spiffe"
-	"github.com/fastabc/fastmesh/internal/controller/catalog"
+	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/node/dataplane"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/apply"
@@ -90,7 +90,7 @@ func installPlan(t testing.TB, r *dataplane.Runtime, p model.Plan) {
 			}
 		}
 	}
-	p.TopologyHash = catalog.ComputeTopologyHash(p)
+	p.TopologyHash = compiler.ComputeTopologyHash(p)
 	pipeline := apply.NewPipeline(nil, nil, r.Publish)
 	env := &snapshot.SignedEnvelope{Version: snapshot.EnvelopeVersion, TypeURL: model.PlanTypeURL, TopologyHash: p.TopologyHash}
 	if err := pipeline.Commit(context.Background(), env, &p); err != nil {
@@ -99,10 +99,10 @@ func installPlan(t testing.TB, r *dataplane.Runtime, p model.Plan) {
 }
 
 func runtimePlans(clientID, serverID spiffeid.ID) (model.Plan, model.Plan) {
-	base := model.Plan{Tenant: "default", NodeID: "server", Workload: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
+	base := model.Plan{Tenant: "default", NodeID: "server", WorkloadID: serverID, InputRevision: 1, NotAfter: time.Now().Add(time.Minute)}
 	base.Inbound = []model.InboundService{{Service: "payments", Port: model.ServicePort{Name: "api", Number: 8443, Protocol: "tcp"}, Allow: []model.InboundAllow{{Source: clientID}}}}
 	client := base
-	client.NodeID, client.Workload, client.Inbound = "client", clientID, nil
+	client.NodeID, client.WorkloadID, client.Inbound = "client", clientID, nil
 	return client, base
 }
 
@@ -145,19 +145,19 @@ func startNodePairWithObserver(t *testing.T, preEnrolled bool, observer controll
 	if err := c.PutService(ctx, model.Service{Tenant: "default", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 8443, Protocol: "http"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutBindGrant(ctx, model.BindGrant{Tenant: "default", Name: "payments", Service: "payments", Workload: model.Principal{ID: serverID}}); err != nil {
+	if err := c.PutBindPolicy(ctx, model.BindPolicy{Tenant: "default", Name: "payments", Service: "payments", Principal: model.Principal{ID: serverID}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.PutServiceAccess(ctx, model.ServiceAccess{Tenant: "default", Name: "orders", Service: "payments", Source: model.Principal{ID: clientID}}); err != nil {
+	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: "default", Name: "orders", Service: "payments", Source: model.Principal{ID: clientID}}); err != nil {
 		t.Fatal(err)
 	}
 	newNode := func(identity lifecycleIdentity) *Node {
 		t.Helper()
-		token, err := c.CreateJoinToken(ctx, enrollment.CreateRequest{Tenant: "default"})
+		token, err := c.CreateRegistrationToken(ctx, enrollment.CreateRequest{Tenant: "default"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, err := newPlanTestNode(t, Config{Identity: identity, ControllerAddrs: []string{lis.Addr().String()}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", JoinToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 2 * time.Second})
+		n, err := newPlanTestNode(t, Config{Identity: identity, ControllerAddrs: []string{lis.Addr().String()}, AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()}, TrustDomain: "test", Tenant: "default", RegistrationToken: token.Raw, StateDir: t.TempDir(), ConnectTimeout: 300 * time.Millisecond, DrainTimeout: 2 * time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func startNodePairWithObserver(t *testing.T, preEnrolled bool, observer controll
 			if err != nil {
 				t.Fatal(err)
 			}
-			registration, err := discoveryv1.NewBootstrapClient(conn).Register(ctx, &discoveryv1.RegisterRequest{RequestId: "0123456789abcdef0123456789abcdef", JoinToken: token.Raw, NodeName: identity.svid.ID.String(), Capabilities: []string{model.PlanCapability}})
+			registration, err := registrationv1.NewRegistrationServiceClient(conn).RegisterNode(ctx, &registrationv1.RegisterNodeRequest{RequestId: "0123456789abcdef0123456789abcdef", RegistrationToken: token.Raw, NodeName: identity.svid.ID.String(), Capabilities: []string{model.PlanCapability}})
 			_ = conn.Close()
 			if err != nil {
 				t.Fatal(err)
@@ -227,7 +227,7 @@ func (o *countingObserver) ControlContact(_ string, err error) {
 }
 
 type fakeCatalogServer struct {
-	catalogv1.UnimplementedCatalogServer
+	endpointv1.UnimplementedEndpointRegistryServer
 	mu                      sync.Mutex
 	attempts, registrations int
 	generations             []uint64
@@ -236,7 +236,7 @@ type fakeCatalogServer struct {
 	doneOnce                sync.Once
 }
 
-func (s *fakeCatalogServer) RenewEndpoint(_ context.Context, r *catalogv1.EndpointRequest) (*catalogv1.EndpointLease, error) {
+func (s *fakeCatalogServer) RenewEndpoint(_ context.Context, r *endpointv1.EndpointRequest) (*endpointv1.EndpointLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.attempts++
@@ -247,16 +247,16 @@ func (s *fakeCatalogServer) RenewEndpoint(_ context.Context, r *catalogv1.Endpoi
 	if s.attempts == 4 {
 		s.doneOnce.Do(func() { close(s.done) })
 	}
-	return &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(3 * time.Second))}, nil
+	return &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(3 * time.Second))}, nil
 }
 
-func (s *fakeCatalogServer) RegisterEndpoint(_ context.Context, r *catalogv1.RegisterEndpointRequest) (*catalogv1.EndpointLease, error) {
+func (s *fakeCatalogServer) RegisterEndpoint(_ context.Context, r *endpointv1.RegisterEndpointRequest) (*endpointv1.EndpointLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.registrations++
 	s.generations = append(s.generations, r.Generation)
 	s.doneOnce.Do(func() { close(s.done) })
-	return &catalogv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(3 * time.Second))}, nil
+	return &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(3 * time.Second))}, nil
 }
 
 func waitUntil(t *testing.T, ctx context.Context, check func() bool) {
@@ -296,7 +296,7 @@ func runtimeNodePair(t *testing.T, timeout time.Duration, httpMode bool) (*Node,
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := model.Endpoint{Tenant: "default", Service: ref.Service, Port: ref.Port, InstanceID: "one", Owner: serverPlan.Workload, Address: netip.MustParseAddrPort(lis.Addr().String()), Ready: true, Serving: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Minute)}
+	e := model.Endpoint{Tenant: "default", Service: ref.Service, Port: ref.Port, InstanceID: "one", Owner: serverPlan.WorkloadID, Address: netip.MustParseAddrPort(lis.Addr().String()), Ready: true, Serving: true, Generation: 1, LeaseExpiresAt: time.Now().Add(time.Minute)}
 	clientPlan.Outbound = []model.OutboundService{{Service: ref.Service, Port: serverPlan.Inbound[0].Port, Endpoints: []model.Endpoint{e}}}
 	installPlan(t, clientRuntime, clientPlan)
 	client := &Node{cfg: Config{Identity: clientIdentity, ConnectTimeout: timeout}, runtime: clientRuntime}
