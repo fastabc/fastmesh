@@ -68,6 +68,9 @@ func main() {
 
 	ref := node.ServiceRef{Service: "payments", Port: "http"}
 	lis, err := payments.ServeHTTP(ctx, ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if caller, ok := node.CallerFromContext(r.Context()); ok {
+			w.Header().Set("X-Mesh-Caller", caller.WorkloadID.String())
+		}
 		_, _ = fmt.Fprintf(w, "paid:%s", r.URL.Path)
 	}))
 	if err != nil {
@@ -79,11 +82,12 @@ func main() {
 		log.Fatal(err)
 	}
 
-	client := orders.HTTPClient(ref, node.WithHTTPVersion(node.HTTP1))
+	// Use MeshHTTPClient to route by logical *.mesh hostname across authorized services.
+	client := orders.MeshHTTPClient(node.WithHTTPVersion(node.HTTP1))
 	defer client.CloseIdleConnections()
 
 	// 3. Allowed request matching GET /pay prefix -> 200 OK.
-	resp, err := client.Get("https://payments/pay/order-1")
+	resp, err := client.Get("http://payments.mesh/pay/order-1")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -95,10 +99,11 @@ func main() {
 	if resp.StatusCode != http.StatusOK {
 		log.Fatalf("GET /pay/order-1: status=%d body=%q", resp.StatusCode, string(body))
 	}
-	fmt.Printf("GET /pay/order-1 -> %d %s\n", resp.StatusCode, strings.TrimSpace(string(body)))
+	fmt.Printf("GET /pay/order-1 -> %d %s (caller=%s)\n",
+		resp.StatusCode, strings.TrimSpace(string(body)), resp.Header.Get("X-Mesh-Caller"))
 
 	// 4. Denied request outside /pay prefix -> 403 Forbidden.
-	denied, err := client.Get("https://payments/admin")
+	denied, err := client.Get("http://payments.mesh/admin")
 	if err != nil {
 		log.Fatal(err)
 	}

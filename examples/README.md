@@ -8,11 +8,13 @@ in their build graph.
 
 | Order | Example | Topology | Core APIs & Verification Goals |
 | :---: | --- | --- | --- |
-| 1 | [quickstart](quickstart/README.md) | Single-process zero-config (`go run`) | `devmesh.Start`, `controller.Apply` (`PrincipalGroup` + L7 prefix), `ServeHTTP`, `HTTPClient`, 403 path denial, and `ExplainAccess` diagnostics |
+| 1 | [quickstart](quickstart/README.md) | Single-process zero-config (`go run`) | `devmesh.Start`, `controller.Apply` (`PrincipalGroup` + L7 prefix), `ServeHTTP`, `CallerFromContext`, `MeshHTTPClient` (`*.mesh`), 403 path denial, and `ExplainAccess` diagnostics |
 | 2 | [app-config](app-config/README.md) | 4 independent processes & dirs | `store/file`, `controller.Apply`, `node.Open`, ETag 304 hot config distribution, bad-config fallback, and offline resilience |
-| 3 | [microservices](microservices/README.md) | 3 independent processes & dirs | Unified HTTP (`/pay` prefix) + gRPC (`Health/Check` allowed, `Watch` denied) governance, `ServeHTTP`, `ServeGRPC`, `HTTPClient(WithHTTPVersion)`, `GRPCDialOptions`, `WaitService` |
-| 4 | [managed-enrollment](managed-enrollment/README.md) | HTTPS enrollment + mTLS mesh | `spiffe.X509Issuer`, `controller.WithEnrollment`, `EnrollmentHandler`, `CreateEnrollmentToken`, `node.Enroll` (CSR issuance & offline reload), `node.RenewEnrollment`, `RevokeNode` live disconnect & drain |
+| 3 | [microservices](microservices/README.md) | 3 independent processes & dirs | Unified HTTP (`/pay` prefix) + gRPC (`Health/Check` allowed, `Watch` denied) governance, `ServeHTTP`, `ServeGRPC`, `HTTPClient(WithHTTPVersion)`, `GRPCDialOptions` (native `fastmesh:///` resolver), `WaitService` |
+| 4 | [managed-enrollment](managed-enrollment/README.md) | HTTPS enrollment + mTLS mesh | `spiffe.X509Issuer`, `controller.WithEnrollment`, `EnrollmentHandler`, `CreateEnrollmentToken`, `node.OpenEnrolled` + `WithAutoRenew`, `node.Enroll` (CSR issuance & offline reload), `node.RenewEnrollment`, `RevokeNode` live disconnect & drain |
 | 5 | [observability](observability/README.md) | Host Observer adapters + `devmesh` live demo | `node.Observer`, `controller.Observer`, `node.WithObserver`, `controller.Config.Observer`, `node.Status`, `Inspect` |
+| 6 | [tcp-bridge](tcp-bridge/README.md) | Single-process local TCP bridge (`go run`) | `Node.ForwardInbound`, `Node.ForwardOutbound`, `Tunnel` half-close (`CloseWrite`) and bounded drain for legacy / non-Go TCP daemons |
+| 7 | [extensions](extensions/README.md) | Single-process Phase 1–3 extensions (`go run`) | `controller.WithGRPCRegistrars`, `PeerIDFromContext`, `AuthorizeNode`, `Node.ControlConn` / `InvokeControl`, `node.WithTransport`, `MeshHTTPClient`, `HeaderRoutes`, `RateLimit`, `WatchService`, `DialInstance`, `CallerFromContext` |
 
 ## Offline Identity Provisioning & Standalone Module Builds
 

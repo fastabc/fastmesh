@@ -6,11 +6,13 @@
 
 | 顺序 | 示例 | 运行形态 | 核心 API 与验证目标 |
 | :---: | --- | --- | --- |
-| 1 | [quickstart](quickstart/README.zh.md) | 单进程零配置（`go run`） | `devmesh.Start`、`controller.Apply`（`PrincipalGroup` + L7 前缀）、`ServeHTTP`、`HTTPClient`、403 路径拒绝与 `ExplainAccess` 诊断 |
+| 1 | [quickstart](quickstart/README.zh.md) | 单进程零配置（`go run`） | `devmesh.Start`、`controller.Apply`（`PrincipalGroup` + L7 前缀）、`ServeHTTP`、`CallerFromContext`、`MeshHTTPClient`（`*.mesh`）、403 路径拒绝与 `ExplainAccess` 诊断 |
 | 2 | [app-config](app-config/README.zh.md) | 4 独立进程与目录 | `store/file`、`controller.Apply`、`node.Open`、ETag 304 配置热分发、坏配置回退与离线韧性 |
-| 3 | [microservices](microservices/README.zh.md) | 3 独立进程与目录 | 同一拓扑同时治理 HTTP（`/pay` 前缀）与 gRPC（`Health/Check` 放行、`Watch` 拒绝）、`ServeHTTP`、`ServeGRPC`、`HTTPClient(WithHTTPVersion)`、`GRPCDialOptions`、`WaitService` |
-| 4 | [managed-enrollment](managed-enrollment/README.zh.md) | HTTPS 入网 + mTLS Mesh | `spiffe.X509Issuer`、`controller.WithEnrollment`、`EnrollmentHandler`、`CreateEnrollmentToken`、`node.Enroll`（CSR 签发与离线重载）、`node.RenewEnrollment`、`RevokeNode` 实时断开与排空 |
+| 3 | [microservices](microservices/README.zh.md) | 3 独立进程与目录 | 同一拓扑同时治理 HTTP（`/pay` 前缀）与 gRPC（`Health/Check` 放行、`Watch` 拒绝）、`ServeHTTP`、`ServeGRPC`、`HTTPClient(WithHTTPVersion)`、`GRPCDialOptions`（原生 `fastmesh:///` Resolver）、`WaitService` |
+| 4 | [managed-enrollment](managed-enrollment/README.zh.md) | HTTPS 入网 + mTLS Mesh | `spiffe.X509Issuer`、`controller.WithEnrollment`、`EnrollmentHandler`、`CreateEnrollmentToken`、`node.OpenEnrolled` + `WithAutoRenew`、`node.Enroll`（CSR 签发与离线重载）、`node.RenewEnrollment`、`RevokeNode` 实时断开与排空 |
 | 5 | [observability](observability/README.zh.md) | 宿主 Observer 适配器 + `devmesh` 实流演示 | `node.Observer`、`controller.Observer`、`node.WithObserver`、`controller.Config.Observer`、`node.Status`、`Inspect` |
+| 6 | [tcp-bridge](tcp-bridge/README.zh.md) | 单进程本地 TCP 桥接（`go run`） | `Node.ForwardInbound`、`Node.ForwardOutbound`、`Tunnel` 半关闭（`CloseWrite`）与有界排空，演示存量/非 Go TCP 服务透明接入 |
+| 7 | [extensions](extensions/README.zh.md) | 单进程 Phase 1–3 扩展综合（`go run`） | `controller.WithGRPCRegistrars`、`PeerIDFromContext`、`AuthorizeNode`、`Node.ControlConn` / `InvokeControl`、`node.WithTransport`、`MeshHTTPClient`、`HeaderRoutes`、`RateLimit`、`WatchService`、`DialInstance`、`CallerFromContext` |
 
 ## 离线身份供应与独立模块构建
 

@@ -35,13 +35,15 @@ flowchart TB
 
 ## Runtime flow
 
-1. **Onboarding**: Binds a `NodeID` to the authenticated SPIFFE `WorkloadID`,
-   `Tenant`, and `Cell`—either via pre-provisioned mTLS registration
-   (`RegistrationService.RegisterNode` with `fmreg.*` token, returning `tenant`
-   for fast-fail mismatch checks) or managed HTTPS CSR enrollment (`node.Enroll`
-   / `controller.WithEnrollment` with `fmenroll.*` token), which issues a
-   short-lived SVID and rotates the local P-256 private key on every
-   `node.RenewEnrollment`. Both paths persist an `OnboardingResult` record.
+1. **Onboarding & auto-renew**: Binds a `NodeID` to the authenticated SPIFFE
+   `WorkloadID`, `Tenant`, and `Cell`—either via pre-provisioned mTLS
+   registration (`RegistrationService.RegisterNode` with `fmreg.*` token,
+   returning `tenant` for fast-fail mismatch checks) or managed HTTPS CSR
+   enrollment (`node.Enroll` / `controller.WithEnrollment` with `fmenroll.*`
+   token), which issues a short-lived SVID and rotates the local P-256 private
+   key on every `node.RenewEnrollment`. Applications can call `node.OpenEnrolled`
+   with `node.WithAutoRenew` to enroll/reopen, start, and schedule background
+   renewal in one call. Both paths persist an `OnboardingResult` record.
 2. **Coherent indexing**: The Controller validates `StoreSchema` on startup,
    reads a coherent object `View`, and watches complete revision batches
    (`WatchRevisions` with blocking backpressure on etcd and coalesced batch
@@ -51,19 +53,25 @@ flowchart TB
 3. **Compilation and caching**: `PlanCache` reads `TenantView.DecodedState()`
    and compiles recipient-specific service bindings, inbound permissions
    (`ALLOW` / `AUDIT` / `DENY`, HTTP and `GRPCMatch`), authorized owners,
-   per-service/per-port `TrafficPolicy`, least-privilege federated
-   `TrustBundles`, and live endpoints (with `Cell` and `Labels`) once per
-   `TopologyEpoch`, evicting superseded tenant epochs in O(1). A 1-second
-   quantized clock reuses packed `fastmesh.plan.v1` bodies and DSSE signatures
-   across concurrent streams and `FetchSnapshot` calls.
-4. **Signed discovery**: Discovery (`internal/controller/discovery`, configured
-   via `controller.DiscoveryConfig` / `controller.WithDiscovery`) signs the exact
-   header/topology JSON body and pushes complete `fastmesh.plan.v1` plans over a
-   single full stream (`StreamAggregatedResources`), rejecting unsupported plan
-   types with `codes.Unimplemented`. Heartbeats skip resending versions the Node
-   has explicitly NACKed while still reauthorizing the session via `SessionAuth`
+   per-service/per-port `TrafficPolicy` (timeouts, idempotent retries, outlier
+   detection, cell affinity, canary weights, `HeaderRoutes`, and `RateLimit`),
+   least-privilege federated `TrustBundles`, and live endpoints (with `Cell` and
+   `Labels`) once per `TopologyEpoch`, evicting superseded tenant epochs in
+   O(1). A 1-second quantized clock reuses packed `fastmesh.plan.v1` bodies and
+   DSSE signatures across concurrent streams and `FetchSnapshot` calls.
+4. **Signed discovery & control-plane extension channel**: Discovery
+   (`internal/controller/discovery`, configured via `controller.DiscoveryConfig`
+   / `controller.WithDiscovery`) signs the exact header/topology JSON body and
+   pushes complete `fastmesh.plan.v1` plans over a single full stream
+   (`StreamAggregatedResources`), rejecting unsupported plan types with
+   `codes.Unimplemented`. Heartbeats skip resending versions the Node has
+   explicitly NACKed while still reauthorizing the session via `SessionAuth`
    (with authoritative store fallback on stale cached-node rejection) so
-   revocations disconnect promptly.
+   revocations disconnect promptly. Host applications may also register custom
+   gRPC services on the Controller via `controller.WithGRPCRegistrars` (using
+   `controller.PeerIDFromContext` and `(*Controller).AuthorizeNode`) and call
+   them from Nodes over the read-only, lifecycle-managed `Node.ControlConn`,
+   `Node.InvokeControl`, and `Node.NewControlStream` channel.
 5. **Verification and atomic publish**: The Node validates `layout.json` in its
    dedicated `StateDir` (`internal/node/state`), verifies raw signed bytes before
    decoding (`internal/plansign`), checks recipient, expiry and revision,
@@ -72,15 +80,17 @@ flowchart TB
    publishes a single atomic `executionState` with pre-indexed inbound rules and
    O(1) outbound endpoint lookups. One Node-owned `spiffe.X509Source` serves
    both control and data planes.
-6. **Direct data plane**: TCP, HTTP and gRPC connections authenticate peers
-   directly (including federated trust domains). Inbound listeners back off on
-   transient `Accept` errors (such as `EMFILE`) instead of closing permanently,
-   and enforce `ALLOW` / `AUDIT` (`node.AuditObserver`) / `DENY` rules (fail-closed
-   L7-DENY on raw TCP). Outbound dialing applies `TrafficPolicy` timeouts,
-   idempotent retries, cell-affine and canary-weighted P2C selection, and
-   parameterized outlier detection / circuit breakers (`internal/node/breaker`),
-   falling back to draining endpoints whenever no attemptable non-terminating
-   endpoint remains.
+6. **Direct data plane, local TCP bridge & pluggable underlay**: TCP, HTTP
+   (including `MeshHTTPClient` / `MeshRoundTripper` `*.mesh` hostname routing),
+   and gRPC (including the native `fastmesh:///` resolver and unary/streaming
+   governance interceptors) run over a pluggable `node.Transport`
+   (`node.WithTransport`, defaulting to standard-library TCP) while always
+   enforcing SPIFFE mTLS, owner verification, circuit breaking, and connection
+   gating. Servers read verified caller metadata via `node.CallerFromContext`,
+   consumers inspect or target local endpoints via `Endpoints` / `WatchService`
+   / `DialInstance`, and legacy or non-Go TCP daemons bridge transparently via
+   `ForwardInbound` and `ForwardOutbound` with `CloseWrite` half-close and
+   bounded draining.
 
 ## Package ownership
 

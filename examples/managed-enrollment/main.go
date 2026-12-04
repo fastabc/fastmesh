@@ -162,15 +162,22 @@ func run(ctx context.Context) error {
 	echoStateDir := filepath.Join(workDir, "echo-state")
 	workerStateDir := filepath.Join(workDir, "worker-state")
 
-	echoCfg, err := node.Enroll(ctx, node.EnrollmentOptions{
+	// Start the echo provider in a single call using node.OpenEnrolled with
+	// automatic background SVID renewal enabled via node.WithAutoRenew.
+	echoNode, err := node.OpenEnrolled(ctx, node.EnrollmentOptions{
 		URL:         enrollURL,
 		Token:       echoToken.Raw,
 		StateDir:    echoStateDir,
 		ServerRoots: serverRoots,
-	})
+	},
+		node.WithTimeouts(2*time.Second, 2*time.Second, time.Second),
+		node.WithAutoRenew(node.AutoRenewConfig{}),
+	)
 	if err != nil {
-		return fmt.Errorf("enroll echo: %w", err)
+		return fmt.Errorf("open enrolled echo: %w", err)
 	}
+	defer echoNode.Close()
+
 	workerCfg, err := node.Enroll(ctx, node.EnrollmentOptions{
 		URL:         enrollURL,
 		Token:       workerToken.Raw,
@@ -201,19 +208,7 @@ func run(ctx context.Context) error {
 	}
 	fmt.Printf("reloaded-offline workload=%s\n", reloadedSVID.ID)
 
-	// 7. Start both nodes and establish a live mTLS TCP connection.
-	echoCfg.ConnectTimeout = 2 * time.Second
-	echoCfg.DialTimeout = 2 * time.Second
-	echoCfg.DrainTimeout = time.Second
-	echoNode, err := node.New(echoCfg)
-	if err != nil {
-		return err
-	}
-	defer echoNode.Close()
-	if err := echoNode.Start(ctx); err != nil {
-		return err
-	}
-
+	// 7. Start worker node and establish a live mTLS TCP connection.
 	reloadedCfg.ConnectTimeout = 2 * time.Second
 	reloadedCfg.DialTimeout = 2 * time.Second
 	reloadedCfg.DrainTimeout = time.Second

@@ -94,13 +94,13 @@ Node 在发布执行状态前检查原始签名字节、接收方、有效期和
 
 | 能力 | 当前行为 |
 | --- | --- |
-| 身份与联邦 | SPIFFE X.509-SVID mTLS，支持多信任域联邦（`spiffe.BundleSet`、`FederatedBundles`、`TrustBundle` 最小权限投影） |
-| TCP | 身份认证直连、P2C 端点选择（支持 Cell 亲和与灰度权重）、可参数化异常摘除/熔断、连接超时与熔断感知排空回退 |
-| HTTP | 每请求方法/路径授权（`ALLOW` / `AUDIT` / `DENY`，前缀按路径段匹配）、请求/单次尝试超时与幂等重试 |
-| gRPC | 一等 `GRPCMatch`（`Service`/`Method`/`Methods`）授权（`ALLOW` / `AUDIT` / `DENY`），覆盖 unary 与 streaming RPC，支持超时与幂等重试 |
-| 发现 | 完整签名 `fastmesh.plan.v1` 计划、ACK/NACK（心跳跳过已 NACK 版本）、端点租约、Follower 可读查询（`ListServices`/`ListNodes`/`ListEndpoints`）与重连退避 |
+| 身份、联邦与自动续期 | SPIFFE X.509-SVID mTLS，支持多信任域联邦（`spiffe.BundleSet`、`FederatedBundles`、`TrustBundle` 最小权限投影）以及一站式 `node.OpenEnrolled` + `node.WithAutoRenew` 后台轮换 |
+| TCP 与本地桥接 | 运行于可插拔 `node.Transport`（`WithTransport`）之上，支持 P2C 选点（Cell 亲和与灰度权重）、异常摘除/熔断、连接超时、排空回退，以及面向非 Go 服务的 `ForwardInbound` / `ForwardOutbound` 本地 TCP 桥接 |
+| HTTP | `HTTPClient` 与全网格 `MeshHTTPClient` / `MeshRoundTripper`（`*.mesh` 逻辑域名）、方法/路径授权（`ALLOW` / `AUDIT` / `DENY`）、`CallerFromContext`、`HeaderRoutes` 泳道分流、`RateLimit` 限流、超时与幂等重试 |
+| gRPC | 内置 `fastmesh:///` 原生 Resolver（`round_robin` 多 SubConn 实时同步）、一等 `GRPCMatch` 授权、unary/streaming 治理（超时、重试、`RateLimit`、异常摘除反馈）及控制面扩展通道（`WithGRPCRegistrars` ↔ `ControlConn` / `InvokeControl` / `NewControlStream`） |
+| 发现 | 完整签名 `fastmesh.plan.v1` 计划、ACK/NACK（心跳跳过已 NACK 版本）、端点租约、本地 `Endpoints` / `WatchService` / `DialInstance`、Follower 可读查询（`ListServices`/`ListNodes`/`ListEndpoints`）与重连退避 |
 | 存储 | memory 易失；file 由单个 Controller 独占；共享 etcd 用于 HA（`TransactionLimiter`、背压监听、`StoreSchema` 版本守卫） |
-| 观测 | Status、`AuditObserver` 与 Observer 回调；exporter 由应用提供 |
+| 观测 | Status、`CallerFromContext`、`AuditObserver` 与 Observer 回调；exporter 由应用提供 |
 
 协议采用 `fastmesh.plan.v1`，通过单一全量签名发现流（`StreamAggregatedResources`）
 下发计划，并以 `FetchSnapshot` 作为拉取兜底；不支持的计划类型统一返回 `codes.Unimplemented`。
@@ -130,7 +130,7 @@ Node 在打开独占 `StateDir` 时校验 `layout.json` 标记，遇到无版本
 | **PrincipalGroup（主体组）** | 租户内 | 策略域中的具名 SPIFFE `WorkloadID` 显式集合，可供 `BindPolicy` 和 `AuthorizationPolicy` 引用，在计划编译期展开。 |
 | **BindPolicy（发布策略）** | 租户内 | 授予指定 `Principal`（单个 `WorkloadID` 或 `PrincipalGroup`）发布某 `Service` 端点的权限；随 `DeleteService` 自动级联删除。 |
 | **AuthorizationPolicy（授权策略）** | 租户内 | 对源 `Principal` 消费某 `Service` 的行为执行 `ALLOW` / `AUDIT` / `DENY`（可细化到端口、HTTP 方法/路径或一等 `GRPCMatch` `Service`/`Method`/`Methods`）。默认拒绝，显式 `DENY` 优先于 `ALLOW`，纯观测 `AUDIT` 通过 `node.AuditObserver` 上报，原始 TCP 监听器上的 L7-DENY 采用 fail-closed 拒绝；随 `DeleteService` 自动级联删除。 |
-| **TrafficPolicy（流量策略）** | 租户内 | 正交的服务级/端口级数据面策略，覆盖 `Timeout`（`Connect`/`Request`/`PerTry`）、幂等 `Retry`（`MaxAttempts`、抖动退避、`RetryOn`、`IdempotentOnly` 默认 true）、参数化 `OutlierDetection`、`CellAffinity`（`PreferLocalCell`、`FailoverMinHealthy` P2C）与灰度 `Weights`（`Owner` / `MatchLabels`）。 |
+| **TrafficPolicy（流量策略）** | 租户内 | 正交的服务级/端口级数据面策略，覆盖 `Timeout`（`Connect`/`Request`/`PerTry`）、幂等 `Retry`（`MaxAttempts`、抖动退避、`RetryOn`、`IdempotentOnly` 默认 true）、参数化 `OutlierDetection`、`CellAffinity`（`PreferLocalCell`、`FailoverMinHealthy` P2C）、灰度 `Weights`、`HeaderRoutes`（HTTP 泳道路由）与节点级 `RateLimit`。 |
 | **TrustBundle（联邦信任包）** | 控制面 | 通过 `PutTrustBundle` / `DeleteTrustBundle` 或 `MeshSpec.TrustBundles` 管理的远端 SPIFFE 信任域根证书，按最小权限投影至 `Plan.TrustBundles`，严格按信任域隔离 CA。 |
 | **Endpoint（实例端点）** | 租户内 | 通过 `EndpointRegistry` 管理的独立租约化实例记录（`Owner`、`InstanceID`、`Generation`、`Address`、`Cell`、`Labels`、`Serving`、`Terminating`、`LeaseExpiresAt`）及保留代际墓碑；纯续期不推进 `TopologyEpoch`。 |
 | **Plan（`fastmesh.plan.v1`）** | 单节点 | 按接收方编译的签名 JSON header/topology 投影，包含 `Cell`、最小权限 `TrustBundles`、入站规则、出站合法 Owner、流量策略与存活端点，执行前须经原始 DSSE 字节验签。 |
@@ -216,16 +216,18 @@ Controller 通过声明式 `Apply` 或细粒度 `Put*` / `Delete*` 接口管理 
 
 | 内容 | 入口 |
 | --- | --- |
+| 五域架构与 Phase 1–3 扩展总览 | [架构设计（总览）](docs/architecture.md) · [Cookbook 架构设计](docs/cookbook/zh/architecture.md) |
 | 五域术语与分级词汇表 | [权威词汇表](docs/glossary.md) |
-| 从 v0.3.0 升级（全新部署） | [迁移指南（v0.4.0）](docs/migration-v0.4.0.md) |
-| 示例总览 | [五场景示例矩阵](examples/README.zh.md) |
-| 30 秒快速上手 | [Quickstart](examples/quickstart/README.zh.md) |
+| 从 v0.3.0 升级与新特性按需接入 | [迁移指南（v0.4.0）](docs/migration-v0.4.0.md) |
+| 示例总览 | [七场景示例矩阵](examples/README.zh.md) |
+| 30 秒快速上手（`*.mesh` + `CallerFromContext`） | [Quickstart](examples/quickstart/README.zh.md) |
 | 应用配置分发 | [配置示例](examples/app-config/README.zh.md) |
 | HTTP + gRPC 微服务 | [多协议微服务示例](examples/microservices/README.zh.md) |
-| 托管入网与吊销 | [托管入网示例](examples/managed-enrollment/README.zh.md) |
+| 托管入网、`OpenEnrolled` 与吊销 | [托管入网示例](examples/managed-enrollment/README.zh.md) |
 | 观测回调 | [观测示例](examples/observability/README.zh.md) |
+| 非 Go 服务本地 TCP 桥接 | [TCP 桥接示例](examples/tcp-bridge/README.zh.md) |
+| 控制面扩展通道、`WithTransport` 与流量治理 | [扩展特性综合示例](examples/extensions/README.zh.md) |
 | 配置与生命周期 | [接入指南](docs/cookbook/zh/integration.md) |
-| 模块边界与运行流程 | [架构设计](docs/cookbook/zh/architecture.md) |
 | 身份、授权、恢复 | [安全模型](docs/cookbook/zh/security.md) |
 | 协议与代码生成 | [API](api/README.md) |
 | 测试与 CI | [测试指南](docs/cookbook/zh/testing.md) |
@@ -234,11 +236,7 @@ Controller 通过声明式 `Apply` 或细粒度 `Put*` / `Delete*` 接口管理 
 
 ## 适用边界
 
-FastMesh 需要显式集成 Go SDK。授权支持 HTTP 方法/路径（含按路径段匹配的前缀）与一等 gRPC
-服务/方法匹配（`GRPCMatch`），流量治理支持服务级/端口级超时、幂等重试、异常摘除、Cell 亲和与灰度权重；
-不支持 header/query/body 条件或透明拦截。Controller 高可用使用共享 etcd；
-内存存储易失，文件存储仅允许单个独占持有者。业务配置的校验、持久化和发布确认
-由应用负责。SDK 升级随应用发布；透明跨语言拦截与 header/query/body 路由/策略不属于当前范围。部署验证见[测试指南](docs/cookbook/zh/testing.md)，发布条件见[发布指南](docs/cookbook/zh/release.md)。
+FastMesh 是可嵌入的 Go SDK（针对存量或非 Go TCP 服务提供显式的 `ForwardInbound` / `ForwardOutbound` 本地桥接，而非内核/iptables 透明流量劫持）。授权支持 HTTP 方法/路径（含按路径段匹配的前缀）与一等 gRPC 服务/方法匹配（`GRPCMatch`）；流量治理支持服务级/端口级超时、幂等重试、异常摘除、Cell 亲和、灰度权重、HTTP `HeaderRoutes` 与节点级 `RateLimit`；query/body 授权条件与内核透明拦截不属于当前范围。Controller 高可用使用共享 etcd；内存存储易失，文件存储仅允许单个独占持有者。业务配置的校验、持久化和发布确认由应用负责，宿主可通过 `WithGRPCRegistrars` 与 `Node.ControlConn` 复用控制面 mTLS 会话承载业务 RPC。部署验证见[测试指南](docs/cookbook/zh/testing.md)，发布条件见[发布指南](docs/cookbook/zh/release.md)。
 
 ## 验证
 

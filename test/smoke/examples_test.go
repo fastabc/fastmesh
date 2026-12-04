@@ -254,3 +254,31 @@ func TestSmokeObservability(t *testing.T) {
 		t.Fatalf("expected 0 open streams after close, got %d", closed.Controller.Streams)
 	}
 }
+
+func TestSmokeTCPBridge(t *testing.T) {
+	root := repoRoot(t)
+	env := goEnv(t, root)
+	dir, binary := buildIsolatedExample(t, root, env, "tcp-bridge", ".")
+	output := runCmd(t, dir, env, 30*time.Second, binary)
+	if !strings.Contains(output, "legacy-tcp-ok:SELECT 1") {
+		t.Fatalf("tcp-bridge output missing expected reply:\n%s", output)
+	}
+}
+
+func TestSmokeExtensions(t *testing.T) {
+	root := repoRoot(t)
+	env := goEnv(t, root)
+	dir, binary := buildIsolatedExample(t, root, env, "extensions", ".")
+	output := runCmd(t, dir, env, 30*time.Second, binary)
+	for _, want := range []string{
+		"control-extension: canary_enabled=true caller=spiffe://example.test/workload/gateway",
+		"watch-service: discovered=2",
+		"header-route: status=200 lane=canary caller=/workload/gateway",
+		"dial-instance: instance=",
+		"underlay-transport: listens=2 dials=2",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("extensions output missing %q:\n%s", want, output)
+		}
+	}
+}

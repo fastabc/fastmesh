@@ -100,13 +100,13 @@ policy updates reconcile their owner permissions.
 
 | Capability | Current behavior |
 | --- | --- |
-| Identity | SPIFFE X.509-SVID mTLS with multi-trust-domain federation (`spiffe.BundleSet`, `FederatedBundles`, `TrustBundle` least-privilege projection) |
-| TCP | Authenticated direct connections, P2C endpoint selection (cell affinity & canary weights), parameterized outlier detection / circuit breaking, connect timeouts, and circuit-aware draining fallback |
-| HTTP | Per-request method/path authorization (`ALLOW` / `AUDIT` / `DENY`, segment-aware prefixes), request/per-try timeouts, and idempotent retries |
-| gRPC | First-class `GRPCMatch` (`Service`/`Method`/`Methods`) authorization (`ALLOW` / `AUDIT` / `DENY`) for unary and streaming RPCs, timeouts, and idempotent retries |
-| Discovery | Complete signed `fastmesh.plan.v1` plans, ACK/NACK (heartbeats skip NACKed versions), endpoint leases, follower-safe read-only queries (`ListServices`/`ListNodes`/`ListEndpoints`), and reconnect backoff |
+| Identity & Auto-Renew | SPIFFE X.509-SVID mTLS with multi-trust-domain federation (`spiffe.BundleSet`, `FederatedBundles`, `TrustBundle` least-privilege projection) and one-call `node.OpenEnrolled` + `node.WithAutoRenew` background rotation |
+| TCP & Local Bridge | Authenticated direct connections over pluggable `node.Transport` (`WithTransport`), P2C endpoint selection (cell affinity & canary weights), parameterized outlier detection / circuit breaking, connect timeouts, draining fallback, and `ForwardInbound` / `ForwardOutbound` local TCP bridge for non-Go daemons |
+| HTTP | `HTTPClient` and mesh-wide `MeshHTTPClient` / `MeshRoundTripper` (`*.mesh` hostnames), per-request method/path authorization (`ALLOW` / `AUDIT` / `DENY`, segment-aware prefixes), `CallerFromContext`, `HeaderRoutes` lane routing, `RateLimit`, request/per-try timeouts, and idempotent retries |
+| gRPC | Native `fastmesh:///` resolver with `round_robin` multi-SubConn sync, first-class `GRPCMatch` (`Service`/`Method`/`Methods`) authorization (`ALLOW` / `AUDIT` / `DENY`), unary/streaming governance (timeouts, idempotent retries, `RateLimit`, outlier feedback), and host control-plane extension channel (`WithGRPCRegistrars` ↔ `ControlConn` / `InvokeControl` / `NewControlStream`) |
+| Discovery | Complete signed `fastmesh.plan.v1` plans, ACK/NACK (heartbeats skip NACKed versions), endpoint leases, local `Endpoints` / `WatchService` / `DialInstance`, follower-safe read-only queries (`ListServices`/`ListNodes`/`ListEndpoints`), and reconnect backoff |
 | Storage | Memory for volatile state; exclusively owned file store for one Controller; shared etcd for HA (`TransactionLimiter`, backpressured watches, `StoreSchema` version guard) |
-| Observability | Status, `AuditObserver`, and observer hooks; applications supply exporters |
+| Observability | Status, `CallerFromContext`, `AuditObserver`, and observer hooks; applications supply exporters |
 
 The mesh uses `fastmesh.plan.v1` over a single full signed discovery stream
 (`StreamAggregatedResources`) with `FetchSnapshot` as pull fallback; unsupported
@@ -144,7 +144,7 @@ defaults to 64 MiB of serialized topology; this is not a process memory limit.
 | **PrincipalGroup** | Tenant | Named explicit set of SPIFFE `WorkloadID`s in the Policy domain, referenced by `BindPolicy` or `AuthorizationPolicy` rules and expanded at compile time. |
 | **BindPolicy** | Tenant | Authorizes a specific SPIFFE `Principal` (single `WorkloadID` or `PrincipalGroup`) to publish endpoints for a `Service`. Removed automatically by `DeleteService`. |
 | **AuthorizationPolicy** | Tenant | Authorizes or audits/denies a source `Principal` consuming a `Service` (scoped by port, HTTP method/path, or `GRPCMatch` `Service`/`Method`/`Methods`). Supports `Action` (`ALLOW` / `AUDIT` / `DENY`, default deny, explicit `DENY` > `ALLOW`, pure observation `AUDIT` via `node.AuditObserver`, fail-closed L7-DENY on raw TCP). Removed automatically by `DeleteService`. |
-| **TrafficPolicy** | Tenant | Orthogonal per-service / per-port dataplane policy covering `Timeout` (`Connect`, `Request`, `PerTry`), idempotent `Retry` (`MaxAttempts`, jittered backoff, `RetryOn`, `IdempotentOnly` default true), parameterized `OutlierDetection`, `CellAffinity` (`PreferLocalCell`, `FailoverMinHealthy` P2C), and canary `Weights` (`Owner` / `MatchLabels`). |
+| **TrafficPolicy** | Tenant | Orthogonal per-service / per-port dataplane policy covering `Timeout` (`Connect`, `Request`, `PerTry`), idempotent `Retry` (`MaxAttempts`, jittered backoff, `RetryOn`, `IdempotentOnly` default true), parameterized `OutlierDetection`, `CellAffinity` (`PreferLocalCell`, `FailoverMinHealthy` P2C), canary `Weights`, `HeaderRoutes` (HTTP lane routing), and node-local `RateLimit`. |
 | **TrustBundle** | Control plane | Federated remote SPIFFE trust-domain CA roots managed via `PutTrustBundle` / `DeleteTrustBundle` or `MeshSpec.TrustBundles`, projected with least privilege into `Plan.TrustBundles` with strict per-domain CA isolation. |
 | **Endpoint** | Tenant | Independent lease-backed instance registration (`Owner`, `InstanceID`, `Generation`, `Address`, `Cell`, `Labels`, `Serving`, `Terminating`, `LeaseExpiresAt`) managed via `EndpointRegistry`, with retained generation tombstones. Renewals do not advance `TopologyEpoch`. |
 | **Plan (`fastmesh.plan.v1`)** | Per-Node | Recipient-specific signed JSON header/topology projection containing `Cell`, least-privilege `TrustBundles`, inbound rules, outbound owners, traffic policies, and live endpoints, verified over raw DSSE bytes before execution. |
@@ -238,16 +238,18 @@ using it have stopped. Observer callbacks must return promptly.
 
 | Goal | Guide |
 | --- | --- |
+| Five-domain architecture & Phase 1–3 extensions | [Architecture (overview)](docs/architecture.md) · [Cookbook Architecture](docs/cookbook/en/architecture.md) |
 | Five-domain terminology & graded glossary | [Glossary](docs/glossary.md) |
-| Upgrading from v0.3.0 (clean reset) | [Migration guide (v0.4.0)](docs/migration-v0.4.0.md) |
-| Example overview | [Five-scenario matrix](examples/README.md) |
-| 30-second quickstart | [Quickstart](examples/quickstart/README.md) |
+| Upgrading from v0.3.0 & opt-in feature guide | [Migration guide (v0.4.0)](docs/migration-v0.4.0.md) |
+| Example overview | [Seven-scenario matrix](examples/README.md) |
+| 30-second quickstart (`*.mesh` + `CallerFromContext`) | [Quickstart](examples/quickstart/README.md) |
 | Application configuration | [App configuration](examples/app-config/README.md) |
 | HTTP + gRPC microservices | [Microservices](examples/microservices/README.md) |
-| Managed enrollment & revocation | [Managed enrollment](examples/managed-enrollment/README.md) |
+| Managed enrollment, `OpenEnrolled` & revocation | [Managed enrollment](examples/managed-enrollment/README.md) |
 | Observer hooks | [Observability example](examples/observability/README.md) |
+| Local TCP bridge for non-Go daemons | [TCP Bridge](examples/tcp-bridge/README.md) |
+| Control-plane RPC extension, `WithTransport` & traffic | [Extensions example](examples/extensions/README.md) |
 | SDK configuration and ownership | [Integration](docs/cookbook/en/integration.md) |
-| Runtime and package boundaries | [Architecture](docs/cookbook/en/architecture.md) |
 | Trust, authorization and recovery | [Security](docs/cookbook/en/security.md) |
 | Wire contracts and generation | [API](api/README.md) |
 | Local and CI checks | [Testing](docs/cookbook/en/testing.md) |
@@ -256,16 +258,18 @@ using it have stopped. Observer callbacks must return promptly.
 
 ## Boundaries
 
-FastMesh requires explicit Go SDK integration. It provides HTTP method/path
-predicates (including segment-aware prefixes), first-class gRPC service/method
-matching (`GRPCMatch`), and per-service/per-port traffic policies (timeouts,
-idempotent retries, outlier detection, cell affinity, and canary weights); it
-does not provide header/query/body predicates or transparent interception.
+FastMesh is an embeddable Go SDK (with explicit `ForwardInbound` /
+`ForwardOutbound` local TCP bridging for non-Go daemons, rather than transparent
+kernel/iptables sidecar interception). Authorization covers HTTP method/path
+predicates (including segment-aware prefixes) and first-class gRPC
+service/method matching (`GRPCMatch`); traffic governance covers timeouts,
+idempotent retries, outlier detection, cell affinity, canary weights, HTTP
+`HeaderRoutes`, and node-local `RateLimit`. Query/body authorization predicates
+and transparent kernel interception remain outside the current scope.
 Controller HA uses shared etcd. Memory is volatile; file storage has a single
 exclusive owner. Applications own business configuration validation, persistence
-and rollout acknowledgements. SDK upgrades ship with applications. Transparent
-cross-language interception and header/query/body routing or policy are outside
-the current scope.
+and rollout acknowledgements (and may reuse the Controller's mTLS session for
+custom host gRPC services via `WithGRPCRegistrars` and `Node.ControlConn`).
 Deployment checks are in the [testing guide](docs/cookbook/en/testing.md). Release criteria are in the [release guide](docs/cookbook/en/release.md).
 
 ## Development

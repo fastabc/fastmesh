@@ -207,9 +207,106 @@ n, err := node.Open(ctx, identity,
 - 令牌签发表单：明确区分为 **托管入网令牌（Enrollment Token，`fmenroll.*`）** 与 **预置注册令牌（Registration Token，`fmreg.*`）**。
 - 节点详情字段：将 `AgentVersion` / `Workload` 标签同步为 `NodeVersion` 与 `WorkloadID`。
 
-## 6. 升级与验证步骤
+## 6. v0.4.0 可选新特性按需接入指南（Phase 1–3）
 
-1. **更新依赖并修改调用代码**：参照第 2–3 节更新 Go 导入路径、方法名、结构体字段与诊断码，执行 `go vet ./...` 确认编译零错误。
+以下特性均为**完全向后兼容、按需启用（Opt-in）**的能力扩展，不改变 `fastmesh.plan.v1` / `mesh.plan.v1` 契约或 `layout.json` 格式。宿主应用（如 `fastgate`）和业务服务可根据自身演进节奏选择是否接入，未接入时现有 `node.Open`、`HTTPClient`、`GRPCDialOptions` 与 `Listen`/`Dial` 行为保持不变。
+
+### 6.1 特性选择矩阵
+
+| 阶段 | 特性 | 核心 API | 适用场景 | 接入方式 |
+| --- | --- | --- | --- | --- |
+| Phase 1 | 一站式托管入网与后台自动续期 | `node.OpenEnrolled`、`node.WithAutoRenew`、`node.AutoRenewConfig` | 替代手写 `Enroll` + 定时 `RenewEnrollment` 循环 | 可选替换 `Enroll`+`New`+`Start` |
+| Phase 1 | 全网格 `*.mesh` HTTP 客户端 | `Node.MeshHTTPClient`、`Node.MeshRoundTripper` | 网关/反向代理（如 `httputil.ReverseProxy`）或跨多服务统一 HTTP 调用 | 按需替代逐服务 `HTTPClient(ref)` |
+| Phase 1 | 原生 gRPC Resolver 与流式治理 | `Node.GRPCDialOptions(ref)`（自动启用 `fastmesh:///` 与 `round_robin`） | 多实例 gRPC 负载均衡、流式 RPC 超时/限流/异常摘除 | **自动生效**（使用 `grpc.NewClient("fastmesh:///...", n.GRPCDialOptions(ref)...)` 即可） |
+| Phase 2 | 本地端点视图与精准实例拨号 | `Node.Endpoints`、`Node.WatchService`、`Node.DialInstance` | 一致性哈希、有状态分片路由、本地服务观测 | 按需调用（纯本地已验签计划快照，不访问控制面） |
+| Phase 2 | 调用方身份上下文增强 | `node.CallerFromContext(ctx)`、`node.CallerInfo` | HTTP/gRPC 服务端审计日志、租户/信任域业务判定 | 按需替换或补充 `PeerFromContext` |
+| Phase 2 | HTTP Header 泳道/灰度路由 | `model.TrafficConfig.HeaderRoutes`（`model.HeaderRoute`） | 按 `x-lane` / `x-canary` 等 Header 精准路由至指定 `Owner` 或 `MatchLabels` | 在 `TrafficPolicy` / `ServiceSpec.Traffic` 中按需配置 |
+| Phase 2 | 节点级令牌桶限流 | `model.TrafficConfig.RateLimit`（`model.RateLimitPolicy`）、`node.ErrRateLimited` | 出站 HTTP / gRPC 保护下游防过载 | 在 `TrafficPolicy` / `ServiceSpec.Traffic` 中按需配置 |
+| Phase 3 | 轻量本地 TCP 桥接 | `Node.ForwardInbound`、`Node.ForwardOutbound`、`node.Tunnel` | 将存量或非 Go TCP 服务（Redis/DB/Python 等）透明接入 SPIFFE mTLS | 按需启用，纳入 `Node.Close()` 自动排空 |
+| Phase 3 | 控制面 App 扩展通道 | `controller.WithGRPCRegistrars`、`controller.PeerIDFromContext`、`(*Controller).AuthorizeNode`、`Node.ControlConn` / `InvokeControl` / `NewControlStream` | 宿主控制面（如 `fastgate`）复用 mTLS 会话承载业务配置、Feature Flag 或指令下发 | 按需注册自定义 gRPC 服务，不污染 `fastmesh.plan.v1` |
+| Phase 3 | 可插拔底层传输抽象 | `node.Transport`、`Config.Transport`、`node.WithTransport` | 对接 WireGuard/Overlay、跨 NAT 中继或纯内存 `net.Pipe` 测试 | 按需注入，默认标准库 TCP；上层 mTLS/Owner/熔断 100% 强制执行 |
+
+### 6.2 典型按需接入示例
+
+**1. 托管入网一键启动并自动续期（Phase 1）**
+
+```go
+n, err := node.OpenEnrolled(ctx, node.EnrollmentOptions{
+	URL:         enrollURL,
+	Token:       token, // 重启时可留空，自动从 StateDir 离线重载
+	StateDir:    stateDir,
+	ServerRoots: serverRoots,
+}, node.WithAutoRenew(node.AutoRenewConfig{
+	OnRenew: func(err error) { /* 上报续期指标或日志 */ },
+}))
+```
+
+**2. 全网格 `*.mesh` 统一 HTTP 客户端与调用方上下文（Phase 1 & 2）**
+
+```go
+// 消费方：同一客户端按域名路由到任意已授权服务
+client := n.MeshHTTPClient(node.WithHTTPVersion(node.HTTP1))
+defer client.CloseIdleConnections()
+resp, err := client.Get("http://payments.mesh/pay/order-1") // 或 http://http.payments.mesh/... / http://payments.mesh:8443/...
+
+// 提供方：在 ServeHTTP / ServeGRPC 中读取完整调用方元数据
+if caller, ok := node.CallerFromContext(r.Context()); ok {
+	log.Printf("caller=%s td=%s svc=%s/%s", caller.WorkloadID, caller.TrustDomain, caller.Service.Service, caller.Service.Port)
+}
+```
+
+**3. 精准实例发现、Header 路由与出站限流（Phase 2）**
+
+```go
+// 在 TrafficPolicy 中按需追加 HeaderRoutes 与 RateLimit
+traffic := &model.TrafficConfig{
+	HeaderRoutes: []model.HeaderRoute{{
+		Header:      "X-Lane",
+		Exact:       "canary",
+		MatchLabels: map[string]string{"lane": "canary"},
+	}},
+	RateLimit: &model.RateLimitPolicy{RequestsPerSecond: 100, Burst: 20},
+}
+
+// 本地监听端点变化并按实例 ID 精准拨号（例如一致性哈希）
+eps := n.Endpoints(ref)
+conn, err := n.DialInstance(ctx, ref, eps[0].InstanceID)
+```
+
+**4. 非 Go TCP 服务本地桥接（Phase 3）**
+
+```go
+// 提供方：将本机 127.0.0.1:5432 通过 SPIFFE mTLS 暴露为 Mesh 服务
+inTunnel, err := serverNode.ForwardInbound(ctx, ref, "127.0.0.1:5432")
+defer inTunnel.Close()
+
+// 消费方：监听本机回环地址并经 SPIFFE mTLS 转发至远端 Mesh 服务
+outTunnel, err := clientNode.ForwardOutbound(ctx, "127.0.0.1:15432", ref)
+defer outTunnel.Close()
+```
+
+**5. 控制面宿主自定义 gRPC 扩展与可插拔传输（Phase 3）**
+
+```go
+// 控制面侧：挂载自定义 gRPC 服务并复用 FastMesh 节点会话校验
+ctrl, err := controller.New(cfg, controller.WithGRPCRegistrars(func(gs *grpc.Server) {
+	myconfigpb.RegisterAppConfigServer(gs, mySvc)
+}))
+// 在 mySvc handler 内：
+peerID, err := controller.PeerIDFromContext(ctx)
+nodeRec, err := ctrl.AuthorizeNode(ctx, req.GetNodeId())
+
+// 节点侧：复用既有 SPIFFE mTLS 会话与多 Controller 故障切换（不暴露底层 Close）
+appCfgClient := myconfigpb.NewAppConfigClient(n.ControlConn())
+// 或直接调用 n.InvokeControl(ctx, "/pkg.AppConfig/GetFlag", req, &resp)
+
+// 可插拔底层传输（如 WireGuard / Overlay / 跨 NAT 中继）
+n, err := node.Open(ctx, identity, node.WithController(addr, ctrlID), node.WithTransport(myOverlayTransport))
+```
+
+## 7. 升级与验证步骤
+
+1. **更新依赖并修改调用代码**：参照第 2–3 节更新 Go 导入路径、方法名、结构体字段与诊断码（并按第 6 节按需接入新特性），执行 `go vet ./...` 确认编译零错误。
 2. **停止全部 `v0.3.0` 进程并强制清空状态**：
    - 停止所有 `v0.3.0` 节点与控制面。
    - **强制清空控制面存储**（导出声明式 `MeshSpec` 以便重建），确保升级后的 `v0.4.0` 控制面在空存储上初始化 `StoreSchema`。
@@ -219,6 +316,6 @@ n, err := node.Open(ctx, identity,
 
 ```bash
 export GOPROXY=direct
-go vet ./...
-go test -race ./...
+GOWORK=off go vet ./...
+GOWORK=off go test -race ./...
 ```
