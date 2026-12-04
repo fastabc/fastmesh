@@ -37,7 +37,7 @@ func (r *Runtime) Listen(ctx context.Context, ref model.ServiceRef, address stri
 		}
 		return nil
 	})
-	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	lis, err := r.underlay().Listen(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}

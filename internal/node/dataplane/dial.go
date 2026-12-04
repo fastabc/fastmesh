@@ -126,7 +126,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 			}
 			remaining--
 			dialCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
-			conn, err := (&tls.Dialer{NetDialer: &net.Dialer{}, Config: cfg}).DialContext(dialCtx, "tcp", endpoint.Address.String())
+			conn, err := r.dialMTLS(dialCtx, endpoint.Address.String(), cfg)
 			cancel()
 			if err != nil {
 				if canceled := ctx.Err(); canceled != nil {
@@ -236,7 +236,7 @@ func (r *Runtime) DialEndpoint(ctx context.Context, ref model.ServiceRef, addr n
 	native := r.x509Source
 	tlsCfg := tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(endpoint.Owner))
 	dialCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
-	conn, err := (&tls.Dialer{NetDialer: &net.Dialer{}, Config: tlsCfg}).DialContext(dialCtx, "tcp", endpoint.Address.String())
+	conn, err := r.dialMTLS(dialCtx, endpoint.Address.String(), tlsCfg)
 	cancel()
 	if err != nil {
 		if canceled := ctx.Err(); canceled != nil {
@@ -265,4 +265,17 @@ func (r *Runtime) DialEndpoint(ctx context.Context, ref model.ServiceRef, addr n
 		return nil, err
 	}
 	return tracked, nil
+}
+
+func (r *Runtime) dialMTLS(ctx context.Context, addr string, tlsCfg *tls.Config) (net.Conn, error) {
+	raw, err := r.underlay().DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	tlsConn := tls.Client(raw, tlsCfg)
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return tlsConn, nil
 }

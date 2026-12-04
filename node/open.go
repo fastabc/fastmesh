@@ -99,6 +99,16 @@ func WithTimeouts(connect, dial, drain time.Duration) Option {
 	}
 }
 
+// WithTransport overrides the underlay network dialer/listener used by the
+// data plane beneath FastMesh's mandatory SPIFFE mTLS, owner verification,
+// circuit breaking, and connection admission.
+func WithTransport(t Transport) Option {
+	return func(c *Config) error {
+		c.Transport = t
+		return nil
+	}
+}
+
 // Open constructs and starts a Node using convention-over-configuration:
 // TrustDomain is derived from identity if omitted, Tenant defaults to "default",
 // and registration token files are read automatically. Call Close when finished.

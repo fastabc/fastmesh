@@ -35,6 +35,9 @@ type Config struct {
 	// DialTimeout bounds the whole Dial; ConnectTimeout bounds one attempt.
 	DialTimeout time.Duration
 	Observer    Observer
+	// Transport optionally overrides the underlay data-plane dialer/listener
+	// beneath FastMesh's mandatory SPIFFE mTLS handshake and authorization.
+	Transport Transport
 	// AutoRenew optionally manages background enrollment SVID renewal using
 	// RenewEnrollment while the Node is running.
 	AutoRenew *AutoRenewConfig
@@ -63,6 +66,7 @@ type Node struct {
 	lastApplyFailure  string
 	conns             []*grpc.ClientConn
 	bindings          map[ServiceRef]*Listener
+	tunnels           map[*Tunnel]struct{}
 	closeOnce         sync.Once
 	closeErr          error
 }
@@ -117,6 +121,9 @@ func New(cfg Config, options ...Option) (*Node, error) {
 	if cfg.Observer != nil {
 		r.SetObserver(cfg.Observer)
 	}
+	if cfg.Transport != nil {
+		r.SetTransport(cfg.Transport)
+	}
 	n := &Node{
 		cfg:        cfg,
 		x509Source: x509Src,
@@ -126,6 +133,7 @@ func New(cfg Config, options ...Option) (*Node, error) {
 		runDone:    make(chan struct{}),
 		renewDone:  make(chan struct{}),
 		bindings:   map[ServiceRef]*Listener{},
+		tunnels:    map[*Tunnel]struct{}{},
 	}
 	return n, nil
 }
@@ -133,3 +141,8 @@ func New(cfg Config, options ...Option) (*Node, error) {
 type Option func(*Config) error
 
 type ServiceRef = model.ServiceRef
+
+// Transport abstracts underlay network dialing and listening beneath
+// FastMesh's mandatory SPIFFE mTLS handshake, owner identity verification,
+// circuit breaking, and connection admission.
+type Transport = dataplane.Transport

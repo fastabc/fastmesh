@@ -14,6 +14,7 @@ import (
 type Runtime struct {
 	recipient    model.NodeIdentity
 	observer     atomic.Pointer[Observer]
+	transport    atomic.Pointer[Transport]
 	observedHash string
 	x509Source   *spiffe.X509Source
 	timeout      time.Duration
@@ -94,6 +95,23 @@ func (r *Runtime) Observer() Observer {
 		return *p
 	}
 	return nil
+}
+
+// SetTransport configures the underlay Transport used for data-plane dialing
+// and listening. Passing nil restores the default standard-library TCP transport.
+func (r *Runtime) SetTransport(t Transport) {
+	if t == nil {
+		r.transport.Store(nil)
+		return
+	}
+	r.transport.Store(&t)
+}
+
+func (r *Runtime) underlay() Transport {
+	if p := r.transport.Load(); p != nil && *p != nil {
+		return *p
+	}
+	return stdTransport{}
 }
 
 func (r *Runtime) ActiveConnections() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.active) }

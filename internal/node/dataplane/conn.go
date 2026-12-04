@@ -95,6 +95,15 @@ func (c *Conn) SetDeadline(t time.Time) error      { return c.conn.SetDeadline(t
 func (c *Conn) SetReadDeadline(t time.Time) error  { return c.conn.SetReadDeadline(t) }
 func (c *Conn) SetWriteDeadline(t time.Time) error { return c.conn.SetWriteDeadline(t) }
 
+// CloseWrite shuts down the write side of the underlying connection (for
+// example sending TLS close_notify) when supported.
+func (c *Conn) CloseWrite() error {
+	if cw, ok := c.conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return c.conn.Close()
+}
+
 // TLSState returns a TLS snapshot without exposing the mutable socket.
 func (c *Conn) TLSState() tls.ConnectionState {
 	if conn, ok := c.conn.(*tls.Conn); ok {

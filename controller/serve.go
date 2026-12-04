@@ -17,7 +17,10 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/registration"
+	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
 	"github.com/fastabc/fastmesh/internal/controller/storeschema"
+	"github.com/fastabc/fastmesh/model"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -27,6 +30,20 @@ const gracefulStopTimeout = 5 * time.Second
 // ErrStoreSchema is returned when Serve or Run encounters an unversioned or
 // incompatible control-plane store.
 var ErrStoreSchema = storeschema.ErrStoreSchema
+
+// PeerIDFromContext extracts the authenticated peer SPIFFE ID from an incoming
+// controller gRPC context. Custom services registered via WithGRPCRegistrars
+// can use this to identify calling nodes over the shared mTLS session.
+func PeerIDFromContext(ctx context.Context) (spiffeid.ID, error) {
+	id, _, err := sessionauth.PeerSVID(ctx)
+	return id, err
+}
+
+// AuthorizeNode verifies that the incoming mTLS peer owns the active,
+// non-disabled nodeID enrolled in this controller's cell.
+func (c *Controller) AuthorizeNode(ctx context.Context, nodeID string) (model.Node, error) {
+	return c.sessionauth.AuthorizeReadSession(ctx, nodeID, "")
+}
 
 // RegisterServices registers Discovery, RegistrationService and EndpointRegistry on one gRPC server.
 func (c *Controller) RegisterServices(gs *grpc.Server) {

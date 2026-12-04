@@ -113,6 +113,12 @@ func (n *Node) Close() error {
 			<-n.renewDone
 		}
 		n.mu.Lock()
+		tunnels := make([]*Tunnel, 0, len(n.tunnels))
+		for t := range n.tunnels {
+			if t != nil {
+				tunnels = append(tunnels, t)
+			}
+		}
 		bindings := make([]*Listener, 0, len(n.bindings))
 		for _, b := range n.bindings {
 			if b != nil {
@@ -122,6 +128,9 @@ func (n *Node) Close() error {
 		n.mu.Unlock()
 		ctx, stop := context.WithTimeout(context.Background(), n.cfg.DrainTimeout)
 		defer stop()
+		for _, t := range tunnels {
+			_ = t.close(ctx)
+		}
 		for _, b := range bindings {
 			_ = b.close(ctx)
 		}

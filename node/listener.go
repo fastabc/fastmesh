@@ -180,7 +180,11 @@ func (b *Listener) advertiseAddress() string {
 	}
 	a := netip.MustParseAddrPort(b.node.cfg.AdvertiseAddress)
 	if a.Port() == 0 {
-		a = netip.AddrPortFrom(a.Addr(), uint16(b.Addr().(*net.TCPAddr).Port))
+		if tcpAddr, ok := b.Addr().(*net.TCPAddr); ok {
+			a = netip.AddrPortFrom(a.Addr(), uint16(tcpAddr.Port))
+		} else if ap, err := netip.ParseAddrPort(b.Addr().String()); err == nil {
+			a = netip.AddrPortFrom(a.Addr(), ap.Port())
+		}
 	}
 	return a.String()
 }
