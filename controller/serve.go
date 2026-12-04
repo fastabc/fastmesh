@@ -11,11 +11,16 @@ import (
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/backoff"
+	"github.com/fastabc/fastmesh/internal/controller/storeschema"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
 
 const gracefulStopTimeout = 5 * time.Second
+
+// ErrStoreSchema is returned when Serve or Run encounters an unversioned or
+// incompatible control-plane store.
+var ErrStoreSchema = storeschema.ErrStoreSchema
 
 // Serve runs a standalone controller until cancellation. Embedded products use
 // RegisterServices to attach its RPC services to their own server.
@@ -33,6 +38,9 @@ func (c *Controller) Serve(ctx context.Context, listener net.Listener) error {
 		c.cfg.ControllerAddrs = []string{addr}
 	}
 	c.addressesMu.Unlock()
+	if err := storeschema.Ensure(ctx, c.cfg.Objects, c.viewer); err != nil {
+		return err
+	}
 	opts := []grpc.ServerOption{grpc.MaxConcurrentStreams(128)}
 	if !c.cfg.DevInsecure {
 		cfg, err := spiffe.ServerTLSConfig(ctx, c.cfg.Identity, c.cfg.TrustDomain, false)
@@ -99,6 +107,9 @@ func (c *Controller) controllerAddresses() []string {
 // Run owns expiry reconciliation and, unless injected, lease renewal. Each
 // write still checks the current fence, including after a leader handoff.
 func (c *Controller) Run(ctx context.Context) error {
+	if err := storeschema.Ensure(ctx, c.cfg.Objects, c.viewer); err != nil {
+		return err
+	}
 	indexCtx, stopIndex := context.WithCancel(ctx)
 	indexDone := make(chan error, 1)
 	go func() { indexDone <- c.index.Run(indexCtx) }()

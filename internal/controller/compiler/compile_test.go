@@ -494,7 +494,7 @@ func TestPlanTopologyHashGolden(t *testing.T) {
 	}
 
 	got := compiler.ComputeTopologyHash(p)
-	const want = "sha256:f686acf55f48fe62a3cb2852af5a4f9e7091cacc8fd25519baae6704da2fbd72"
+	const want = "sha256:8d870c9dca8eb7ae73cf2e1d025b0f6242c95bd9b940372321dbffb3a2dd59d1"
 	if got != want {
 		t.Fatalf("topology hash = %q, want %q", got, want)
 	}

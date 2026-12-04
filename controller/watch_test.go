@@ -19,6 +19,7 @@ import (
 	"github.com/fastabc/fastmesh/controller/discovery"
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/storeschema"
 	"github.com/fastabc/fastmesh/internal/protocol/planwire"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
@@ -91,6 +92,9 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	signer, identity, _ := lifecycleIdentities(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if err := storeschema.Ensure(ctx, backing, backing); err != nil {
+		t.Fatal(err)
+	}
 
 	owner := spiffeid.RequireFromString(identity.svid.ID.String())
 	node := model.Node{ID: "node", Tenant: "acme", WorkloadID: owner, Intent: "active", ManagedLabels: map[string]string{model.CellLabel: "east"}, Status: model.NodeStatus{ReportedCapabilities: []string{model.PlanCapability}}}

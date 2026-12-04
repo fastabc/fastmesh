@@ -241,11 +241,6 @@ func (s *Store) loadPersistedState() (persistedState, error) {
 	data, err := os.ReadFile(filepath.Join(s.dir, stateFile))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			if _, statErr := os.Stat(filepath.Join(s.dir, legacySnapshotFile)); statErr == nil {
-				return persistedState{}, fmt.Errorf("%w: legacy %s found; clean reset required", ErrUnsupportedStateFormat, legacySnapshotFile)
-			} else if !errors.Is(statErr, os.ErrNotExist) {
-				return persistedState{}, statErr
-			}
 			return persistedState{}, ErrNotFound
 		}
 		return persistedState{}, err

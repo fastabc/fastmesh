@@ -2,6 +2,7 @@ package planwire
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestPlanRoundTripAndEnvelopeBinding(t *testing.T) {
 			case "version":
 				changed.Version += "wrong"
 			case "type":
-				changed.Resource.TypeUrl = "fastmesh.plan.v2"
+				changed.Resource.TypeUrl = "fastmesh.plan.v3"
 			}
 			if _, err := DecodePlan(changed); err == nil {
 				t.Fatal("accepted mismatched envelope")
@@ -67,8 +68,15 @@ func TestPlanRejectsUnversionedBody(t *testing.T) {
 			t.Fatalf("accepted body: %s", raw)
 		}
 	}
-	if model.PlanTypeURL != "fastmesh.plan.v1" || model.PlanCapability != "mesh.plan.v1" {
+	if model.PlanTypeURL != "fastmesh.plan.v2" || model.PlanCapability != "mesh.plan.v2" {
 		t.Fatal("unexpected protocol identity")
+	}
+}
+
+func TestDecodePlanBodyRejectsV03Header(t *testing.T) {
+	body := []byte(`{"header":{"tenant":"default","node_id":"node-1","workload":"spiffe://test/payments","input_revision":1,"not_after":"2030-01-01T00:00:00Z","topology_hash":"sha256:abc"},"topology":{"inbound":[],"outbound":[]}}`)
+	if _, err := DecodePlanBody(body); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("DecodePlanBody(v0.3 header) err = %v, want %v", err, model.ErrInvalid)
 	}
 }
 

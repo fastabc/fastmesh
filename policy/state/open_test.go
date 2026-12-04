@@ -3,10 +3,13 @@ package state
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,4 +95,102 @@ func TestOpenRecoversAfterOwnerProcessDies(t *testing.T) {
 		t.Fatalf("lock survived process death: %v", err)
 	}
 	_ = s.Close()
+}
+
+func TestOpenWritesLayoutOnEmptyDir(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dir  func(t *testing.T) string
+	}{
+		{name: "existing-empty-dir", dir: func(t *testing.T) string { return t.TempDir() }},
+		{name: "new-subdir", dir: func(t *testing.T) string { return filepath.Join(t.TempDir(), "nested") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tc.dir(t)
+			s, err := Open(dir)
+			if err != nil {
+				t.Fatalf("first Open: %v", err)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, layoutFile))
+			if err != nil {
+				t.Fatalf("read %s: %v", layoutFile, err)
+			}
+			var m layoutMarker
+			if err := json.Unmarshal(raw, &m); err != nil || m.Layout != layoutVersion {
+				t.Fatalf("layout = %q (err=%v), want layout %d", raw, err, layoutVersion)
+			}
+			assertMode(t, filepath.Join(dir, layoutFile), 0o600)
+			if err := s.SaveNodeID("node-1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := Open(dir)
+			if err != nil {
+				t.Fatalf("second Open: %v", err)
+			}
+			defer reopened.Close()
+			if got, err := reopened.LoadNodeID(); err != nil || got != "node-1" {
+				t.Fatalf("LoadNodeID after reopen = (%q, %v), want node-1", got, err)
+			}
+		})
+	}
+}
+
+func TestOpenRejectsUnversionedStateDir(t *testing.T) {
+	t.Run("missing-layout-marker", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			file    string
+			content string
+		}{
+			{name: "node-id-only", file: nodeIDFile, content: "node-old\n"},
+			{name: "state-json-only", file: stateFile, content: `{"version":2}`},
+			{name: "other-existing-file", file: "unversioned.dat", content: "legacy"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				existing := filepath.Join(dir, tc.file)
+				if err := os.WriteFile(existing, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				s, err := Open(dir)
+				if !errors.Is(err, ErrUnsupportedStateFormat) || !strings.Contains(err.Error(), "clean reset required") {
+					if s != nil {
+						_ = s.Close()
+					}
+					t.Fatalf("Open(%s) = %v, want ErrUnsupportedStateFormat with clean reset required", tc.name, err)
+				}
+				// Existing files must be preserved and the lock must be released on failure.
+				if got, readErr := os.ReadFile(existing); readErr != nil || string(got) != tc.content {
+					t.Fatalf("existing file mutated or removed: %q (%v)", got, readErr)
+				}
+				if s2, err2 := Open(dir); !errors.Is(err2, ErrUnsupportedStateFormat) {
+					if s2 != nil {
+						_ = s2.Close()
+					}
+					t.Fatalf("second Open(%s) = %v, want ErrUnsupportedStateFormat (not ErrLocked)", tc.name, err2)
+				}
+			})
+		}
+	})
+
+	t.Run("unsupported-or-corrupt-layout-marker", func(t *testing.T) {
+		for _, payload := range []string{`{"layout":2}`, `{"layout":0}`, `{}`, `not-json`, ``} {
+			t.Run("payload="+payload, func(t *testing.T) {
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, layoutFile), []byte(payload), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				s, err := Open(dir)
+				if !errors.Is(err, ErrUnsupportedStateFormat) || !strings.Contains(err.Error(), "clean reset required") {
+					if s != nil {
+						_ = s.Close()
+					}
+					t.Fatalf("Open(%q) = %v, want ErrUnsupportedStateFormat with clean reset required", payload, err)
+				}
+			})
+		}
+	})
 }

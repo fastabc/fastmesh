@@ -191,7 +191,7 @@ func TestWaitBlocksUntilCommitFinishes(t *testing.T) {
 // 3. committed with intact payload
 // 4. committed or last-good with missing referenced payload
 // 5. historical signer verifiable but expired (preserves restoreNotAfter)
-// 6. legacy last-good.json.gz or unknown version -> ErrUnsupportedStateFormat
+// 6. unversioned state dir or unknown state version -> ErrUnsupportedStateFormat
 func TestRestoreSixStateMatrix(t *testing.T) {
 	t.Run("1-empty-dir", func(t *testing.T) {
 		p := NewPipeline(fixture.OpenState(t, t.TempDir()), nil, nil)
@@ -323,20 +323,35 @@ func TestRestoreSixStateMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("6-legacy-format-returns-ErrUnsupportedStateFormat", func(t *testing.T) {
-		dir := t.TempDir()
-		legacyFile := filepath.Join(dir, "last-good.json.gz")
-		if err := os.WriteFile(legacyFile, []byte("legacy"), 0o600); err != nil {
+	t.Run("6-unsupported-format-returns-ErrUnsupportedStateFormat", func(t *testing.T) {
+		unversionedDir := t.TempDir()
+		existingFile := filepath.Join(unversionedDir, "node-id")
+		if err := os.WriteFile(existingFile, []byte("node-old\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if st, err := state.Open(unversionedDir); !errors.Is(err, state.ErrUnsupportedStateFormat) {
+			if st != nil {
+				_ = st.Close()
+			}
+			t.Fatalf("state.Open(unversioned) = %v, want ErrUnsupportedStateFormat", err)
+		}
+		if _, statErr := os.Stat(existingFile); statErr != nil {
+			t.Fatalf("existing file was removed: %v", statErr)
+		}
+
+		dir := t.TempDir()
 		st := fixture.OpenState(t, dir)
+		statePath := filepath.Join(dir, "state.json")
+		if err := os.WriteFile(statePath, []byte(`{"version":99}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		p := NewPipeline(st, nil, nil)
 		got, err := p.Restore(context.Background())
 		if !errors.Is(err, state.ErrUnsupportedStateFormat) || got != nil || p.Current() != nil {
-			t.Fatalf("Restore(legacy) = (%+v, %v), want ErrUnsupportedStateFormat", got, err)
+			t.Fatalf("Restore(unknown version) = (%+v, %v), want ErrUnsupportedStateFormat", got, err)
 		}
-		if _, statErr := os.Stat(legacyFile); statErr != nil {
-			t.Fatalf("legacy file was removed: %v", statErr)
+		if _, statErr := os.Stat(statePath); statErr != nil {
+			t.Fatalf("state file was removed: %v", statErr)
 		}
 	})
 }

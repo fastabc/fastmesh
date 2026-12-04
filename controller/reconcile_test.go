@@ -14,6 +14,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/index"
+	"github.com/fastabc/fastmesh/internal/controller/storeschema"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -80,6 +81,9 @@ func TestReconciliationBackoffKeepsRenewingControllerLease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
+	if err := storeschema.Ensure(ctx, backing, backing); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.elector.TryAcquire(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +144,9 @@ func TestRunSurvivesTransientReconciliationErrors(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 
+			if err := storeschema.Ensure(ctx, backing, backing); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := backing.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: "acme", Kind: model.ServiceKind, Name: "payments"}, Data: []byte(`{"spec":{"tenant":"acme","name":"payments","ports":[{"name":"api","number":8080,"protocol":"tcp"}]}}`)}); err != nil {
 				t.Fatal(err)
 			}

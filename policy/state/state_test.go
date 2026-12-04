@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -199,41 +198,12 @@ func TestLoadNodeIDMissingReturnsNotFound(t *testing.T) {
 	}
 }
 
-func TestLegacyLastGoodFileReturnsUnsupportedStateFormat(t *testing.T) {
-	dir := t.TempDir()
-	var compressed bytes.Buffer
-	gz := gzip.NewWriter(&compressed)
-	if err := json.NewEncoder(gz).Encode(sampleEnvelope("sha256:legacy")); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	legacyPath := filepath.Join(dir, legacySnapshotFile)
-	if err := os.WriteFile(legacyPath, compressed.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s := openState(t, dir)
-	if _, err := s.LoadLastGood(); !errors.Is(err, ErrUnsupportedStateFormat) {
-		t.Fatalf("LoadLastGood on legacy file = %v, want ErrUnsupportedStateFormat", err)
-	}
-	if _, err := s.LoadApplyJournal(); !errors.Is(err, ErrUnsupportedStateFormat) {
-		t.Fatalf("LoadApplyJournal on legacy file = %v, want ErrUnsupportedStateFormat", err)
-	}
-	if _, err := s.InputRevision(); !errors.Is(err, ErrUnsupportedStateFormat) {
-		t.Fatalf("InputRevision on legacy file = %v, want ErrUnsupportedStateFormat", err)
-	}
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Fatalf("legacy file must be preserved on disk: %v", err)
-	}
-}
-
 func TestUnknownStateVersionReturnsUnsupportedStateFormat(t *testing.T) {
 	dir := t.TempDir()
+	s := openState(t, dir)
 	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(`{"version":99}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := openState(t, dir)
 	if _, err := s.LoadLastGood(); !errors.Is(err, ErrUnsupportedStateFormat) {
 		t.Fatalf("LoadLastGood unknown version = %v, want ErrUnsupportedStateFormat", err)
 	}
@@ -247,6 +217,7 @@ func TestSaveApplyPendingRejectsNilEnvelope(t *testing.T) {
 
 func TestLoadLastGoodRejectsPayloadWithoutEnvelope(t *testing.T) {
 	dir := t.TempDir()
+	s := openState(t, dir)
 	var compressed bytes.Buffer
 	gz := gzip.NewWriter(&compressed)
 	if _, err := gz.Write([]byte(`{"version":2,"envelope":null}`)); err != nil {
@@ -261,7 +232,7 @@ func TestLoadLastGoodRejectsPayloadWithoutEnvelope(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(`{"version":2,"seq":1,"last_good_file":"plan-1.json.gz","last_good_input_revision":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openState(t, dir).LoadLastGood(); err == nil {
+	if _, err := s.LoadLastGood(); err == nil {
 		t.Fatal("LoadLastGood malformed payload = nil, want error")
 	}
 }
@@ -393,7 +364,7 @@ func TestStateDecodedSizeBoundary(t *testing.T) {
 		var b bytes.Buffer
 		gz := gzip.NewWriter(&b)
 		// Valid JSON with whitespace padding avoids expanding a giant string object.
-		prefix := `{"version":2,"input_revision":1,"envelope":{"version":1,"type_url":"fastmesh.plan.v1","topology_hash":"sha256:x"}}`
+		prefix := `{"version":2,"input_revision":1,"envelope":{"version":1,"type_url":"fastmesh.plan.v2","topology_hash":"sha256:x"}}`
 		_, _ = gz.Write([]byte(prefix))
 		chunk := bytes.Repeat([]byte(" "), 1<<20)
 		left := MaxStateDecodedBytes - len(prefix) + extra

@@ -11,7 +11,6 @@ import (
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/policy/snapshot"
 	"github.com/fastabc/fastmesh/policy/verify"
-	"github.com/fastabc/fastmesh/store"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -49,7 +48,7 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {
 	if r.TypeURL != model.PlanTypeURL {
 		if c.cfg.discovery.Builder == nil {
-			return discovery.Artifact{}, status.Error(codes.Unimplemented, "unsupported discovery type")
+			return discovery.Artifact{}, status.Errorf(codes.Unimplemented, "unsupported discovery type %q", r.TypeURL)
 		}
 		return c.cfg.discovery.Builder.Build(ctx, r)
 	}
@@ -98,7 +97,7 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 func (c *Controller) watch(ctx context.Context, session discovery.Session, typeURL string) (<-chan struct{}, error) {
 	if typeURL != model.PlanTypeURL {
 		if c.cfg.discovery.Watch == nil {
-			return nil, store.ErrWatchUnsupported
+			return nil, status.Errorf(codes.Unimplemented, "unsupported discovery type %q", typeURL)
 		}
 		return c.cfg.discovery.Watch(ctx, session, typeURL)
 	}
