@@ -10,7 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/controller"
+	"github.com/fastabc/fastmesh/controller/discovery"
+	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/model"
+	"github.com/fastabc/fastmesh/store/memory"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health/grpc_health_v1"
 )
@@ -466,5 +471,342 @@ func TestListenerCloseUsesDrainTimeoutNotConnectTimeout(t *testing.T) {
 			t.Fatal("endpoint was not deregistered after Listener.Close")
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+}
+
+type contextSensitiveSource struct {
+	svid     spiffe.SVID
+	mu       sync.Mutex
+	calls    int
+	canceled int
+}
+
+func (s *contextSensitiveSource) GetSVID(ctx context.Context) (spiffe.SVID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	if err := ctx.Err(); err != nil {
+		s.canceled++
+		return spiffe.SVID{}, err
+	}
+	return s.svid, nil
+}
+
+func (s *contextSensitiveSource) counts() (calls, canceled int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls, s.canceled
+}
+
+func TestNodeCloseKeepsIdentityContextAliveDuringDrain(t *testing.T) {
+	issue, _ := lifecycleIssuer(t)
+	clientIdentity, serverIdentity, controllerIdentity := issue("orders", 2), issue("payments", 3), issue("controller", 4)
+	serverSource := &contextSensitiveSource{svid: serverIdentity.svid}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	backing := memory.New()
+	ctrl, err := controller.New(
+		controller.Config{
+			ID:                "drain-identity",
+			Objects:           backing,
+			Leases:            backing,
+			Identity:          controllerIdentity,
+			TrustDomain:       "test",
+			EndpointTTL:       3 * time.Second,
+			PlanValidity:      5 * time.Second,
+			ReconcileInterval: 10 * time.Millisecond,
+		},
+		controller.WithDiscovery(discovery.Config{HeartbeatInterval: 50 * time.Millisecond}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cctx, stopCtrl := context.WithCancel(ctx)
+	ctrlDone := make(chan error, 1)
+	go func() { ctrlDone <- ctrl.Serve(cctx, lis) }()
+	t.Cleanup(func() {
+		stopCtrl()
+		if err := <-ctrlDone; err != nil {
+			t.Error(err)
+		}
+	})
+	waitUntil(t, ctx, ctrl.Active)
+
+	clientID := spiffeid.RequireFromString(clientIdentity.svid.ID.String())
+	serverID := spiffeid.RequireFromString(serverIdentity.svid.ID.String())
+	// payments/api (HTTP): hosted by server, called by client.
+	if err := ctrl.PutService(ctx, model.Service{
+		Tenant: "default",
+		Name:   "payments",
+		Ports:  []model.ServicePort{{Name: "api", Number: 8443, Protocol: model.ProtocolHTTP}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.PutBindPolicy(ctx, model.BindPolicy{
+		Tenant:    "default",
+		Name:      "payments",
+		Service:   "payments",
+		Principal: model.Principal{ID: serverID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{
+		Tenant:  "default",
+		Name:    "orders-to-payments",
+		Service: "payments",
+		Source:  model.Principal{ID: clientID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// ledger/api (TCP): hosted by client, dialed by server during drain to prove
+	// fresh mTLS handshakes using server's context-sensitive source still succeed.
+	if err := ctrl.PutService(ctx, model.Service{
+		Tenant: "default",
+		Name:   "ledger",
+		Ports:  []model.ServicePort{{Name: "api", Number: 8444, Protocol: model.ProtocolTCP}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.PutBindPolicy(ctx, model.BindPolicy{
+		Tenant:    "default",
+		Name:      "ledger",
+		Service:   "ledger",
+		Principal: model.Principal{ID: clientID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{
+		Tenant:  "default",
+		Name:    "payments-to-ledger",
+		Service: "ledger",
+		Source:  model.Principal{ID: serverID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	startNode := func(id spiffe.Source) *Node {
+		t.Helper()
+		tok, err := ctrl.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{Tenant: "default"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := New(Config{
+			Identity:             id,
+			ControllerAddrs:      []string{lis.Addr().String()},
+			AllowedControllerIDs: []string{controllerIdentity.svid.ID.String()},
+			TrustDomain:          "test",
+			Tenant:               "default",
+			RegistrationToken:    tok.Raw,
+			StateDir:             t.TempDir(),
+			ConnectTimeout:       time.Second,
+			DrainTimeout:         3 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = n.Close() })
+		return n
+	}
+
+	client := startNode(clientIdentity)
+	server := startNode(serverSource)
+
+	paymentsRef := ServiceRef{Service: "payments", Port: "api"}
+	ledgerRef := ServiceRef{Service: "ledger", Port: "api"}
+
+	ledgerLis, err := client.Listen(ctx, ledgerRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledgerLis.Close()
+	go serveEcho(ledgerLis)
+
+	inHandler := make(chan struct{})
+	draining := make(chan struct{})
+	drainHandshakeErr := make(chan error, 1)
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(draining) }) })
+
+	_, err = server.ServeHTTP(ctx, paymentsRef, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(inHandler)
+		<-draining
+		// During drain, baseCtx must remain active so SVID retrieval and real
+		// mTLS handshakes succeed with a context-sensitive SPIRE-like source.
+		if _, err := server.x509Source.GetX509SVID(); err != nil {
+			drainHandshakeErr <- err
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		conn, err := server.Dial(ctx, ledgerRef)
+		if err != nil {
+			drainHandshakeErr <- err
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		if _, err := conn.Write([]byte("z")); err != nil {
+			_ = conn.Close()
+			drainHandshakeErr <- err
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var b [1]byte
+		if _, err := io.ReadFull(conn, b[:]); err != nil || b[0] != 'z' {
+			_ = conn.Close()
+			if err == nil {
+				err = io.ErrUnexpectedEOF
+			}
+			drainHandshakeErr <- err
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_ = conn.Close()
+		drainHandshakeErr <- nil
+		_, _ = io.WriteString(w, "drained")
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitUntil(t, ctx, func() bool {
+		p := client.runtime.CurrentPlan()
+		if p == nil {
+			return false
+		}
+		for _, out := range p.Outbound {
+			if out.Service == paymentsRef.Service && len(out.Endpoints) == 1 {
+				return true
+			}
+		}
+		return false
+	})
+	waitUntil(t, ctx, func() bool {
+		p := server.runtime.CurrentPlan()
+		if p == nil {
+			return false
+		}
+		for _, out := range p.Outbound {
+			if out.Service == ledgerRef.Service && len(out.Endpoints) == 1 {
+				return true
+			}
+		}
+		return false
+	})
+
+	httpClient := client.HTTPClient(paymentsRef)
+	defer httpClient.CloseIdleConnections()
+	respErr := make(chan error, 1)
+	go func() {
+		resp, err := httpClient.Get("https://payments/pay")
+		if err == nil {
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr != nil {
+				err = readErr
+			} else if resp.StatusCode != http.StatusOK || string(body) != "drained" {
+				err = io.ErrUnexpectedEOF
+			}
+		}
+		respErr <- err
+	}()
+
+	select {
+	case <-inHandler:
+	case <-ctx.Done():
+		t.Fatal("request did not reach server handler")
+	}
+
+	closeErr := make(chan error, 1)
+	go func() { closeErr <- server.Close() }()
+
+	// Wait until client observes Terminating=true, confirming server.Close is
+	// actively in the bindings drain phase.
+	waitUntil(t, ctx, func() bool {
+		select {
+		case err := <-closeErr:
+			t.Fatalf("Node.Close returned before in-flight request drained: %v", err)
+		default:
+		}
+		p := client.runtime.CurrentPlan()
+		if p == nil {
+			return false
+		}
+		for _, out := range p.Outbound {
+			if out.Service == paymentsRef.Service && len(out.Endpoints) == 1 && out.Endpoints[0].Terminating {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Snapshot counts once control stream has stopped and drain is active.
+	callsBeforeDrain, canceledBeforeDrain := serverSource.counts()
+
+	// Release handler to execute SVID retrieval and real mTLS dial during drain.
+	releaseOnce.Do(func() { close(draining) })
+
+	select {
+	case err := <-drainHandshakeErr:
+		if err != nil {
+			t.Fatalf("handshake/SVID retrieval failed during Node.Close drain: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	select {
+	case err := <-respErr:
+		if err != nil {
+			t.Fatalf("in-flight HTTP request failed during drain: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	select {
+	case err := <-closeErr:
+		if err != nil {
+			t.Fatalf("Node.Close: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	// Verify DeregisterEndpoint completed cleanly as well.
+	waitUntil(t, ctx, func() bool {
+		p := client.runtime.CurrentPlan()
+		if p == nil {
+			return false
+		}
+		for _, out := range p.Outbound {
+			if out.Service == paymentsRef.Service && len(out.Endpoints) == 0 {
+				return true
+			}
+		}
+		return false
+	})
+
+	callsAfterClose, canceledAfterClose := serverSource.counts()
+	if callsAfterClose <= callsBeforeDrain || canceledAfterClose != canceledBeforeDrain {
+		t.Fatalf("drain source calls=%d->%d canceled=%d->%d, want calls to increase with zero new cancellations",
+			callsBeforeDrain, callsAfterClose, canceledBeforeDrain, canceledAfterClose)
+	}
+
+	// After Node.Close finishes, deferred baseCancel must have canceled the
+	// identity context so subsequent SVID retrieval fails with context.Canceled.
+	if _, err := server.x509Source.GetX509SVID(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("post-Close GetX509SVID err=%v, want context.Canceled", err)
+	}
+	if _, canceledAfterPostClose := serverSource.counts(); canceledAfterPostClose != canceledAfterClose+1 {
+		t.Fatalf("post-Close canceled count=%d, want %d", canceledAfterPostClose, canceledAfterClose+1)
 	}
 }

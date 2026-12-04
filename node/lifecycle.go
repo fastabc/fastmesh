@@ -94,7 +94,7 @@ func (n *Node) Close() error {
 		waitStart, cancel, baseCancel := n.starting || n.started, n.cancel, n.baseCancel
 		n.mu.Unlock()
 		if baseCancel != nil {
-			baseCancel()
+			defer baseCancel()
 		}
 		if cancel != nil {
 			cancel()
@@ -271,7 +271,14 @@ func (n *Node) prepareSession() (model.NodeIdentity, error) {
 	if workload.IsZero() {
 		return model.NodeIdentity{}, spiffe.ErrInvalidSVID
 	}
-	opts, err := n.dialOptions(n.ctx)
+	if err := n.ctx.Err(); err != nil {
+		return model.NodeIdentity{}, err
+	}
+	identityCtx := n.ctx
+	if n.x509Source != nil && n.x509Source.Context != nil {
+		identityCtx = n.x509Source.Context
+	}
+	opts, err := n.dialOptions(identityCtx)
 	if err != nil {
 		return model.NodeIdentity{}, err
 	}
