@@ -52,7 +52,10 @@ func (c *Controller) Serve(ctx context.Context, listener net.Listener) error {
 	if c.ownsElection {
 		c.elector.SetAdvertise(c.controllerAddresses()[0])
 		if _, err := c.elector.TryAcquire(ctx); err != nil {
-			return err
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			slog.Warn("controller: initial lease acquisition failed; starting as standby", "error", err)
 		}
 	}
 	gs := grpc.NewServer(opts...)
@@ -117,6 +120,9 @@ func (c *Controller) Run(ctx context.Context) error {
 	if c.ownsElection {
 		if !c.Active() {
 			if _, err := c.elector.TryAcquire(ctx); err != nil {
+				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
 				slog.Warn("controller: lease acquisition failed", "error", err)
 			}
 		}
