@@ -56,7 +56,7 @@ func WithStateDir(dir string) Option {
 	}
 }
 
-// WithRegistrationToken supplies the enrollment join token directly.
+// WithRegistrationToken supplies the token for pre-provisioned node registration.
 func WithRegistrationToken(token string) Option {
 	return func(c *Config) error {
 		c.RegistrationToken = strings.TrimSpace(token)
@@ -64,7 +64,7 @@ func WithRegistrationToken(token string) Option {
 	}
 }
 
-// WithRegistrationTokenFile loads the enrollment join token from path when no inline
+// WithRegistrationTokenFile loads a registration token from path when no inline
 // token is provided.
 func WithRegistrationTokenFile(path string) Option {
 	return func(c *Config) error {
@@ -101,7 +101,7 @@ func WithTimeouts(connect, dial, drain time.Duration) Option {
 
 // Open constructs and starts a Node using convention-over-configuration:
 // TrustDomain is derived from identity if omitted, Tenant defaults to "default",
-// and join token files are read automatically. Call Close when finished.
+// and registration token files are read automatically. Call Close when finished.
 func Open(ctx context.Context, identity spiffe.Source, opts ...Option) (*Node, error) {
 	if identity == nil {
 		return nil, errors.New("node: identity source required")

@@ -30,10 +30,8 @@ type Server struct {
 	AuthorizeWrite      func() error
 }
 
-// Register implements the Bootstrap service. It validates the presented join
-// token, records a Node in the system tenant, and returns the assigned node id
-// plus the trust domain and controller addresses the agent should use for the
-// steady-state ADS stream.
+// RegisterNode binds a pre-provisioned peer to a node record using a
+// registration token and returns the node ID and controller addresses.
 func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterNodeRequest) (*registrationv1.RegisterNodeResponse, error) {
 	if s.AuthorizeWrite != nil {
 		if err := s.AuthorizeWrite(); err != nil {
@@ -41,7 +39,11 @@ func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterN
 		}
 	}
 	if s.Tokens == nil {
-		return nil, status.Error(codes.Unavailable, "bootstrap not configured")
+		return nil, status.Error(codes.Unavailable, "registration not configured")
+	}
+	expectedTenant := req.GetExpectedTenant()
+	if expectedTenant != "" && !model.ExactName(expectedTenant) {
+		return nil, status.Error(codes.InvalidArgument, "invalid expected tenant")
 	}
 	var err error
 	var peerID spiffeid.ID
@@ -60,6 +62,9 @@ func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterN
 		label = model.CellLabel
 	}
 	node, err := s.Tokens.Register(ctx, req.GetRegistrationToken(), peerID.String(), req.GetRequestId(), func(tok enrollment.Token) (model.Node, error) {
+		if expectedTenant != "" && expectedTenant != tok.Tenant {
+			return model.Node{}, status.Error(codes.PermissionDenied, "tenant does not match registration token")
+		}
 		node := model.Node{Ephemeral: tok.Ephemeral,
 			ID:         id,
 			WorkloadID: peerID,
@@ -67,10 +72,7 @@ func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterN
 			Tenant:     tok.Tenant,
 			Intent:     model.IntentActive,
 		}
-		// A node belongs to the cell that enrolled it. Nothing else here knows
-		// where it is - the labels it reported are its own claim about itself -
-		// but the address it dialed to get here is a control plane in one cell,
-		// and that is the answer. An uncelled control plane claims nothing.
+		// The controller's cell establishes the node's managed cell label.
 		if s.Cell != "" {
 			node.ManagedLabels = map[string]string{label: s.Cell}
 		}
@@ -90,10 +92,14 @@ func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterN
 		}
 		return nil, grpcerr.FromError(err)
 	}
-	// A retry on another cell must not redirect the already-enrolled Node to
+	// A retry can return an existing node without calling the creation callback.
+	if expectedTenant != "" && expectedTenant != node.Tenant {
+		return nil, status.Error(codes.PermissionDenied, "tenant does not match registration token")
+	}
+	// A retry on another cell must not redirect the already-registered node to
 	// addresses that cannot serve its committed cell binding.
 	if node.ManagedLabels[label] != s.Cell {
-		return nil, status.Error(codes.FailedPrecondition, "node is not enrolled in this controller cell")
+		return nil, status.Error(codes.FailedPrecondition, "node is not registered in this controller cell")
 	}
 	var addrs []string
 	if s.ControllerAddresses != nil {

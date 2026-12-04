@@ -13,7 +13,10 @@ message RegisterNodeRequest {
   repeated string capabilities = 4;
   optional string node_version = 5;
   optional string runtime = 6;
+  // Stable across retries. Required, as 32 hexadecimal characters.
   string request_id = 7;
+  // When set, the token must belong to this tenant before it can be consumed.
+  string expected_tenant = 8;
 }
 
 message RegisterNodeResponse {

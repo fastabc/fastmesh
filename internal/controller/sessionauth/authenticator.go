@@ -47,8 +47,7 @@ type Authenticator struct {
 	CellLabelKey    string
 }
 
-// AuthorizeSession binds discovery to the enrolled peer, never to a claimed
-// Node.Id or tenant. All three discovery entry points use this gate.
+// AuthorizeSession verifies the peer against the node record and session scope.
 func (s *Authenticator) AuthorizeSession(ctx context.Context, nodeID, requestedTenant string) (model.Node, error) {
 	return s.authorizeSession(ctx, nodeID, requestedTenant, false)
 }
@@ -93,7 +92,7 @@ func (s *Authenticator) authorizeSession(ctx context.Context, nodeID, requestedT
 		if err := json.Unmarshal(obj.Data, &node); err != nil {
 			return node, status.Error(codes.Internal, "invalid node registration")
 		}
-		// Workload is the bootstrap-owned binding, not reported status.
+		// Enrollment or Registration establishes the workload ID.
 		if node.ID != nodeID || node.WorkloadID.IsZero() || node.WorkloadID != id {
 			return node, status.Error(codes.PermissionDenied, "node does not belong to peer")
 		}
@@ -128,7 +127,10 @@ func (s *Authenticator) authorizeSession(ctx context.Context, nodeID, requestedT
 	return node, nil
 }
 
-var errNodeDisabled = errors.New("admission: node disabled")
+var (
+	errNodeDisabled = errors.New("session auth: node disabled")
+	errContactFresh = errors.New("session auth: recent contact already recorded")
+)
 
 func (s *Authenticator) recordLastContact(ctx context.Context, nodeID string, lastContact time.Time) error {
 	interval := s.ContactInterval
@@ -146,10 +148,13 @@ func (s *Authenticator) recordLastContact(ctx context.Context, nodeID string, la
 		if current.Intent == model.IntentDisabled {
 			return errNodeDisabled
 		}
+		if now.Sub(current.Status.LastContact) < interval {
+			return errContactFresh
+		}
 		current.Status.LastContact = now
 		return nil
 	})
-	if err == nil {
+	if err == nil || errors.Is(err, errContactFresh) {
 		return nil
 	}
 	if errors.Is(err, store.ErrNotFound) {

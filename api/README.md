@@ -58,12 +58,13 @@ terminating state plus generation fencing. See
 
 ## Node registration retries
 
-`RegistrationService.RegisterNode` accepts an optional
+`RegistrationService.RegisterNode` requires
 `RegisterNodeRequest.request_id` (field 7): 16 random bytes as 32 hexadecimal
 characters, persisted before sending. The server keys the result by
 registration-token ID, transport-authenticated workload ID, and request ID, and
 commits it with token consumption and complete Node creation. Retry while the
 token remains valid; a revoked/expired token or deleted/disabled Node rejects
-replay. Omit the field for legacy atomic registration without response-loss
-recovery. Preserve the field number and committed result records during a
-rollback.
+replay. The Node SDK includes its configured tenant in
+`RegisterNodeRequest.expected_tenant` (field 8). If set, that tenant must
+match the token's tenant before the Controller creates a Node or consumes a
+token use. The same check applies to retries.

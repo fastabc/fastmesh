@@ -40,7 +40,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-func TestFirstEnrollmentAdoptsControllerAddresses(t *testing.T) {
+func TestFirstRegistrationAdoptsControllerAddresses(t *testing.T) {
 	issue, _ := lifecycleIssuer(t)
 	nodeIdentity, controllerIdentity := issue("payments", 2), issue("controller", 3)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -128,7 +128,7 @@ func TestFailedStartReleasesStateOwnership(t *testing.T) {
 	_ = s.Close()
 }
 
-func TestEnrollmentResponseLossSurvivesRestart(t *testing.T) {
+func TestRegistrationResponseLossSurvivesRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	backing := memory.New()
@@ -150,15 +150,15 @@ func TestEnrollmentResponseLossSurvivesRestart(t *testing.T) {
 	go func() { _ = gs.Serve(lis) }()
 	defer gs.Stop()
 	opts := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) })}
-	conn, err := grpc.NewClient("passthrough:///enroll", opts...)
+	conn, err := grpc.NewClient("passthrough:///registration", opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	dir := t.TempDir()
 	st := fixture.OpenState(t, dir)
-	n := &Node{state: st, cfg: Config{RegistrationToken: token.Raw, ConnectTimeout: time.Second}, conns: []*grpc.ClientConn{conn}}
-	if err := n.enroll(ctx, spiffeid.RequireFromString("spiffe://test/app"), opts); status.Code(err) != codes.Unavailable {
+	n := &Node{state: st, cfg: Config{Tenant: model.DefaultTenant, RegistrationToken: token.Raw, ConnectTimeout: time.Second}, conns: []*grpc.ClientConn{conn}}
+	if err := n.register(ctx, spiffeid.RequireFromString("spiffe://test/app"), opts); status.Code(err) != codes.Unavailable {
 		t.Fatalf("first attempt: %v", err)
 	}
 	if err := st.Close(); err != nil {
@@ -170,7 +170,7 @@ func TestEnrollmentResponseLossSurvivesRestart(t *testing.T) {
 	}
 	defer st.Close()
 	n = &Node{state: st, cfg: n.cfg, conns: []*grpc.ClientConn{conn}}
-	if err := n.enroll(ctx, spiffeid.RequireFromString("spiffe://test/app"), opts); err != nil {
+	if err := n.register(ctx, spiffeid.RequireFromString("spiffe://test/app"), opts); err != nil {
 		t.Fatal(err)
 	}
 	nodes, err := backing.ListObjects(ctx, model.SystemTenant, model.NodeKind)

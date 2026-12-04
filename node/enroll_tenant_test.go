@@ -15,12 +15,14 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-type tenantBootstrapServer struct {
+type tenantRegistrationServer struct {
 	registrationv1.UnimplementedRegistrationServiceServer
-	tenant string
+	tenant   string
+	requests chan string
 }
 
-func (s *tenantBootstrapServer) RegisterNode(_ context.Context, _ *registrationv1.RegisterNodeRequest) (*registrationv1.RegisterNodeResponse, error) {
+func (s *tenantRegistrationServer) RegisterNode(_ context.Context, req *registrationv1.RegisterNodeRequest) (*registrationv1.RegisterNodeResponse, error) {
+	s.requests <- req.GetExpectedTenant()
 	return &registrationv1.RegisterNodeResponse{
 		NodeId:      "node-mismatch",
 		TrustDomain: "test",
@@ -28,14 +30,15 @@ func (s *tenantBootstrapServer) RegisterNode(_ context.Context, _ *registrationv
 	}, nil
 }
 
-func TestEnrollRejectsTenantMismatch(t *testing.T) {
+func TestRegisterRejectsTenantMismatch(t *testing.T) {
 	buf := bufconn.Listen(1024 * 1024)
 	gs := grpc.NewServer()
-	registrationv1.RegisterRegistrationServiceServer(gs, &tenantBootstrapServer{tenant: "other-tenant"})
+	requests := make(chan string, 1)
+	registrationv1.RegisterRegistrationServiceServer(gs, &tenantRegistrationServer{tenant: "other-tenant", requests: requests})
 	go func() { _ = gs.Serve(buf) }()
 	defer gs.Stop()
 
-	cc, err := grpc.NewClient("passthrough:///bootstrap",
+	cc, err := grpc.NewClient("passthrough:///registration",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
 	if err != nil {
@@ -58,11 +61,14 @@ func TestEnrollRejectsTenantMismatch(t *testing.T) {
 		state: st,
 		conns: []*grpc.ClientConn{cc},
 	}
-	err = n.enroll(context.Background(), spiffeid.RequireFromString("spiffe://test/orders"), nil)
+	err = n.register(context.Background(), spiffeid.RequireFromString("spiffe://test/orders"), nil)
 	if !errors.Is(err, ErrDenied) {
-		t.Fatalf("enroll with mismatched tenant err=%v, want ErrDenied", err)
+		t.Fatalf("register with mismatched tenant err=%v, want ErrDenied", err)
+	}
+	if got := <-requests; got != "acme" {
+		t.Fatalf("expected tenant = %q, want acme", got)
 	}
 	if _, err := st.LoadNodeID(); !errors.Is(err, state.ErrNotFound) {
-		t.Fatalf("mismatched enrollment persisted node ID: err=%v", err)
+		t.Fatalf("mismatched registration persisted node ID: err=%v", err)
 	}
 }

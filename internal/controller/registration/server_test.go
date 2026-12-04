@@ -6,10 +6,46 @@ import (
 
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/controller/enrollment"
+	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store/memory"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+func TestRegistrationChecksTenantBeforeConsumingToken(t *testing.T) {
+	ctx := context.Background()
+	objects := memory.New()
+	tokens := enrollment.New(objects)
+	token, err := tokens.Create(ctx, enrollment.CreateRequest{Tenant: "acme", MaxUses: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Tokens: tokens, DevInsecure: true}
+	req := &registrationv1.RegisterNodeRequest{
+		RegistrationToken: token.Raw,
+		RequestId:         "0123456789abcdef0123456789abcdef",
+		ExpectedTenant:    "other",
+	}
+	if _, err := s.RegisterNode(ctx, req); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("register in wrong tenant: %v", err)
+	}
+	stored, err := tokens.Get(ctx, token.Token.ID)
+	if err != nil || stored.Uses != 0 {
+		t.Fatalf("token uses after rejection = %d, err=%v", stored.Uses, err)
+	}
+	if nodes, err := objects.ListObjects(ctx, model.SystemTenant, model.NodeKind); err != nil || len(nodes) != 0 {
+		t.Fatalf("nodes after rejection = %d, err=%v", len(nodes), err)
+	}
+	req.ExpectedTenant = "acme"
+	registered, err := s.RegisterNode(ctx, req)
+	if err != nil || registered.GetTenant() != "acme" || registered.GetNodeId() == "" {
+		t.Fatalf("register in correct tenant: %v, err=%v", registered, err)
+	}
+	req.ExpectedTenant = "other"
+	if _, err := s.RegisterNode(ctx, req); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("replay in wrong tenant: %v", err)
+	}
+}
 
 func TestRegistrationRetryPreservesControllerCell(t *testing.T) {
 	ctx := context.Background()

@@ -9,7 +9,7 @@ import (
 
 // commitChanges keeps one atomic transaction whenever the backend allows it.
 // Otherwise it commits in safety order: permission-reducing deletes first,
-// then groups/services, then grants/rules, then service/endpoint/group deletes.
+// then groups/services, then grants/rules, then endpoint/service/group deletes.
 // Every intermediate state grants at most old ∪ new permissions.
 func (c *Controller) commitChanges(ctx context.Context, changes []store.ObjectChange) error {
 	if len(changes) == 0 {
@@ -31,7 +31,7 @@ func (c *Controller) commitChanges(ctx context.Context, changes []store.ObjectCh
 }
 
 func orderBySafety(changes []store.ObjectChange) [][]store.ObjectChange {
-	var revoke, base, grant, retireServices, retireRest []store.ObjectChange
+	var revoke, base, grant, retireEndpoints, retireServices, retireRest []store.ObjectChange
 	for _, ch := range changes {
 		kind := ch.Object.Key.Kind
 		switch {
@@ -41,11 +41,15 @@ func orderBySafety(changes []store.ObjectChange) [][]store.ObjectChange {
 			base = append(base, ch)
 		case !ch.Delete:
 			grant = append(grant, ch)
+		case kind == model.EndpointKind:
+			// Keep the Service until its endpoints are removed so a retry can
+			// still identify the cascade after an interrupted commit.
+			retireEndpoints = append(retireEndpoints, ch)
 		case kind == model.ServiceKind:
 			retireServices = append(retireServices, ch)
 		default:
 			retireRest = append(retireRest, ch)
 		}
 	}
-	return [][]store.ObjectChange{revoke, base, grant, retireServices, retireRest}
+	return [][]store.ObjectChange{revoke, base, grant, retireEndpoints, retireServices, retireRest}
 }

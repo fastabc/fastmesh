@@ -7,12 +7,14 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"net/url"
 	"testing"
 	"time"
 
+	"github.com/fastabc/fastmesh/internal/storekeys"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
@@ -21,6 +23,32 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
+
+func TestRecordLastContactKeepsNewerStoredContact(t *testing.T) {
+	ctx := context.Background()
+	objects := memory.New()
+	key := storekeys.Node("node-1")
+	recent := time.Now().UTC().Add(10 * time.Second)
+	data, err := json.Marshal(model.Node{ID: key.Name, Status: model.NodeStatus{LastContact: recent}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := objects.PutObject(ctx, store.Object{Key: key, Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Authenticator{Objects: objects}
+	if err := a.recordLastContact(ctx, key.Name, recent.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	current, err := objects.GetObject(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.ResourceVersion != saved.ResourceVersion {
+		t.Fatal("a stale contact rewrote the newer persisted contact")
+	}
+}
 
 type failingGetStore struct {
 	store.ObjectStore

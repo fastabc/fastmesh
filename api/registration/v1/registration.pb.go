@@ -29,9 +29,12 @@ type RegisterNodeRequest struct {
 	Capabilities      []string               `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	NodeVersion       *string                `protobuf:"bytes,5,opt,name=node_version,json=nodeVersion,proto3,oneof" json:"node_version,omitempty"`
 	Runtime           *string                `protobuf:"bytes,6,opt,name=runtime,proto3,oneof" json:"runtime,omitempty"`
-	RequestId         string                 `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Stable across retries. Required, as 32 hexadecimal characters.
+	RequestId string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// When set, the token must belong to this tenant before it can be consumed.
+	ExpectedTenant string `protobuf:"bytes,8,opt,name=expected_tenant,json=expectedTenant,proto3" json:"expected_tenant,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RegisterNodeRequest) Reset() {
@@ -113,6 +116,13 @@ func (x *RegisterNodeRequest) GetRequestId() string {
 	return ""
 }
 
+func (x *RegisterNodeRequest) GetExpectedTenant() string {
+	if x != nil {
+		return x.ExpectedTenant
+	}
+	return ""
+}
+
 type RegisterNodeResponse struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	NodeId              string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
@@ -185,7 +195,7 @@ var File_fastmesh_registration_v1_registration_proto protoreflect.FileDescriptor
 
 const file_fastmesh_registration_v1_registration_proto_rawDesc = "" +
 	"\n" +
-	"+fastmesh/registration/v1/registration.proto\x12\x18fastmesh.registration.v1\"\x96\x03\n" +
+	"+fastmesh/registration/v1/registration.proto\x12\x18fastmesh.registration.v1\"\xbf\x03\n" +
 	"\x13RegisterNodeRequest\x12-\n" +
 	"\x12registration_token\x18\x01 \x01(\tR\x11registrationToken\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12Q\n" +
@@ -194,7 +204,8 @@ const file_fastmesh_registration_v1_registration_proto_rawDesc = "" +
 	"\fnode_version\x18\x05 \x01(\tH\x00R\vnodeVersion\x88\x01\x01\x12\x1d\n" +
 	"\aruntime\x18\x06 \x01(\tH\x01R\aruntime\x88\x01\x01\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\a \x01(\tR\trequestId\x1a9\n" +
+	"request_id\x18\a \x01(\tR\trequestId\x12'\n" +
+	"\x0fexpected_tenant\x18\b \x01(\tR\x0eexpectedTenant\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0f\n" +

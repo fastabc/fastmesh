@@ -135,27 +135,29 @@ func (n *Node) openControllers(addrs []string, opts []grpc.DialOption) ([]*grpc.
 	}
 	return conns, nil
 }
-func (n *Node) enroll(ctx context.Context, workload spiffeid.ID, opts []grpc.DialOption) error {
-	var err error
+func (n *Node) register(ctx context.Context, workload spiffeid.ID, opts []grpc.DialOption) error {
 	if n.cfg.RegistrationToken == "" {
-		return errors.New("node: join token required for first enrollment")
+		return errors.New("node: registration token required for first registration")
 	}
 	requestID, err := n.state.RegistrationRequestID(n.cfg.RegistrationToken, workload.String())
 	if err != nil {
 		return err
 	}
+	expectedTenant := n.cfg.Tenant
 	for _, conn := range n.conns {
 		callCtx, cancel := context.WithTimeout(ctx, n.cfg.ConnectTimeout)
 		var registration *registrationv1.RegisterNodeResponse
-		registration, err = registrationv1.NewRegistrationServiceClient(conn).RegisterNode(callCtx, &registrationv1.RegisterNodeRequest{RequestId: requestID, RegistrationToken: n.cfg.RegistrationToken, NodeName: workload.String(), Capabilities: []string{model.PlanCapability}})
+		registration, err = registrationv1.NewRegistrationServiceClient(conn).RegisterNode(callCtx, &registrationv1.RegisterNodeRequest{
+			RequestId:         requestID,
+			RegistrationToken: n.cfg.RegistrationToken,
+			NodeName:          workload.String(),
+			Capabilities:      []string{model.PlanCapability},
+			ExpectedTenant:    expectedTenant,
+		})
 		cancel()
 		if err == nil {
-			expectedTenant := n.cfg.Tenant
-			if expectedTenant == "" {
-				expectedTenant = model.DefaultTenant
-			}
-			if registration.GetTenant() != "" && registration.GetTenant() != expectedTenant {
-				return fmt.Errorf("node: join token belongs to tenant %q, configured tenant is %q: %w",
+			if registration.GetTenant() != expectedTenant {
+				return fmt.Errorf("node: registration returned tenant %q, configured tenant is %q: %w",
 					registration.GetTenant(), expectedTenant, ErrDenied)
 			}
 			n.mu.Lock()
@@ -266,7 +268,7 @@ func (n *Node) prepareSession() (model.NodeIdentity, error) {
 	n.nodeID = loadedID
 	n.mu.Unlock()
 	if errors.Is(loadErr, state.ErrNotFound) {
-		if err = n.enroll(n.ctx, workload, opts); err != nil {
+		if err = n.register(n.ctx, workload, opts); err != nil {
 			return model.NodeIdentity{}, err
 		}
 	} else if loadErr != nil {

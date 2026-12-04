@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-// RegisterServices registers the Discovery, Bootstrap and Catalog services on one gRPC server.
+// RegisterServices registers Discovery, RegistrationService and EndpointRegistry on one gRPC server.
 func (c *Controller) RegisterServices(gs *grpc.Server) {
 	dcfg := c.cfg.discovery
 	dcfg.Authorize = c.authorizeDiscovery

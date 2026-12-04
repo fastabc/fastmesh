@@ -4,15 +4,59 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"testing"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
+	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/memory"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
+
+func TestServiceDeletionCanResumeAfterPartialCommit(t *testing.T) {
+	for _, operation := range []string{"DeleteService", "Apply"} {
+		t.Run(operation, func(t *testing.T) {
+			c, s, session := endpointCatalogController(t)
+			backing := &boundedTxnStore{Store: s, limit: 1}
+			c.objects = backing
+			ctx := context.Background()
+			manager := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
+			for _, id := range []string{"one", "two"} {
+				if _, err := manager.Register(ctx, session, endpoint.Registration{
+					Service: "payments", Port: "api", InstanceID: id, Generation: 1,
+					Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			remove := func(ctx context.Context) error {
+				if operation == "Apply" {
+					return c.applyAtomic(ctx, backing, "acme", nil)
+				}
+				return c.DeleteService(ctx, "acme", "payments")
+			}
+			interrupted, cancel := context.WithCancel(ctx)
+			defer cancel()
+			backing.onBatch = func() {
+				if backing.batches == 2 {
+					cancel()
+				}
+			}
+			if err := remove(interrupted); !errors.Is(err, context.Canceled) {
+				t.Fatalf("interrupted %s: %v", operation, err)
+			}
+			if err := remove(ctx); err != nil {
+				t.Fatalf("retry %s: %v", operation, err)
+			}
+			if eps, err := s.ListObjects(ctx, "acme", model.EndpointKind); err != nil || len(eps) != 0 {
+				t.Fatalf("endpoints remaining after retry = %d, err=%v", len(eps), err)
+			}
+		})
+	}
+}
 
 type boundedTxnStore struct {
 	*memory.Store

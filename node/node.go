@@ -74,7 +74,7 @@ func New(cfg Config, options ...Option) (*Node, error) {
 	if cfg.RegistrationToken == "" && cfg.RegistrationTokenFile != "" {
 		raw, err := os.ReadFile(cfg.RegistrationTokenFile)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("node: read join token file: %w", err)
+			return nil, fmt.Errorf("node: read registration token file: %w", err)
 		}
 		cfg.RegistrationToken = strings.TrimSpace(string(raw))
 	}
