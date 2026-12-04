@@ -1,8 +1,8 @@
 # FastMesh Glossary & Five-Domain Ubiquitous Language / 权威词汇表与五域统一语言
 
-This glossary defines the authoritative terminology for FastMesh (`v0.4.0+`) aligned with Envoy xDS, Istio / Ambient, SPIFFE / SPIRE, Consul, OpenZiti, and Kubernetes. Every term belongs to exactly one of the five orthogonal domains.
+This glossary defines the authoritative terminology for FastMesh (`v0.4.0+`) aligned with Envoy xDS, Istio, SPIFFE / SPIRE, Consul, OpenZiti, and Kubernetes. Every term belongs to exactly one of the five orthogonal domains. For the full `v0.3.0` retired-symbol mapping table, see [docs/migration-v0.4.0.md](migration-v0.4.0.md).
 
-本词汇表定义 FastMesh（`v0.4.0+`）的权威双语术语，对齐 Envoy xDS、Istio / Ambient、SPIFFE / SPIRE、Consul、OpenZiti 与 Kubernetes 行业共识。每个术语仅在五个正交领域之一中具有唯一含义。
+本词汇表定义 FastMesh（`v0.4.0+`）的权威双语术语，对齐 Envoy xDS、Istio、SPIFFE / SPIRE、Consul、OpenZiti 与 Kubernetes 行业共识。每个术语仅在五个正交领域之一中具有唯一含义。完整的 `v0.3.0` 旧符号与旧前缀映射见[迁移指南](migration-v0.4.0.md)。
 
 ## 1. Five-Domain Orthogonal Architecture / 五域正交架构
 
@@ -18,8 +18,8 @@ flowchart LR
     end
 
     subgraph D3["3. Topology & Policy (拓扑与策略域)"]
-        T["Topology<br/>Service · WorkloadGroup"]
-        P["Policy<br/>BindPolicy · AuthorizationPolicy"]
+        T["Topology<br/>Service"]
+        P["Policy<br/>PrincipalGroup · BindPolicy · AuthorizationPolicy"]
     end
 
     subgraph D4["4. Endpoint Registry (端点注册域)"]
@@ -27,7 +27,7 @@ flowchart LR
     end
 
     subgraph D5["5. Compilation & Discovery (编译与分发域)"]
-        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v1) + DSSE Snapshot"]
+        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v2) + DSSE Snapshot"]
         DS["discovery.v1.Discovery<br/>StreamAggregatedResources / FetchSnapshot"]
     end
 
@@ -41,30 +41,50 @@ flowchart LR
     C --> DS
 ```
 
-## 2. Authoritative Terminology Matrix / 权威术语对照矩阵
+## 2. Industry Alignment Grading / 行业对照分级说明
 
-| Domain / 领域 | Standard Term / 标准术语 | Unique Responsibility / 唯一职责定义 | Industry Alignment / 行业对标 | Retired Terms / 已淘汰旧术语 |
+Every external comparison below carries an explicit fidelity grade so downstream integrations never over-extrapolate wire compatibility:
+
+- **Standard Interface / 标准接口**: Directly implements or consumes the external public specification and interoperates on the wire.
+- **Semantic Correspondence / 语义对应**: Rules or workflows map equivalently in meaning, but wire protocols are independent and non-interoperable.
+- **Architectural Analogy / 架构类比**: Similar separation of responsibilities only; APIs and wire contracts must not be inferred from the external system.
+
+## 3. Authoritative Terminology Matrix / 权威术语对照矩阵
+
+| Domain / 领域 | Standard Term / 标准术语 | Unique Responsibility / 唯一职责定义 | Industry Alignment (Grade) / 行业对照（分级） | Key Differences / 不对应之处 |
 | --- | --- | --- | --- | --- |
-| Identity & Onboarding | `Enrollment` / `EnrollmentToken` (`fmenroll.*`) | Cold-start HTTPS CSR exchange issuing an SVID certificate and trust bundle (`node.Enroll`, `node.RenewEnrollment`). 无预置证书时提交 CSR 换取 SVID 证书与信任包。 | PKI (EST/ACME/CFSSL) Enrollment, OpenZiti Enroll | `node.Join`, `fmjoin.*`, `internal/protocol/bootstrap` |
-| Identity & Onboarding | `Registration` / `RegistrationToken` (`fmreg.*`) | Pre-provisioned mTLS node registration over `registration.v1.RegistrationService/RegisterNode` binding `NodeID`, `Tenant`, and `Cell`. 已持预置 SVID 的节点通过 gRPC mTLS 登记节点并绑定租户与 Cell。 | SPIRE Node Registration, Consul Node Register | `Bootstrap.Register`, `CreateJoinToken`, `fmboot.*`, `JoinToken` |
-| Session Auth | `SessionAuth` (`Authenticator`) | Control-plane gRPC runtime mTLS session verification, enrollment-key rotation grace checks, tenant/cell enforcement, and ephemeral liveness updates. 控制面 gRPC 运行期会话认证、密钥轮换宽限校验、租户/Cell 校验与活跃度记账。 | Envoy / gRPC Peer AuthN/AuthZ (reserving `Admission` for K8s config webhooks) | `controller/admission`, 运行时/数据面“准入” |
-| Topology | `Service` / `WorkloadGroup` | Logical service definition (named ports, protocol, `RequiresL7`) and named SPIFFE `WorkloadID` group. 服务定义与 SPIFFE 身份分组。 | Kubernetes / Istio `Service` & `WorkloadGroup` | Static definitions mixed under `Catalog` |
-| Policy | `BindPolicy` (`mesh.BindPolicy`) | Authorizes a `Principal` (single `WorkloadID` or `WorkloadGroup`) to publish/bind endpoints for a `Service`. 授权指定主体发布/绑定服务前端点。 | OpenZiti Bind Policy | `BindGrant` (`mesh.BindGrant`) |
-| Policy | `AuthorizationPolicy` (`mesh.AuthorizationPolicy`) | Authorizes a source `Principal` to consume a `Service` (optionally scoped by port and L7 HTTP predicates). Default deny. 授权源主体消费指定服务（可选端口及 L7 HTTP 规则），默认拒绝。 | Istio `AuthorizationPolicy`, Consul `ServiceIntentions`, Kuma `MeshTrafficPermission` | `ServiceAccess` (`mesh.ServiceAccess`) |
-| Endpoint Registry | `EndpointRegistry` / `Endpoint` | Dynamic lease-backed service instance address, `Ready`/`Serving`/`Terminating` lifecycle state, and generation fence over `endpoint.v1.EndpointRegistry`. 动态实例地址、生命周期状态、代际栅栏与租约管理。 | Kubernetes `EndpointSlice`, Envoy EDS, Consul Service Instance | `fastmesh.catalog.v1.Catalog`, `internal/controller/catalogrpc` |
-| Compilation & Discovery | `Plan` / `Snapshot` / `Discovery` | Per-node compiled execution plan (`fastmesh.plan.v1`) and DSSE-signed distribution envelope over `StreamAggregatedResources` / `FetchSnapshot`. 单节点预编译执行计划与 DSSE 签名分发载体。 | Envoy xDS ADS / Snapshot, Istio Ambient ztunnel | `DeltaAggregatedResources` |
-| Runtime Entities | `Node` / `WorkloadID` / `Tenant` / `Cell` | Process-level SDK client / logical SPIFFE ID / logical multi-tenant namespace / control-plane failure-domain partition. 进程级客户端 / 逻辑 SPIFFE 身份 / 多租户命名空间 / 控制面故障域分片。 | Envoy xDS `Node`, SPIFFE ID, K8s Namespace, Cell-Based Architecture | `Agent` / `AgentVersion`, bare `Workload` field omitting `ID` |
+| Identity & Onboarding / 身份与入网 | `Enrollment` (`fmenroll.*`) | Cold-start HTTPS CSR exchange issuing an X.509-SVID and trust bundle (`node.Enroll`, `node.RenewEnrollment`, `Controller.CreateEnrollmentToken(EnrollmentTokenRequest)`). 无预置证书时经 HTTPS CSR 签发 SVID 证书与信任包。 | [EST RFC 7030](https://datatracker.ietf.org/doc/html/rfc7030) `simpleenroll` / `simplereenroll`, [OpenZiti OTT enrollment](https://openziti.io/docs/learn/core-concepts/security/enrollment/), [SPIRE `join_token` attestor](https://github.com/spiffe/spire/blob/main/doc/plugin_server_nodeattestor_jointoken.md) (**Semantic Correspondence / 语义对应**) | Issued by FastMesh's own JSON/HTTPS CSR handler (`Controller.EnrollmentHandler`), not the EST `application/pkcs10` / CMS wire format or OpenZiti JWT format. 由 FastMesh 自有 HTTPS CSR 端点签发，不实现 EST 线缆协议。 |
+| Identity & Onboarding / 身份与入网 | `Registration` (`fmreg.*`) | Pre-provisioned mTLS node registration over `registration.v1.RegistrationService/RegisterNode` binding `NodeID`, `Tenant`, and `Cell` (`Controller.CreateRegistrationToken(RegistrationTokenRequest)`). 已持预置 SVID 的节点通过 gRPC mTLS 登记并绑定租户与 Cell。 | [Envoy `Node` metadata](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#config-core-v3-node), [Consul node registration (Catalog / Agent)](https://developer.hashicorp.com/consul/api-docs/catalog) (**Architectural Analogy / 架构类比**) | **Not** [SPIRE registration entries](https://spiffe.io/docs/latest/deploying/registering/): SPIRE creates entries *before* attestation and SVID issuance; FastMesh `Registration` binds an *already-issued* SVID to `NodeID`/`Tenant`/`Cell`. **不**对应 SPIRE registration entry（二者时序相反）。 |
+| Identity / 身份 | `SVID` / trust bundle / `SPIRESource` | Cryptographic workload identity and trust roots consumed by Node and Controller over SPIFFE. 节点与控制面使用的 SPIFFE 加密身份与信任根。 | [SPIFFE Workload API](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/) (**Standard Interface / 标准接口**) | Uses X.509-SVIDs and trust bundles via `go-spiffe/v2`; does not use JWT-SVIDs. 仅使用 X.509-SVID 与 trust bundle，不使用 JWT-SVID。 |
+| Session Auth / 会话鉴权 | `SessionAuth` (`Authenticator`) | Control-plane gRPC runtime mTLS session verification, enrollment-key rotation grace checks, authoritative store fallback on stale-cache denial, tenant/cell enforcement, and ephemeral liveness updates. 控制面 gRPC 运行期会话认证、密钥轮换宽限校验、租户/Cell 校验与活跃度记账。 | gRPC / Envoy peer authentication & authorization (**Architectural Analogy / 架构类比**) | [Kubernetes Admission](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) is reserved strictly for Kubernetes API configuration webhooks; never use it for runtime session auth or dataplane connection gating (中文数据面连接接纳统一使用“放行”). |
+| Topology / 拓扑 | `Service` (`mesh.Service`) | Logical service definition declaring named ports (`tcp`, `http`, `grpc`) and `RequiresL7`. 逻辑服务定义，声明命名端口与 L7 标记。 | Kubernetes `Service`, Consul service definition (**Architectural Analogy / 架构类比**) | Declares named ports and L7 flag only; no label selectors or virtual ClusterIP allocation. 只有命名端口和 L7 标记，没有 selector。 |
+| Policy / 策略 | `PrincipalGroup` (`mesh.PrincipalGroup`) | Named explicit set of SPIFFE `WorkloadID`s referenced by `BindPolicy` or `AuthorizationPolicy` and expanded at compile time. 具名 SPIFFE ID 集合，仅供策略主体解析。 | [Istio `AuthorizationPolicy` `principals`](https://istio.io/latest/docs/reference/config/security/authorization-policy/) list, [OpenZiti identity role](https://openziti.io/docs/learn/core-concepts/authorization/policies/overview/) (**Semantic Correspondence / 语义对应**) | Explicit member list only (no dynamic role tags or wildcards); **not** [Istio `WorkloadGroup`](https://istio.io/latest/docs/reference/config/networking/workload-group/) (which is a VM auto-registration `WorkloadEntry` template). 只能显式列出成员；**不是** Istio `WorkloadGroup`。 |
+| Policy / 策略 | `BindPolicy` (`mesh.BindPolicy`) | Authorizes a `Principal` (single `WorkloadID` or `PrincipalGroup`) to publish/bind endpoints for a `Service`. 授权指定主体发布/绑定服务端点。 | [OpenZiti Bind Service Policy](https://openziti.io/docs/learn/core-concepts/authorization/policies/overview/) (**Semantic Correspondence / 语义对应**) | Authorizes by explicit SPIFFE ID or `PrincipalGroup` only; no `#role` attribute selectors. 只按 SPIFFE ID 或主体组授权，不支持 role 属性。 |
+| Policy / 策略 | `AuthorizationPolicy` (`mesh.AuthorizationPolicy`) | Authorizes a source `Principal` to consume a `Service` (optionally scoped by port and HTTP method/path predicates). Default deny. 授权源主体消费指定服务（可选端口及 L7 HTTP 规则），默认拒绝。 | [OpenZiti Dial Policy](https://openziti.io/docs/learn/core-concepts/authorization/policies/overview/); ALLOW subset of [Istio `AuthorizationPolicy`](https://istio.io/latest/docs/reference/config/security/authorization-policy/) and [Consul Service Intentions](https://developer.hashicorp.com/consul/docs/connect/intentions) (**Semantic Correspondence, subset / 语义对应，子集**) | Always default deny; ALLOW rules only; no `DENY` / `CUSTOM` / `AUDIT` actions or workload selectors. 默认拒绝，只有 ALLOW，没有 DENY/CUSTOM/AUDIT/selector。 |
+| Endpoint Registry / 端点注册 | `EndpointRegistry` / `Endpoint` (`mesh.Endpoint`) | Dynamic lease-backed service instance address, `Ready`/`Serving`/`Terminating` lifecycle state, and generation fence over `endpoint.v1.EndpointRegistry` (`internal/controller/endpoint`). 动态实例地址、生命周期状态、代际栅栏与租约管理。 | [Kubernetes `EndpointSlice`](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) conditions (`ready`/`serving`/`terminating`, typically `ready = serving && !terminating`) (**Semantic Correspondence / 语义对应**); [Consul TTL service registration](https://developer.hashicorp.com/consul/api-docs/agent/service) (**Architectural Analogy / 架构类比**) | Instances self-register and renew leases rather than being synthesized by a cluster controller; **opposite direction** from Envoy EDS (which pushes endpoints downward to proxies). 端点由实例自行注册并续租，与 Envoy EDS **方向相反**。 |
+| Compilation & Discovery / 编译与分发 | `Plan` (`OutboundService.Endpoints`) | Per-node compiled execution plan (`fastmesh.plan.v2`) carrying inbound allow rules, authorized outbound owners, and live endpoints. 单节点预编译执行计划与出站端点投影。 | [Envoy EDS `ClusterLoadAssignment`](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/endpoint/v3/endpoint.proto) (**Architectural Analogy / 架构类比**) | Embedded inside a single per-node DSSE-signed JSON plan rather than streamed as standalone EDS resources. 嵌在单节点签名计划里整体下发。 |
+| Compilation & Discovery / 编译与分发 | `Discovery` | Full signed snapshot distribution over `discovery.v1.Discovery` (`StreamAggregatedResources` and `FetchSnapshot`). 签名计划全量发现流与拉取分发入口。 | [Envoy xDS SotW ADS](https://www.envoyproxy.io/docs/envoy/latest/api-docs/xds_protocol) (`version_info` / `nonce` / ACK·NACK) (**Architectural Analogy / 架构类比**, borrowed protocol pattern) | Proprietary proto; stream `type_url` is pinned on the first request (`controller/discovery/session.go:48`); does not use `resource_names`; detached DSSE signature; includes `FetchSnapshot` pull RPC. 自有 proto，不追求 xDS 线缆兼容。 |
+| Runtime Entities / 运行时实体 | `Node` / `WorkloadID` / `Tenant` / `Cell` | Process-level embedded SDK client / logical SPIFFE ID / logical multi-tenant namespace / control-plane failure-domain partition. 进程级嵌入式客户端 / 逻辑 SPIFFE 身份 / 多租户命名空间 / 控制面故障域分片。 | Envoy xDS `Node`, Kubernetes `Namespace`, Cell-Based Architecture (**Architectural Analogy / 架构类比**) | A FastMesh `Node` is an application process embedding the SDK, not a host machine or shared per-node daemon. FastMesh 的 Node 是应用进程，不是宿主机。 |
 
-## 3. Wire & Storage Object Reference / 线缆与存储对象速查
+## 4. Wire, Storage & Local State Reference / 线缆、存储与本地状态速查
 
-- **gRPC Services**:
+- **gRPC Services (`api/`)**:
   - `fastmesh.registration.v1.RegistrationService` (`RegisterNode`)
   - `fastmesh.endpoint.v1.EndpointRegistry` (`RegisterEndpoint`, `SetEndpointServing`, `RenewEndpoint`, `DeregisterEndpoint`)
   - `fastmesh.discovery.v1.Discovery` (`StreamAggregatedResources`, `FetchSnapshot`)
-- **System Tenant Store Kinds**:
-  - `Node`, `RegistrationToken` (`fmreg.*`), `EnrollmentToken` (`fmenroll.*`), `NodeRegistration`
+- **HTTPS Managed Enrollment**:
+  - `Controller.EnrollmentHandler()` (`fmenroll.*` bearer token for initial CSR; client mTLS cert for `node.RenewEnrollment`)
+- **Plan Contract**:
+  - `model.PlanTypeURL = "fastmesh.plan.v2"`, `model.PlanCapability = "mesh.plan.v2"` (DSSE PAE over type URL and raw JSON body)
+- **System Tenant Store Kinds (`system`)**:
+  - `Node`, `RegistrationToken` (`fmreg.*`), `EnrollmentToken` (`fmenroll.*`), `OnboardingResult`, `StoreSchema` (`system/StoreSchema/current`)
 - **Application Tenant Store Kinds**:
-  - `mesh.Service`, `mesh.WorkloadGroup`, `mesh.BindPolicy`, `mesh.AuthorizationPolicy`, `mesh.Endpoint`
-- **Local State Files (`policy/state`)**:
-  - `credentials.json` (`policy/state/enrollment_identity.go`): managed enrollment key and SVID response
+  - `mesh.Service`, `mesh.PrincipalGroup`, `mesh.BindPolicy`, `mesh.AuthorizationPolicy`, `mesh.Endpoint`
+- **Local State Files (`policy/state`, dedicated per Node)**:
+  - `layout.json`: state directory layout version marker (`{"layout":1}`)
+  - `state.json`: durable prepare/commit journal and last-good signed plan envelope
+  - `node-id`: persisted local `NodeID`
   - `registration.json` (`policy/state/registration.go`): idempotent `RegistrationRequestID` for pre-provisioned mTLS registration
+  - `enrollment-identity/credentials.json` (`policy/state/enrollment_identity.go`): managed enrollment key pair, `PendingKey`, and SVID response
+- **ExplainAccess Diagnostic Codes**:
+  - `allowed`, `missing_authorization_policy`, `missing_bind_policy`, `l7_rule_mismatch`, etc.

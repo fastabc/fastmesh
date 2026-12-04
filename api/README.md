@@ -43,9 +43,9 @@ protobuf imports come from protoc, and google/rpc/status.proto comes from
 
 ## Mesh plan payload
 
-Discovery carries one complete `fastmesh.plan.v1` JSON resource with `header` and
+Discovery carries one complete `fastmesh.plan.v2` JSON resource with `header` and
 `topology` fields. Header binds tenant, workload ID, Node ID, input revision,
-deadline, and topology hash. The plan capability is `mesh.plan.v1`. A detached
+deadline, and topology hash. The plan capability is `mesh.plan.v2`. A detached
 asymmetric signature uses DSSE PAE over the TypeURL and exact body bytes.
 Verify before decoding. Unknown permission requirements fail closed.
 

@@ -37,11 +37,11 @@ Terminal A:
 /tmp/fastmesh-microservices -role controller -state /tmp/microservices-demo/controller
 ```
 
-After `controller-ready`, deliver the join token:
+After `controller-ready`, deliver the registration token:
 
 ```sh
-cp /tmp/microservices-demo/controller/join-token /tmp/microservices-demo/backend/join-token
-cp /tmp/microservices-demo/controller/join-token /tmp/microservices-demo/gateway/join-token
+cp /tmp/microservices-demo/controller/registration-token /tmp/microservices-demo/backend/registration-token
+cp /tmp/microservices-demo/controller/registration-token /tmp/microservices-demo/gateway/registration-token
 ```
 
 ## 3. Start `backend` and Call It from `gateway`

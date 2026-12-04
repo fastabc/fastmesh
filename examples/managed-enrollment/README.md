@@ -12,7 +12,7 @@ FastMesh public APIs:
    in `StateDir`) and reload offline with `node.Enroll(ctx, node.EnrollmentOptions{StateDir: ...})`.
 4. Establish a live mTLS TCP connection between `worker` and `echo`.
 5. Rotate credentials without a token using `node.RenewEnrollment`.
-6. Revoke the node with `Controller.RevokeNode` and remove its access rule to verify
+6. Revoke the node with `Controller.RevokeNode` and remove its authorization policy to verify
    immediate connection teardown and `403` rejection on subsequent renewal attempts.
 
 ## Run

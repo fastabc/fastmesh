@@ -35,11 +35,11 @@ GOWORK=off go build -o /tmp/app-config ./examples/app-config
 ```
 
 Each process reads only its own directory. Once running, the Controller creates
-`controller-store.json` and `join-token` inside its directory, and the three
+`controller-store.json` and `registration-token` inside its directory, and the three
 Nodes each create an exclusive `state/` subdirectory. Directories can be moved
 to arbitrary paths and do not require a shared parent directory.
 
-## 2. Start the Control Plane and Deliver the Enrollment Token
+## 2. Start the Control Plane and Deliver the Registration Token
 
 Terminal A:
 
@@ -50,15 +50,15 @@ Terminal A:
 Wait for `controller-ready`, then deliver the token in another terminal:
 
 ```sh
-cp /tmp/config-demo/controller/join-token /tmp/config-demo/config-server/join-token
-cp /tmp/config-demo/controller/join-token /tmp/config-demo/app-1/join-token
-cp /tmp/config-demo/controller/join-token /tmp/config-demo/app-2/join-token
+cp /tmp/config-demo/controller/registration-token /tmp/config-demo/config-server/registration-token
+cp /tmp/config-demo/controller/registration-token /tmp/config-demo/app-1/registration-token
+cp /tmp/config-demo/controller/registration-token /tmp/config-demo/app-2/registration-token
 ```
 
 The token file mode is `0600` and identity directories are `0700`. The
 Controller generates a fresh token on each start; if an earlier token expires
-before initial enrollment, redeliver it. Enrolled Nodes retain their `state/`
-directory and do not normally need to re-enroll, though this demo still reads
+before initial registration, redeliver it. Registered Nodes retain their `state/`
+directory and do not normally need to re-register, though this demo still reads
 the local token file at startup.
 
 ## 3. Start the Standalone Configuration Service and Applications
@@ -131,7 +131,7 @@ application.
 For example, with the Controller on `10.0.0.10`, `config-server` on
 `10.0.0.20`, and the two apps on two additional hosts: copy each role's own
 directory to `/var/lib/config-demo` on its target host (only that role's files),
-build the binary for the target OS/architecture, deliver the join token over a
+build the binary for the target OS/architecture, deliver the registration token over a
 trusted channel, and run:
 
 ```sh

@@ -12,11 +12,13 @@ Inspect the linked SDK module version at runtime via `fastmesh.Version()`.
 
 Supply `node.Config.Identity` with a SPIFFE Source, `ControllerAddrs` with reachable
 addresses, `AllowedControllerIDs` with exact identities, and `TrustDomain` and
-`Tenant` for admission. `RegistrationToken` or `RegistrationTokenFile` (loaded consistently by both
-`node.Open` and `node.New`) is used for initial enrollment; preprovisioned
-`RegistrationService.RegisterNode` returns the token's bound tenant so a mismatched `Tenant`
-configuration fails fast instead of waiting indefinitely. Give each Node its own
-`StateDir`; concurrent owners are rejected.
+`Tenant` for session authentication. `RegistrationToken` or
+`RegistrationTokenFile` (loaded consistently by both `node.Open` and `node.New`)
+is used for initial registration (`fmreg.*`); pre-provisioned
+`RegistrationService.RegisterNode` returns the token's bound tenant so a
+mismatched `Tenant` configuration fails fast instead of waiting indefinitely.
+Give each Node its own dedicated `StateDir` (concurrent owners and extraneous
+unversioned files are rejected by `layout.json` validation).
 
 Call `node.Open(ctx, identity, opts...)` (or `node.New(cfg, opts...)` followed by
 `Start(ctx)`). Both share a single `node.Option` type—for example
@@ -29,11 +31,15 @@ use `Dial`, `HTTPClient` or `GRPCDialOptions`. Wait for availability with
 bounds the overall dial; `DrainTimeout` bounds `Listener.Close()` and `Node.Close()`
 graceful draining (including HTTP and gRPC servers bound via `ServeHTTP` and
 `ServeGRPC`). `Listener.Close()` respects `SetServing(false)` and never
-re-advertises a non-serving instance as serving during shutdown. `Close` cancels
-the Node's identity cache context and waits for control/apply work, so blocking
-observers can outlive that timeout. Honor callback cancellation. The caller owns
-the identity Source; Node closes its local state after apply stops. Wildcard
-listener addresses require a concrete advertised address.
+re-advertises a non-serving instance as serving during shutdown. `Node.Close`
+keeps the Node's identity context alive throughout bindings drain (`Terminating`
+broadcast, HTTP/gRPC `Shutdown`, `DeregisterEndpoint`), `runtime.Shutdown`, and
+controller connection teardown, canceling it via `defer` only after drain
+completes (so context-sensitive SPIRE `X509Source` implementations remain
+usable during graceful shutdown). Blocking observers can still outlive drain
+timeouts; honor callback cancellation. The caller owns the identity Source;
+Node closes its local state after apply stops. Wildcard listener addresses
+require a concrete advertised address.
 
 ## Controller
 
@@ -43,6 +49,9 @@ The object backend must provide coherent `View`, complete revision watches
 (`RevisionWatcher`), and atomic fenced object transactions for registration;
 use the shared `store/storetest` conformance helpers (including
 `RunLargeTransactionConformance`) for custom backends. Run `Serve(ctx, listener)`.
+`Serve` and `Run` validate the `StoreSchema` version marker before leader
+election (failing with `controller.ErrStoreSchema` and `clean reset required` if
+an unversioned or incompatible store is found).
 Use shared etcd for multiple Controllers and assign `Cell`/`CellLabelKey` consistently.
 Use the same backend for objects and leases. The etcd writer checks the leader lease
 in its write transaction, including when the object store is wrapped with
@@ -56,27 +65,40 @@ Import the backend in the host that creates it. The root module maintains the et
 adapter and tests together with the SDK. Applications can inspect their compiled
 package dependencies with `GOWORK=off go list -deps .`.
 
-Declare tenant services, providers (SPIFFE IDs or `ProviderGroups` / `"group:<name>"`),
-and access rules with `Apply(ctx, spec)` on the leader (which validates declared
-group and port references before writing and splits large changesets in safety
-order on bounded backends such as etcd), or manage individual objects with
-`PutService`, `PutBindPolicy`, `PutAuthorizationPolicy` and `DeleteService` (which
-cascades endpoints, bind grants and access rules for that service).
-`BindPolicy` permits a workload or `WorkloadGroup` to publish a service;
-`AuthorizationPolicy` permits a caller or group to consume it, with optional port and
-HTTP method/path rules. No matching permission means deny. Use
-`ExplainAccess(ctx, req)` to evaluate effective access against an atomic
-`store.Viewer` snapshot using the same rules as plan compilation. Provider
-endpoint leases bind to the enrolled Node and authenticated workload, and renew
-without changing topology.
+Declare tenant services, `PrincipalGroup`s, providers (SPIFFE IDs or
+`ProviderGroups` / `"group:<name>"`), and authorization rules with
+`Apply(ctx, spec)` on the leader (which validates declared group and port
+references before writing and splits large changesets in safety order on
+bounded backends such as etcd), or manage individual objects with
+`PutService`, `PutPrincipalGroup`, `PutBindPolicy`, `PutAuthorizationPolicy`
+and `DeleteService` (which cascades endpoints, bind policies and authorization
+policies for that service). `BindPolicy` permits a workload or `PrincipalGroup`
+to publish a service; `AuthorizationPolicy` permits a caller or `PrincipalGroup`
+to consume it, with optional port and HTTP method/path rules. No matching
+permission means deny. Use `ExplainAccess(ctx, req)` to evaluate effective
+access against an atomic `store.Viewer` snapshot using the same rules as plan
+compilation (returning diagnostic reasons such as `allowed`,
+`missing_authorization_policy`, `missing_bind_policy`, `l7_rule_mismatch`). Provider
+endpoint leases bind to the onboarded Node and authenticated workload, and
+renew without changing topology.
+
+For pre-provisioned mTLS nodes, issue a `fmreg.*` token on the leader with:
+
+```go
+issued, err := mesh.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{
+    Tenant: "acme",
+    TTL:    time.Hour,
+})
+```
 
 ## Managed enrollment for new nodes
 
 Managed enrollment lets an application start a Node with a server-authenticated
-HTTPS endpoint and a short-lived token. The Node generates its ECDSA P-256 key
-locally. The Controller signs the assigned SPIFFE identity and returns the Node ID,
-Controller addresses and identity allowlist, trust domain, tenant and mesh
-trust bundle. Subsequent control and mesh connections use SPIFFE mTLS.
+HTTPS endpoint and a short-lived `fmenroll.*` token. The Node generates its
+ECDSA P-256 key locally. The Controller signs the assigned SPIFFE identity and
+returns the Node ID, Controller addresses and identity allowlist, trust domain,
+tenant and mesh trust bundle. Subsequent control and mesh connections use
+SPIFFE mTLS.
 
 Enable it on the Controller with
 `controller.WithEnrollment(controller.EnrollmentConfig{Issuer: issuer})`.
@@ -100,16 +122,17 @@ The host authorizes the requested tenant and workload identity before invoking
 the local token creation API on the leader:
 
 ```go
-created, err := mesh.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+issued, err := mesh.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
     Tenant:     "acme",
     NodeName:   "payments-01",
     WorkloadID: "spiffe://example.org/workload/payments",
 })
 ```
 
-Deliver `created.Raw` securely. A zero TTL defaults to 15 minutes. The Controller
-can revoke the token by ID with `RevokeEnrollmentToken`. Revoking access for an
-already enrolled node uses `DisableNode` or `RevokeNode`.
+Deliver `issued.Raw` securely. A zero TTL defaults to 15 minutes. The Controller
+can revoke the token by ID with `RevokeEnrollmentToken` (and pre-provisioned
+registration tokens with `RevokeRegistrationToken`). Revoking access for an
+already onboarded node uses `DisableNode` or `RevokeNode`.
 
 On the new host, pass the HTTPS endpoint and token to `node.Enroll`, then use
 the returned configuration with `node.New`. Enrollment options can also carry
@@ -129,7 +152,7 @@ n, err := node.New(cfg)
 
 The HTTPS client uses the system roots by default. Supply `ServerRoots` for
 a private HTTPS CA. Use the same state directory on a retry so the Node can
-prove possession of the original key. After a successful join, `node.Enroll`
+prove possession of the original key. After a successful enrollment, `node.Enroll`
 needs only `StateDir` and reloads the configuration offline. Use
 `node.RenewEnrollment` with the endpoint and state directory before the current
 SVID expires; each renewal rotates to a fresh local P-256 key and verifies
@@ -143,8 +166,8 @@ subsequent calls.
 applications to configure discovery limits or mount additional gRPC services on
 the controller server. Applications synchronizing custom business configuration
 build directly on the mesh transport (`Node.ServeHTTP` / `Node.HTTPClient`, see
-the [application configuration example](../../../examples/app-config/README.md)). Mesh
-plans always use the single signed v1 contract.
+the [application configuration example](../../../examples/app-config/README.md)).
+Mesh plans always use the single signed `fastmesh.plan.v2` contract.
 
 Observer callbacks must return promptly. Hosts supply metrics exporters and
 product-specific status owners; see the [observer example](../../../examples/observability/README.md).

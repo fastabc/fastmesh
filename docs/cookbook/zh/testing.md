@@ -35,7 +35,7 @@ GOWORK=off go test -bench=BenchmarkAdmit512Endpoints -benchmem -run='^$' ./inter
 
 ```sh
 FASTMESH_ETCD_ENDPOINTS=http://127.0.0.1:2379 GOWORK=off \
-  go test -race -count=1 -timeout=180s ./store/etcd ./controller ./controller/enrollment
+  go test -race -count=1 -timeout=180s ./store/etcd ./controller ./internal/controller/onboarding
 ```
 
 未设置该环境变量时，etcd 后端集成测试会自动跳过；发版门禁必须确保零跳过通过。CI 会保留

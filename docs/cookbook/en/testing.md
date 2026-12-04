@@ -40,7 +40,7 @@ Use a dedicated disposable etcd, never production data:
 
 ```sh
 FASTMESH_ETCD_ENDPOINTS=http://127.0.0.1:2379 GOWORK=off \
-  go test -race -count=1 -timeout=180s ./store/etcd ./controller ./controller/enrollment
+  go test -race -count=1 -timeout=180s ./store/etcd ./controller ./internal/controller/onboarding
 ```
 
 Without the environment variable, backend integration tests skip. Release

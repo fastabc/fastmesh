@@ -6,7 +6,7 @@
 
 | 顺序 | 示例 | 运行形态 | 核心 API 与验证目标 |
 | :---: | --- | --- | --- |
-| 1 | [quickstart](quickstart/README.zh.md) | 单进程零配置（`go run`） | `devmesh.Start`、`controller.Apply`（`WorkloadGroup` + L7 前缀）、`ServeHTTP`、`HTTPClient`、403 路径拒绝与 `ExplainAccess` 诊断 |
+| 1 | [quickstart](quickstart/README.zh.md) | 单进程零配置（`go run`） | `devmesh.Start`、`controller.Apply`（`PrincipalGroup` + L7 前缀）、`ServeHTTP`、`HTTPClient`、403 路径拒绝与 `ExplainAccess` 诊断 |
 | 2 | [app-config](app-config/README.zh.md) | 4 独立进程与目录 | `store/file`、`controller.Apply`、`node.Open`、ETag 304 配置热分发、坏配置回退与离线韧性 |
 | 3 | [microservices](microservices/README.zh.md) | 3 独立进程与目录 | 同一拓扑同时治理 HTTP（`/pay` 前缀）与 gRPC（`Health/Check` 放行、`Watch` 拒绝）、`ServeHTTP`、`ServeGRPC`、`HTTPClient(WithHTTPVersion)`、`GRPCDialOptions`、`WaitService` |
 | 4 | [managed-enrollment](managed-enrollment/README.zh.md) | HTTPS 入网 + mTLS Mesh | `spiffe.X509Issuer`、`controller.WithEnrollment`、`EnrollmentHandler`、`CreateEnrollmentToken`、`node.Enroll`（CSR 签发与离线重载）、`node.RenewEnrollment`、`RevokeNode` 实时断开与排空 |
@@ -16,7 +16,7 @@
 
 多进程示例（`app-config`、`microservices`）中的 `setup` 是本地演示的离线身份供应步骤，输出根目录必须不存在，父目录须存在。
 它为每个角色生成独立目录，其中只包含公共 CA 和该角色的证书、私钥（有效期 24 小时），不保存 CA 私钥；运行时的 `-dir` / `-state` 指向具体角色目录。
-Controller 启动后生成演示 join token，示例用 `cp` 模拟可信渠道交付；生产环境推荐使用 [managed-enrollment](managed-enrollment/README.zh.md) 或 Workload API 供应身份。
+Controller 启动后生成演示注册令牌（`registration-token`），示例用 `cp` 模拟可信渠道交付；生产环境推荐使用 [managed-enrollment](managed-enrollment/README.zh.md) 或 Workload API 供应身份。
 
 如需将任意示例复制为独立工程，复制对应目录的非测试 `.go` 文件即可：
 

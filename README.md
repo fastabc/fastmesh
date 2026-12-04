@@ -6,9 +6,12 @@ FastMesh is an embeddable Go SDK for authenticated TCP, HTTP and gRPC between
 services. Controllers distribute signed authorization and discovery plans;
 application traffic travels directly between Nodes.
 
-The current version is **v0.4.0**, with one plan contract: `fastmesh.plan.v1`.
-This checkout is the source of truth. Use the Go toolchain declared in [go.mod](go.mod),
-and inspect the linked SDK version at runtime with `fastmesh.Version()`.
+The current version is **v0.4.0**, with one plan contract: `fastmesh.plan.v2`
+(capability `mesh.plan.v2`). Upgrading from `v0.3.0` requires a clean reset of
+both the Controller store and Node `StateDir`s; see the
+[v0.4.0 migration guide](docs/migration-v0.4.0.md). This checkout is the source
+of truth. Use the Go toolchain declared in [go.mod](go.mod), and inspect the
+linked SDK version at runtime with `fastmesh.Version()`.
 
 ## Architecture and scope
 
@@ -20,8 +23,8 @@ Controller coordinates onboarding, endpoint leases and policy updates.
 ### Five-domain orthogonal architecture
 
 FastMesh organizes all concepts, APIs and wire contracts into five orthogonal
-domains aligned with Envoy xDS, Istio / Ambient, SPIFFE / SPIRE, Consul,
-OpenZiti and Kubernetes (see the [bilingual glossary](docs/glossary.md)):
+domains aligned with Envoy xDS, Istio, SPIFFE / SPIRE, Consul, OpenZiti and
+Kubernetes (see the [bilingual glossary](docs/glossary.md)):
 
 ```mermaid
 flowchart LR
@@ -35,8 +38,8 @@ flowchart LR
     end
 
     subgraph D3["3. Topology & Policy"]
-        T["Topology<br/>Service · WorkloadGroup"]
-        P["Policy<br/>BindPolicy · AuthorizationPolicy"]
+        T["Topology<br/>Service"]
+        P["Policy<br/>PrincipalGroup · BindPolicy · AuthorizationPolicy"]
     end
 
     subgraph D4["4. Endpoint Registry"]
@@ -44,7 +47,7 @@ flowchart LR
     end
 
     subgraph D5["5. Compilation & Discovery"]
-        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v1) + DSSE Snapshot"]
+        C["internal/controller/compiler<br/>Plan (fastmesh.plan.v2) + DSSE Snapshot"]
         DS["discovery.v1.Discovery<br/>StreamAggregatedResources / FetchSnapshot"]
     end
 
@@ -83,8 +86,8 @@ flowchart LR
         N1 <-- "Direct SPIFFE mTLS<br/>TCP / HTTP / gRPC" --> N2
     end
 
-    RPC -- "Signed fastmesh.plan.v1" --> N1
-    RPC -- "Signed fastmesh.plan.v1" --> N2
+    RPC -- "Signed fastmesh.plan.v2" --> N1
+    RPC -- "Signed fastmesh.plan.v2" --> N2
     N2 -- "Endpoint Leases" --> RPC
 ```
 
@@ -100,22 +103,26 @@ policy updates reconcile their owner permissions.
 | TCP | Authenticated direct connections, P2C endpoint selection, circuit breaking and circuit-aware draining fallback |
 | HTTP | Per-request method/path authorization, including segment-aware prefixes |
 | gRPC | Method authorization for unary and streaming RPCs |
-| Discovery | Complete signed plans, ACK/NACK (heartbeats skip NACKed versions), endpoint leases and reconnect backoff |
-| Storage | Memory for volatile state; exclusively owned file store for one Controller; shared etcd for HA (`TransactionLimiter` + backpressured watches) |
+| Discovery | Complete signed `fastmesh.plan.v2` plans, ACK/NACK (heartbeats skip NACKed versions), endpoint leases and reconnect backoff |
+| Storage | Memory for volatile state; exclusively owned file store for one Controller; shared etcd for HA (`TransactionLimiter`, backpressured watches, `StoreSchema` version guard) |
 | Observability | Status and observer hooks; applications supply exporters |
 
-The mesh uses `fastmesh.plan.v1` over a single full signed discovery stream
-(`StreamAggregatedResources`) with `FetchSnapshot` as pull fallback.
+The mesh uses `fastmesh.plan.v2` over a single full signed discovery stream
+(`StreamAggregatedResources`) with `FetchSnapshot` as pull fallback; unsupported
+plan types return `codes.Unimplemented`.
 The `node` and `controller` production package dependency graphs do not include
 etcd; the backend is selected by the host. The root Go module currently includes
 the etcd adapter and its tests.
 
-Onboarding commits the token use, complete Node and retry result atomically.
-When registering with a pre-provisioned certificate (`RegistrationService`),
-Nodes persist a `RegistrationRequestID` before registration and verify the
-returned tenant so mismatched configurations fail fast. Managed enrollment
-(`node.Enroll` / `node.RenewEnrollment`) rotates the local P-256 private key on
-every renewal and enforces trust bundle overlap.
+Onboarding commits the token use, complete Node and `OnboardingResult` retry
+record atomically. When registering with a pre-provisioned certificate
+(`RegistrationService`), Nodes persist a `RegistrationRequestID` before
+registration and verify the returned tenant so mismatched configurations fail
+fast. Managed enrollment (`node.Enroll` / `node.RenewEnrollment`) rotates the
+local P-256 private key on every renewal and enforces trust bundle overlap.
+Controllers validate a `StoreSchema` marker on startup and Nodes validate a
+`layout.json` marker in their dedicated `StateDir`, failing closed with
+`clean reset required` if unversioned or incompatible state is present.
 The signed plan body is limited to 3 MiB, the complete mesh protobuf response to
 4 MiB, and decoded local snapshot/journal JSON to 64 MiB. Oversized plans fail
 closed; existing last-good policy keeps its original expiry. Compiler cache retention
@@ -125,17 +132,17 @@ defaults to 64 MiB of serialized topology; this is not a process memory limit.
 
 | Concept / Object | Scope | Role and lifecycle |
 | --- | --- | --- |
-| **Tenant** | Namespace | Isolates services, groups, policies, endpoints and compiled plans (`default` by default; `system` is reserved for control-plane records). |
+| **Tenant** | Namespace | Isolates services, principal groups, policies, endpoints and compiled plans (`default` by default; `system` is reserved for control-plane records). |
 | **Cell** | Control plane | Identifies a Controller deployment partition (`fastmesh.io/cell` label). Nodes bind to the Cell that onboarded them; mismatched Cells reject session auth. |
-| **EnrollmentToken (`fmenroll.*`)** | `system` tenant | Short-lived, single-use credential for managed HTTPS CSR enrollment (`node.Enroll`). |
-| **RegistrationToken (`fmreg.*`)** | `system` tenant | One-time or bounded-use credential for pre-provisioned mTLS node registration (`RegistrationService.RegisterNode`). |
+| **EnrollmentToken (`fmenroll.*`)** | `system` tenant | Short-lived, single-use credential issued via `CreateEnrollmentToken(EnrollmentTokenRequest)` for managed HTTPS CSR enrollment (`node.Enroll`). |
+| **RegistrationToken (`fmreg.*`)** | `system` tenant | One-time or bounded-use credential issued via `CreateRegistrationToken(RegistrationTokenRequest)` for pre-provisioned mTLS node registration (`RegistrationService.RegisterNode`). |
 | **Node** | `system` tenant | Registered process-level mesh client binding `NodeID` to its authenticated SPIFFE `WorkloadID`, `Tenant`, `Cell`, `Intent` (`active`/`disabled`), and managed `EnrollmentKey` (with `PreviousEnrollmentKey` during rotation). |
-| **WorkloadGroup** | Tenant | Named set of SPIFFE `WorkloadID`s referenced by `BindPolicy` or `AuthorizationPolicy` rules and expanded at compile time. |
 | **Service** | Tenant | Logical service definition declaring named ports (`tcp`, `http`, `grpc`) and whether L7 inspection is required (`RequiresL7`). |
-| **BindPolicy** | Tenant | Authorizes a specific SPIFFE `Principal` (single `WorkloadID` or `WorkloadGroup`) to publish endpoints for a `Service`. Removed automatically by `DeleteService`. |
+| **PrincipalGroup** | Tenant | Named explicit set of SPIFFE `WorkloadID`s in the Policy domain, referenced by `BindPolicy` or `AuthorizationPolicy` rules and expanded at compile time. |
+| **BindPolicy** | Tenant | Authorizes a specific SPIFFE `Principal` (single `WorkloadID` or `PrincipalGroup`) to publish endpoints for a `Service`. Removed automatically by `DeleteService`. |
 | **AuthorizationPolicy** | Tenant | Authorizes a source `Principal` to consume a `Service` (optionally scoped by port and HTTP method/path predicates). Default is deny; removed automatically by `DeleteService`. |
 | **Endpoint** | Tenant | Independent lease-backed instance registration (`Owner`, `InstanceID`, `Generation`, `Address`, `Serving`, `Terminating`, `LeaseExpiresAt`) managed via `EndpointRegistry`, with retained generation tombstones. Renewals do not advance `TopologyEpoch`. |
-| **Plan (`fastmesh.plan.v1`)** | Per-Node | Recipient-specific signed JSON header/topology projection containing inbound allow rules, outbound owners and live endpoints, verified over raw DSSE bytes before execution. |
+| **Plan (`fastmesh.plan.v2`)** | Per-Node | Recipient-specific signed JSON header/topology projection containing inbound allow rules, outbound owners and live endpoints, verified over raw DSSE bytes before execution. |
 
 ## Quick start
 
@@ -145,12 +152,12 @@ GOWORK=off go build -o /tmp/fastmesh-config ./examples/app-config
 /tmp/fastmesh-config -role controller -dir /tmp/fastmesh-demo/controller
 ```
 
-After `controller-ready`, deliver the token and start the separate config server in another terminal:
+After `controller-ready`, deliver the registration token and start the separate config server in another terminal:
 
 ```sh
-cp /tmp/fastmesh-demo/controller/join-token /tmp/fastmesh-demo/config-server/join-token
-cp /tmp/fastmesh-demo/controller/join-token /tmp/fastmesh-demo/app-1/join-token
-cp /tmp/fastmesh-demo/controller/join-token /tmp/fastmesh-demo/app-2/join-token
+cp /tmp/fastmesh-demo/controller/registration-token /tmp/fastmesh-demo/config-server/registration-token
+cp /tmp/fastmesh-demo/controller/registration-token /tmp/fastmesh-demo/app-1/registration-token
+cp /tmp/fastmesh-demo/controller/registration-token /tmp/fastmesh-demo/app-2/registration-token
 
 /tmp/fastmesh-config -role config-server -dir /tmp/fastmesh-demo/config-server
 ```
@@ -166,7 +173,7 @@ curl -fsS http://127.0.0.1:8081/config
 Setup requires a new directory and creates four independent deployment directories with demo credentials valid for 24 hours.
 See the [configuration example](examples/app-config/README.md) for updates and deployment.
 After the release tag is published, applications can install it with
-`go get github.com/fastabc/fastmesh@v0.3.0`.
+`go get github.com/fastabc/fastmesh@v0.4.0`.
 
 ## Integration
 
@@ -174,9 +181,9 @@ After the release tag is published, applications can install it with
 
 1. On the Controller, enable `controller.WithEnrollment` with a trusted SVID
    issuer and mount `EnrollmentHandler()` on the host application's HTTPS server.
-2. On the active Controller, call `CreateEnrollmentToken` with the Node name,
-   tenant and SPIFFE workload ID. The single-use `fmenroll.*` token defaults to
-   a 15-minute lifetime.
+2. On the active Controller, call `CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{...})`
+   with the Node name, tenant and SPIFFE workload ID. The returned `IssuedToken`
+   carries a single-use `fmenroll.*` secret defaulting to a 15-minute lifetime.
 3. On the new host, pass the enrollment HTTPS URL and token to `node.Enroll`.
    The Node generates and stores its private key locally. The Controller
    verifies the certificate signing request, registers the Node, and returns
@@ -202,27 +209,30 @@ Renewal uses the current SVID and requires no token.
 
 ### Start the Node
 
-For deployments with pre-provisioned credentials, construct `node.Config` with
-the SPIFFE identity source, Controller addresses and identity allowlist, trust
-domain, tenant, registration token (`fmreg.*`) and exclusive state directory.
+For deployments with pre-provisioned credentials, issue a `fmreg.*` token on the
+leader with `CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{...})`
+and construct `node.Config` with the SPIFFE identity source, Controller addresses
+and identity allowlist, trust domain, tenant, registration token and exclusive
+state directory.
 
 Call `node.Open` with unified `node.Option` helpers (such as `node.WithController`
 and `node.WithRegistrationToken`), or construct `node.New` followed by `Start` to
 connect over SPIFFE mTLS and apply a signed plan. Bind a service with `Listen`,
 `ServeHTTP`, `ServeGRPC` or `NewGRPCServer`; clients use `Dial`, `HTTPClient` or
 `GRPCDialOptions`. Always call `Close`.
-The Controller owns Services, `BindPolicy` rules, `AuthorizationPolicy` rules and
-`WorkloadGroup`s (via declarative `Apply` or individual `Put*` calls) and supports
-`ExplainAccess` diagnostics. Providers register independent Endpoint leases
-through the authenticated `EndpointRegistry` API. Close client idle connections
-when finished, and close a shared identity Source after the Nodes using it have
-stopped. Observer callbacks must return promptly.
+The Controller owns Services, `PrincipalGroup`s, `BindPolicy` rules and
+`AuthorizationPolicy` rules (via declarative `Apply` or individual `Put*` calls)
+and supports `ExplainAccess` diagnostics. Providers register independent Endpoint
+leases through the authenticated `EndpointRegistry` API. Close client idle
+connections when finished, and close a shared identity Source after the Nodes
+using it have stopped. Observer callbacks must return promptly.
 
 ## Documentation
 
 | Goal | Guide |
 | --- | --- |
-| Five-domain terminology & glossary | [Glossary](docs/glossary.md) |
+| Five-domain terminology & graded glossary | [Glossary](docs/glossary.md) |
+| Upgrading from v0.3.0 (clean reset) | [Migration guide (v0.4.0)](docs/migration-v0.4.0.md) |
 | Example overview | [Five-scenario matrix](examples/README.md) |
 | 30-second quickstart | [Quickstart](examples/quickstart/README.md) |
 | Application configuration | [App configuration](examples/app-config/README.md) |
@@ -234,7 +244,7 @@ stopped. Observer callbacks must return promptly.
 | Trust, authorization and recovery | [Security](docs/cookbook/en/security.md) |
 | Wire contracts and generation | [API](api/README.md) |
 | Local and CI checks | [Testing](docs/cookbook/en/testing.md) |
-| Release criteria | [v0.3.0](docs/cookbook/en/release.md) |
+| Release criteria | [v0.4.0](docs/cookbook/en/release.md) |
 | Review & validation log | [Review](docs/cookbook/en/review.md) |
 
 ## Boundaries

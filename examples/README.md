@@ -8,7 +8,7 @@ in their build graph.
 
 | Order | Example | Topology | Core APIs & Verification Goals |
 | :---: | --- | --- | --- |
-| 1 | [quickstart](quickstart/README.md) | Single-process zero-config (`go run`) | `devmesh.Start`, `controller.Apply` (`WorkloadGroup` + L7 prefix), `ServeHTTP`, `HTTPClient`, 403 path denial, and `ExplainAccess` diagnostics |
+| 1 | [quickstart](quickstart/README.md) | Single-process zero-config (`go run`) | `devmesh.Start`, `controller.Apply` (`PrincipalGroup` + L7 prefix), `ServeHTTP`, `HTTPClient`, 403 path denial, and `ExplainAccess` diagnostics |
 | 2 | [app-config](app-config/README.md) | 4 independent processes & dirs | `store/file`, `controller.Apply`, `node.Open`, ETag 304 hot config distribution, bad-config fallback, and offline resilience |
 | 3 | [microservices](microservices/README.md) | 3 independent processes & dirs | Unified HTTP (`/pay` prefix) + gRPC (`Health/Check` allowed, `Watch` denied) governance, `ServeHTTP`, `ServeGRPC`, `HTTPClient(WithHTTPVersion)`, `GRPCDialOptions`, `WaitService` |
 | 4 | [managed-enrollment](managed-enrollment/README.md) | HTTPS enrollment + mTLS mesh | `spiffe.X509Issuer`, `controller.WithEnrollment`, `EnrollmentHandler`, `CreateEnrollmentToken`, `node.Enroll` (CSR issuance & offline reload), `node.RenewEnrollment`, `RevokeNode` live disconnect & drain |
@@ -22,7 +22,7 @@ exist yet, while its parent directory must exist. It creates an isolated directo
 for each role containing only the shared CA certificate and that role's leaf
 certificate and private key (valid for 24 hours), without saving the CA private
 key. At runtime, `-dir` / `-state` points to the specific role directory.
-After starting, the Controller writes a demo join token, which the examples
+After starting, the Controller writes a demo registration token (`registration-token`), which the examples
 deliver with `cp` to simulate a trusted channel; production deployments should
 use [managed-enrollment](managed-enrollment/README.md) or a Workload API identity
 source.

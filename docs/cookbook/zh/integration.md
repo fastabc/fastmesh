@@ -10,10 +10,11 @@
 ## Node 接入
 
 为 `node.Config` 提供 SPIFFE 身份源 `Identity`、可达的 `ControllerAddrs`、精确的
-`AllowedControllerIDs` 白名单、以及用于准入的 `TrustDomain` 和 `Tenant`。首次注册使用
-`RegistrationToken` 或 `RegistrationTokenFile`（`node.Open` 与 `node.New` 统一加载）；预置入网的
-`RegistrationService.RegisterNode` 会返回令牌绑定的租户，若本地配置的 `Tenant` 不一致会立即快速失败，
-而不会无限期卡在启动阶段。每个 Node 必须使用独立的 `StateDir`，并发占用会被拒绝。
+`AllowedControllerIDs` 白名单、以及用于会话鉴权的 `TrustDomain` 和 `Tenant`。首次注册使用
+`RegistrationToken` 或 `RegistrationTokenFile`（`node.Open` 与 `node.New` 统一加载，`fmreg.*`）；
+预置注册的 `RegistrationService.RegisterNode` 会返回令牌绑定的租户，若本地配置的 `Tenant`
+不一致会立即快速失败，而不会无限期卡在启动阶段。每个 Node 必须使用独立的独占 `StateDir`
+（并发占用或混入无版本遗留文件会被 `layout.json` 校验拒绝）。
 
 使用 `node.Open(ctx, identity, opts...)`（或 `node.New(cfg, opts...)` 加 `Start(ctx)`）启动节点。
 两者共享统一的 `node.Option` 类型（例如 `node.WithController`、`node.WithRegistrationTokenFile`、
@@ -27,8 +28,10 @@ Node 与客户端空闲连接。
 - `DrainTimeout` 约束 `Listener.Close()` 与 `Node.Close()` 的优雅排空时间（含 `ServeHTTP` 与 `ServeGRPC`）。
 
 `Listener.Close()` 严格尊重应用通过 `SetServing(false)` 设置的就绪状态，关闭期间不会将已标记
-不可服务的实例重新宣告为 `Serving=true`。`Close` 会取消 Node 的身份缓存上下文并等待控制与
-应用流水线退出，因此阻塞的 Observer 回调可能超出该超时，请确保回调响应取消。调用方拥有
+不可服务的实例重新宣告为 `Serving=true`。`Node.Close` 在整个排空阶段（广播 `Terminating`、
+HTTP/gRPC `Shutdown`、`DeregisterEndpoint`）、`runtime.Shutdown` 与控制面连接关闭期间均保持
+身份上下文存活，待排空完成后通过 `defer` 取消（确保 SPIRE 等 context 敏感的 `X509Source` 在
+优雅停机期间持续可用）。阻塞的 Observer 回调仍可能超出排空超时，请确保回调及时返回。调用方拥有
 `Identity` 生命周期；Node 会在应用停止后关闭本地状态目录。通配符监听地址必须同时配置具体的
 `AdvertiseAddress`。
 
@@ -38,7 +41,9 @@ Node 与客户端空闲连接。
 内置后端包括 `store/memory`、`store/file` 与 `store/etcd`。自定义对象存储后端必须提供一致
 `View`、完整修订监听（`RevisionWatcher`）及注册所需的原子 fenced 对象事务，并使用
 `store/storetest` 一致性套件（含 `RunLargeTransactionConformance`）验证。调用
-`Serve(ctx, listener)` 启动服务。
+`Serve(ctx, listener)` 启动服务。`Serve` 与 `Run` 在参与选主前会校验 `StoreSchema` 版本标记
+（若检测到无版本或不匹配的旧存储，立即返回 `controller.ErrStoreSchema` 并提示
+`clean reset required`）。
 
 多 Controller 高可用请使用共享 etcd，并保持 `Cell` / `CellLabelKey` 配置一致，且对象与租约
 使用同一后端。etcd 写入器（包括经 `store.NewMetered` 包装后）会在同一事务内校验 Leader 租约，
@@ -49,19 +54,30 @@ Leader 租约续约运行在独立 goroutine 中，与对账解耦。`memory` �
 请在创建存储的宿主应用中导入具体后端包；根模块保留 etcd 适配器与测试，但 `node` 与 `controller`
 生产依赖图不包含 etcd，可通过 `GOWORK=off go list -deps .` 检查。
 
-在 Leader 上可通过声明式 `Apply(ctx, spec)` 管理租户服务、提供方（SPIFFE ID 或
-`ProviderGroups` / `"group:<name>"`）与访问规则（提交前校验工作负载组与端口引用，超出后端
-事务上限时按安全顺序分批提交），也可使用 `PutService`、`PutBindPolicy`、`PutAuthorizationPolicy`
-与 `DeleteService`（级联删除该服务的端点、绑定授权与访问规则）细粒度管理。`BindPolicy` 控制
-发布权限，`AuthorizationPolicy` 控制消费权限（支持端口及 HTTP 方法/路径规则），默认拒绝。可通过
-`ExplainAccess(ctx, req)` 基于与计划编译一致的原子 `View` 规则进行访问诊断。提供方端点租约
-绑定到已入网 Node 与认证工作负载，续期不改变拓扑。
+在 Leader 上可通过声明式 `Apply(ctx, spec)` 管理租户服务、`PrincipalGroup`（主体组）、提供方
+（SPIFFE ID 或 `ProviderGroups` / `"group:<name>"`）与授权规则（提交前校验主体组与端口引用，
+超出后端事务上限时按安全顺序分批提交），也可使用 `PutService`、`PutPrincipalGroup`、
+`PutBindPolicy`、`PutAuthorizationPolicy` 与 `DeleteService`（级联删除该服务的端点、
+发布策略与授权策略）细粒度管理。`BindPolicy` 控制发布权限，`AuthorizationPolicy` 控制消费权限
+（支持端口及 HTTP 方法/路径规则），默认拒绝。可通过 `ExplainAccess(ctx, req)` 基于与计划编译
+一致的原子 `View` 规则进行访问诊断（返回 `allowed`、`missing_authorization_policy`、
+`missing_bind_policy`、`l7_rule_mismatch` 等原因码）。提供方端点租约绑定到已入网 Node 与认证
+工作负载，续期不改变拓扑。
+
+针对预置 mTLS 节点，在 Leader 上签发 `fmreg.*` 注册令牌：
+
+```go
+issued, err := mesh.CreateRegistrationToken(ctx, controller.RegistrationTokenRequest{
+    Tenant: "acme",
+    TTL:    time.Hour,
+})
+```
 
 ## 新节点托管入网（Managed Enrollment）
 
-托管入网允许应用仅凭服务端认证的 HTTPS 端点与短有效期令牌启动 Node。Node 在本机生成
-ECDSA P-256 私钥，Controller 签发指定 SPIFFE 身份并返回 Node ID、Controller 地址与身份白名单、
-信任域、租户及 Mesh 信任包，后续控制面与数据面均使用 SPIFFE mTLS。
+托管入网允许应用仅凭服务端认证的 HTTPS 端点与短有效期 `fmenroll.*` 令牌启动 Node。Node 在
+本机生成 ECDSA P-256 私钥，Controller 签发指定 SPIFFE 身份并返回 Node ID、Controller 地址与
+身份白名单、信任域、租户及 Mesh 信任包，后续控制面与数据面均使用 SPIFFE mTLS。
 
 在 Controller 上通过 `controller.WithEnrollment(controller.EnrollmentConfig{Issuer: issuer})` 启用。
 签发器可使用基于现有 CA 的 `spiffe.X509Issuer` 或自定义 `controller.SVIDIssuer`，其叶证书必须能
@@ -76,15 +92,16 @@ TLS 连接透传给处理器（首次 POST 无需客户端证书，续期证书�
 宿主在调用 Leader 本地签发 API 前，必须先鉴权目标租户与工作负载身份：
 
 ```go
-created, err := mesh.CreateEnrollmentToken(ctx, enrollment.ManagedTokenRequest{
+issued, err := mesh.CreateEnrollmentToken(ctx, controller.EnrollmentTokenRequest{
     Tenant:     "acme",
     NodeName:   "payments-01",
     WorkloadID: "spiffe://example.org/workload/payments",
 })
 ```
 
-安全交付 `created.Raw`（零 TTL 默认 15 分钟）。可通过 `RevokeEnrollmentToken` 按 ID 吊销令牌，
-对已入网节点则使用 `DisableNode` 或 `RevokeNode`。
+安全交付 `issued.Raw`（零 TTL 默认 15 分钟）。可通过 `RevokeEnrollmentToken` 按 ID 吊销托管
+令牌（预置注册令牌使用 `RevokeRegistrationToken`），对已入网节点则使用 `DisableNode` 或
+`RevokeNode`。
 
 在新主机上调用 `node.Enroll`，再将返回的配置传给 `node.New`：
 
@@ -111,7 +128,7 @@ HTTPS 客户端默认使用系统根证书，私有 HTTPS CA 请传入 `ServerRo
 `controller.WithDiscovery` 与 `controller.WithGRPCRegistrars` 允许宿主配置发现流限额或在
 Controller 的 gRPC 服务器上挂载自定义服务。业务配置同步建议直接构建在 Mesh 传输之上
 （`Node.ServeHTTP` / `Node.HTTPClient`，见[应用配置示例](../../../examples/app-config/README.zh.md)），
-Mesh 计划始终使用单一签名 v1 契约。
+Mesh 计划始终使用单一签名 `fastmesh.plan.v2` 契约。
 
 Observer 回调必须尽快返回；指标导出器与业务状态由宿主应用提供，见
 [观测示例](../../../examples/observability/README.zh.md)。

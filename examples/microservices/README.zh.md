@@ -4,7 +4,7 @@
 
 本例以三个独立进程和独立部署目录演示同一份拓扑同时治理 HTTP 与 gRPC 服务：
 
-- **controller**：使用 `store/file` 持久化目录，通过 `controller.Apply` 声明 `payments` 服务的两个端口：
+- **controller**：使用 `store/file` 持久化存储，通过 `controller.Apply` 声明 `payments` 服务的两个端口：
   - `http`（`ProtocolHTTP`）：仅放行 `gateway` 的 `GET /pay` 段级前缀请求（拒绝 `/pay/../admin`、`/payment` 等绕过或越权路径）。
   - `grpc`（`ProtocolGRPC`）：仅放行 `gateway` 的 unary 方法 `/grpc.health.v1.Health/Check`，拒绝 streaming 方法 `/grpc.health.v1.Health/Watch`。
 - **backend**：通过 `node.Open` 加入集群，在同一节点上分别用 `Node.ServeHTTP` 和 `Node.ServeGRPC` 绑定两个端口并注册独立端点租约。
@@ -28,8 +28,8 @@ GOWORK=off go build -o /tmp/fastmesh-microservices ./examples/microservices
 看到 `controller-ready` 后交付 token：
 
 ```sh
-cp /tmp/microservices-demo/controller/join-token /tmp/microservices-demo/backend/join-token
-cp /tmp/microservices-demo/controller/join-token /tmp/microservices-demo/gateway/join-token
+cp /tmp/microservices-demo/controller/registration-token /tmp/microservices-demo/backend/registration-token
+cp /tmp/microservices-demo/controller/registration-token /tmp/microservices-demo/gateway/registration-token
 ```
 
 ## 3. 启动 backend 并从 gateway 发起调用

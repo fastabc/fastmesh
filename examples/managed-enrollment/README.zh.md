@@ -11,7 +11,7 @@
    并通过 `node.Enroll(ctx, node.EnrollmentOptions{StateDir: ...})` 验证离线重载。
 4. 在 `worker` 与 `echo` 之间建立实时 SPIFFE mTLS TCP 连接。
 5. 使用 `node.RenewEnrollment` 在无需令牌的情况下轮换凭据。
-6. 调用 `Controller.RevokeNode` 吊销节点并移除其访问规则，验证现有连接立即断开，
+6. 调用 `Controller.RevokeNode` 吊销节点并移除其授权策略，验证现有连接立即断开，
    以及后续续期请求被返回 `403` 拒绝。
 
 ## 运行

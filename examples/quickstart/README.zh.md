@@ -4,7 +4,7 @@
 
 本例使用 `devmesh.Start` 在单个进程中启动内存版 FastMesh 集群（自动签发临时 SPIFFE CA、启动 Controller 与节点），用于 30 秒内直观体验 FastMesh 的核心能力：
 
-- 通过 `controller.Apply` 声明式发布 `WorkloadGroup`（`checkout`）与 L7 路径前缀授权规则（仅允许 `GET /pay` 前缀）。
+- 通过 `controller.Apply` 声明式发布 `PrincipalGroup`（`checkout`）与 L7 路径前缀授权规则（仅允许 `GET /pay` 前缀）。
 - 通过 `node.ServeHTTP` 与 `node.HTTPClient` 建立经 SPIFFE mTLS 认证的直连 HTTP 通信。
 - 验证合法请求 `GET /pay/order-1` 返回 `200`，越权路径 `GET /admin` 返回 `403`。
 - 通过 `Controller.ExplainAccess` 在控制面结构化诊断允许与拒绝原因及健康端点数量。

@@ -31,10 +31,10 @@ GOWORK=off go build -o /tmp/app-config ./examples/app-config
 └── app-2/            # ca.pem、app-2.pem、app-2-key.pem
 ```
 
-每个进程只读取自己的目录。运行后 Controller 在自己的目录内创建 `controller-store.json` 和 `join-token`；
+每个进程只读取自己的目录。运行后 Controller 在自己的目录内创建 `controller-store.json` 和 `registration-token`；
 三个 Node 在各自目录下创建独占 `state/`。各目录可以搬到不同路径，不依赖它们有共同的父目录。
 
-## 2. 启动控制面，交付 enrollment token
+## 2. 启动控制面，交付注册令牌（registration token）
 
 终端 A：
 
@@ -45,9 +45,9 @@ GOWORK=off go build -o /tmp/app-config ./examples/app-config
 等待 `controller-ready`，另一个终端执行一次 token 交付：
 
 ```sh
-cp /tmp/config-demo/controller/join-token /tmp/config-demo/config-server/join-token
-cp /tmp/config-demo/controller/join-token /tmp/config-demo/app-1/join-token
-cp /tmp/config-demo/controller/join-token /tmp/config-demo/app-2/join-token
+cp /tmp/config-demo/controller/registration-token /tmp/config-demo/config-server/registration-token
+cp /tmp/config-demo/controller/registration-token /tmp/config-demo/app-1/registration-token
+cp /tmp/config-demo/controller/registration-token /tmp/config-demo/app-2/registration-token
 ```
 
 token 文件权限为 0600，身份目录为 0700。Controller 每次启动生成新 token；首次注册前如旧 token 已过期，重新交付。

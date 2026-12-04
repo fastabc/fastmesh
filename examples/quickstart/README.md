@@ -7,7 +7,7 @@ a single process (automatically issuing an ephemeral SPIFFE CA and starting a
 Controller and Nodes) so you can experience FastMesh's core capabilities in
 under 30 seconds:
 
-- Declaratively publish a `WorkloadGroup` (`checkout`) and an L7 path-prefix
+- Declaratively publish a `PrincipalGroup` (`checkout`) and an L7 path-prefix
   authorization rule (allowing only `GET /pay` prefixes) via `controller.Apply`.
 - Establish direct SPIFFE mTLS HTTP communication with `node.ServeHTTP` and
   `node.HTTPClient`.
