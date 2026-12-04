@@ -137,7 +137,7 @@ func TestManagerPersistsTokensWithFileStore(t *testing.T) {
 	}
 }
 
-func TestManagedTokenEphemeralAndPruneExpired(t *testing.T) {
+func TestEnrollmentTokenEphemeralAndPruneExpired(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()

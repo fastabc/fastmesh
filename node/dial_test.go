@@ -268,14 +268,14 @@ func TestDialAvailabilityAndCancellationAreNotDenials(t *testing.T) {
 
 func TestLeaderGenerationErrorIsNotHiddenByFollower(t *testing.T) {
 	n := &Node{cfg: Config{ConnectTimeout: time.Second}}
-	servers := []*fakeCatalogServer{{failure: codes.FailedPrecondition, done: make(chan struct{})}, {failure: codes.Unavailable, done: make(chan struct{})}}
+	servers := []*fakeEndpointServer{{failure: codes.FailedPrecondition, done: make(chan struct{})}, {failure: codes.Unavailable, done: make(chan struct{})}}
 	for _, server := range servers {
 		lis := bufconn.Listen(1 << 20)
 		gs := grpc.NewServer()
 		endpointv1.RegisterEndpointRegistryServer(gs, server)
 		go func() { _ = gs.Serve(lis) }()
 		t.Cleanup(gs.Stop)
-		conn, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+		conn, err := grpc.NewClient("passthrough:///endpoints", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -292,5 +292,34 @@ func TestLeaderGenerationErrorIsNotHiddenByFollower(t *testing.T) {
 	defer servers[1].mu.Unlock()
 	if len(servers[1].generations) != 0 {
 		t.Fatal("semantic leader response retried on follower")
+	}
+}
+
+func TestHTTPClientCompletesStreamingBeyondConnectTimeout(t *testing.T) {
+	timeout := 100 * time.Millisecond
+	client, server, lis, _ := runtimeNodePair(t, timeout, true)
+	ref := ServiceRef{Service: "payments", Port: "api"}
+	srv := &http.Server{ConnContext: dataplane.PeerContext, Handler: server.runtime.HTTPHandler(ref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for range 4 {
+			_, _ = io.WriteString(w, "x")
+			w.(http.Flusher).Flush()
+			time.Sleep(timeout)
+		}
+	}))}
+	go func() { _ = srv.Serve(lis) }()
+	defer srv.Close()
+	hc := client.HTTPClient(ref)
+	defer hc.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://payments/", nil)
+	response, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || string(body) != "xxxx" {
+		t.Fatalf("body=%q err=%v", body, err)
 	}
 }

@@ -32,7 +32,7 @@ func (i *Index) reset(v store.View) {
 					Revision:      v.Revision,
 					TopologyEpoch: i.nextEpochLocked(obj.Key.Tenant),
 					objects:       map[store.ObjectKey]store.Object{},
-					grants:        map[store.ObjectKey]model.BindPolicy{},
+					bindPolicies:  map[store.ObjectKey]model.BindPolicy{},
 					deadlines:     deadlineShards{},
 					state:         &sharedState{},
 				}
@@ -42,8 +42,8 @@ func (i *Index) reset(v store.View) {
 			s.objects[obj.Key] = obj
 			switch obj.Key.Kind {
 			case model.BindPolicyKind:
-				if grant, err := compiler.DecodeBindPolicy(obj); err == nil {
-					s.grants[obj.Key] = grant
+				if policy, err := compiler.DecodeBindPolicy(obj); err == nil {
+					s.bindPolicies[obj.Key] = policy
 				}
 			case model.EndpointKind:
 				if rec, err := endpoint.Decode(obj); err == nil && rec.RemovedAt.IsZero() {
@@ -60,7 +60,7 @@ func (i *Index) reset(v store.View) {
 	}
 	for _, s := range next {
 		s.loadGroups()
-		s.bindOwners = buildBindOwners(s.grants, s.groups)
+		s.bindOwners = buildBindOwners(s.bindPolicies, s.groups)
 	}
 	i.views = next
 	i.revision = v.Revision
@@ -177,7 +177,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				Revision:      batch.Revision,
 				TopologyEpoch: old.TopologyEpoch,
 				objects:       old.objects,
-				grants:        old.grants,
+				bindPolicies:  old.bindPolicies,
 				groups:        old.groups,
 				bindOwners:    old.bindOwners,
 				deadlines:     old.deadlines.withUpdates(updates),
@@ -195,7 +195,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			state:         &sharedState{},
 		}
 		if old != nil {
-			s.grants = old.grants
+			s.bindPolicies = old.bindPolicies
 			s.groups = old.groups
 			s.bindOwners = old.bindOwners
 			s.deadlines = old.deadlines
@@ -204,7 +204,7 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				s.objects[key] = obj
 			}
 		}
-		grantsCopied := false
+		bindPoliciesCopied := false
 		var deadlineChanges map[string]map[store.ObjectKey]time.Time
 		setDeadline := func(service string, key store.ObjectKey, deadline time.Time) {
 			if service == "" {
@@ -230,18 +230,18 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 		}
 		for _, e := range events {
 			if e.Object.Key.Kind == model.BindPolicyKind {
-				if !grantsCopied {
-					grants := make(map[store.ObjectKey]model.BindPolicy, len(s.grants))
-					for key, grant := range s.grants {
-						grants[key] = grant
+				if !bindPoliciesCopied {
+					bindPolicies := make(map[store.ObjectKey]model.BindPolicy, len(s.bindPolicies))
+					for key, policy := range s.bindPolicies {
+						bindPolicies[key] = policy
 					}
-					s.grants = grants
-					grantsCopied = true
+					s.bindPolicies = bindPolicies
+					bindPoliciesCopied = true
 				}
-				delete(s.grants, e.Object.Key)
+				delete(s.bindPolicies, e.Object.Key)
 				if e.Type != store.EventDelete {
-					if grant, err := compiler.DecodeBindPolicy(e.Object); err == nil {
-						s.grants[e.Object.Key] = grant
+					if policy, err := compiler.DecodeBindPolicy(e.Object); err == nil {
+						s.bindPolicies[e.Object.Key] = policy
 					}
 				}
 			}
@@ -270,8 +270,8 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 		if groupsUpdated {
 			s.loadGroups()
 		}
-		if grantsCopied || groupsUpdated || s.bindOwners == nil {
-			s.bindOwners = buildBindOwners(s.grants, s.groups)
+		if bindPoliciesCopied || groupsUpdated || s.bindOwners == nil {
+			s.bindOwners = buildBindOwners(s.bindPolicies, s.groups)
 		}
 		i.views[tenant] = s
 		notify[tenant] = true

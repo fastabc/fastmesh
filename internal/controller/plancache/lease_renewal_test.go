@@ -107,7 +107,7 @@ func TestLeaseRenewal100Endpoints50RoundsZeroMissesAfterWarmup(t *testing.T) {
 }
 
 // TestPlanCacheMatchesFullRecompileUnderMixedMutations verifies that cached
-// projections produce byte-identical wire bodies to fresh full catalog decodes
+// projections produce byte-identical wire bodies to fresh full state decodes
 // across a randomized sequence of lease renewals and topology mutations.
 func TestPlanCacheMatchesFullRecompileUnderMixedMutations(t *testing.T) {
 	f, views := newCacheFixture(t, 1, 8)

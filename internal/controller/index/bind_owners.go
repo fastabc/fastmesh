@@ -50,16 +50,16 @@ func (b *BindOwners) CanBind(service string, workload spiffeid.ID) bool {
 	return b.grouped.matches(service, workload)
 }
 
-func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[string]model.PrincipalGroup) *BindOwners {
-	if len(grants) == 0 {
+func buildBindOwners(bindPolicies map[store.ObjectKey]model.BindPolicy, groups map[string]model.PrincipalGroup) *BindOwners {
+	if len(bindPolicies) == 0 {
 		return &BindOwners{}
 	}
 	estimated := 0
-	for _, g := range grants {
-		if !g.Principal.ID.IsZero() {
+	for _, bp := range bindPolicies {
+		if !bp.Principal.ID.IsZero() {
 			estimated++
-		} else if g.Principal.Group != "" {
-			estimated += len(groups[g.Principal.Group].Members)
+		} else if bp.Principal.Group != "" {
+			estimated += len(groups[bp.Principal.Group].Members)
 		}
 		if estimated > maxExpandedBindEntries {
 			break
@@ -67,16 +67,16 @@ func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[str
 	}
 	if estimated <= maxExpandedBindEntries {
 		expanded := make(map[string]map[spiffeid.ID]struct{})
-		for _, g := range grants {
-			set := expanded[g.Service]
+		for _, bp := range bindPolicies {
+			set := expanded[bp.Service]
 			if set == nil {
 				set = make(map[spiffeid.ID]struct{})
-				expanded[g.Service] = set
+				expanded[bp.Service] = set
 			}
-			if !g.Principal.ID.IsZero() {
-				set[g.Principal.ID] = struct{}{}
-			} else if g.Principal.Group != "" {
-				for _, id := range groups[g.Principal.Group].Members {
+			if !bp.Principal.ID.IsZero() {
+				set[bp.Principal.ID] = struct{}{}
+			} else if bp.Principal.Group != "" {
+				for _, id := range groups[bp.Principal.Group].Members {
 					set[id] = struct{}{}
 				}
 			}
@@ -95,17 +95,17 @@ func buildBindOwners(grants map[store.ObjectKey]model.BindPolicy, groups map[str
 		}
 		fb.members[name] = m
 	}
-	for _, g := range grants {
-		if !g.Principal.ID.IsZero() {
-			if fb.direct[g.Service] == nil {
-				fb.direct[g.Service] = make(map[spiffeid.ID]struct{})
+	for _, bp := range bindPolicies {
+		if !bp.Principal.ID.IsZero() {
+			if fb.direct[bp.Service] == nil {
+				fb.direct[bp.Service] = make(map[spiffeid.ID]struct{})
 			}
-			fb.direct[g.Service][g.Principal.ID] = struct{}{}
-		} else if g.Principal.Group != "" {
-			if fb.groups[g.Service] == nil {
-				fb.groups[g.Service] = make(map[string]struct{})
+			fb.direct[bp.Service][bp.Principal.ID] = struct{}{}
+		} else if bp.Principal.Group != "" {
+			if fb.groups[bp.Service] == nil {
+				fb.groups[bp.Service] = make(map[string]struct{})
 			}
-			fb.groups[g.Service][g.Principal.Group] = struct{}{}
+			fb.groups[bp.Service][bp.Principal.Group] = struct{}{}
 		}
 	}
 	return &BindOwners{grouped: fb}

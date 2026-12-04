@@ -44,8 +44,8 @@ func seed(t *testing.T, s store.ObjectStore) (model.NodeIdentity, endpoint.Regis
 	return session, endpoint.Registration{Service: "payments", Port: "api", InstanceID: "instance-1", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:10001"), Ready: true}
 }
 
-// expireCatalog drives the coherent-view test scenario through ExpireObject.
-func expireCatalog(m *endpoint.Manager, ctx context.Context, tenant string) error {
+// expireEndpoints drives the coherent-view test scenario through ExpireObject.
+func expireEndpoints(m *endpoint.Manager, ctx context.Context, tenant string) error {
 	viewer, ok := m.Objects.(store.Viewer)
 	if !ok {
 		return store.ErrViewUnsupported
@@ -66,7 +66,7 @@ func expireCatalog(m *endpoint.Manager, ctx context.Context, tenant string) erro
 	return nil
 }
 
-func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (compiler.State, error) {
+func decodeTenantState(viewer store.Viewer, ctx context.Context, tenant string) (compiler.State, error) {
 	v, err := viewer.View(ctx, compiler.Ranges(tenant))
 	if err != nil {
 		return compiler.State{}, err
@@ -76,7 +76,7 @@ func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (compi
 
 func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string, spiffeid.ID) (bool, error) {
 	return func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
-		c, err := readCatalog(v, ctx, tenant)
+		c, err := decodeTenantState(v, ctx, tenant)
 		if err != nil {
 			return false, err
 		}
@@ -143,10 +143,10 @@ func TestEndpointAuthorityGenerationAndRevocation(t *testing.T) {
 	if _, err = m.Renew(ctx, session, req.Service, req.InstanceID, 3); !errors.Is(err, endpoint.ErrDenied) {
 		t.Fatalf("revoked bind renewed: %v", err)
 	}
-	if err = expireCatalog(&m, ctx, "acme"); err != nil {
+	if err = expireEndpoints(&m, ctx, "acme"); err != nil {
 		t.Fatal(err)
 	}
-	c, err := readCatalog(s, ctx, "acme")
+	c, err := decodeTenantState(s, ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestConcurrentEndpointUpdatesPreserveBothInstancesAndSpec(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c, err := readCatalog(s, ctx, "acme")
+	c, err := decodeTenantState(s, ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,23 +201,23 @@ func TestExpirySurvivesRestartAndLeaderHandoff(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	session, req := seed(t, s)
 	now := time.Now().UTC()
-	a, ok, err := s.AcquireLease(ctx, store.LeaseRequest{Name: "catalog", Holder: "a", TTL: time.Minute, Now: now})
+	a, ok, err := s.AcquireLease(ctx, store.LeaseRequest{Name: "endpoints", Holder: "a", TTL: time.Minute, Now: now})
 	if err != nil || !ok {
 		t.Fatalf("lease: %v", err)
 	}
-	m := endpoint.Manager{Objects: store.Fenced(s, s, "catalog", "a", a.Token), CanBind: testCanBindFromViewer(s), TTL: time.Second, Now: func() time.Time { return now }}
+	m := endpoint.Manager{Objects: store.Fenced(s, s, "endpoints", "a", a.Token), CanBind: testCanBindFromViewer(s), TTL: time.Second, Now: func() time.Time { return now }}
 	if _, err = m.Register(ctx, session, req); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ReleaseLease(ctx, store.LeaseRequest{Name: "catalog", Holder: "a", Token: a.Token, Now: now}); err != nil {
+	if err = s.ReleaseLease(ctx, store.LeaseRequest{Name: "endpoints", Holder: "a", Token: a.Token, Now: now}); err != nil {
 		t.Fatal(err)
 	}
-	b, ok, err := s.AcquireLease(ctx, store.LeaseRequest{Name: "catalog", Holder: "b", TTL: time.Minute, Now: now})
+	b, ok, err := s.AcquireLease(ctx, store.LeaseRequest{Name: "endpoints", Holder: "b", TTL: time.Minute, Now: now})
 	if err != nil || !ok {
 		t.Fatalf("lease: %v", err)
 	}
 	now = now.Add(2 * time.Second)
-	if err = expireCatalog(&m, ctx, "acme"); !errors.Is(err, store.ErrConflict) {
+	if err = expireEndpoints(&m, ctx, "acme"); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("stale leader wrote: %v", err)
 	}
 	if err := s.Close(); err != nil {
@@ -228,11 +228,11 @@ func TestExpirySurvivesRestartAndLeaderHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	newLeader := endpoint.Manager{Objects: store.Fenced(reopened, reopened, "catalog", "b", b.Token), CanBind: testCanBindFromViewer(reopened), Now: func() time.Time { return now }}
-	if err = expireCatalog(&newLeader, ctx, "acme"); err != nil {
+	newLeader := endpoint.Manager{Objects: store.Fenced(reopened, reopened, "endpoints", "b", b.Token), CanBind: testCanBindFromViewer(reopened), Now: func() time.Time { return now }}
+	if err = expireEndpoints(&newLeader, ctx, "acme"); err != nil {
 		t.Fatal(err)
 	}
-	c, err := readCatalog(reopened, ctx, "acme")
+	c, err := decodeTenantState(reopened, ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestExpirySurvivesRestartAndLeaderHandoff(t *testing.T) {
 
 func TestViewRequiresLoadedRangesAndExactRules(t *testing.T) {
 	if _, err := compiler.Decode(store.View{Objects: map[store.Range][]store.Object{}}, "acme"); err == nil {
-		t.Fatal("unloaded catalog accepted")
+		t.Fatal("unloaded endpoint state accepted")
 	}
 	s := memory.New()
 	seed(t, s)

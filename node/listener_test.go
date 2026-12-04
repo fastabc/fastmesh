@@ -71,13 +71,13 @@ func TestTransientRenewalsKeepGenerationAndConnection(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer c.Close()
-			fake := &fakeCatalogServer{failure: code, done: make(chan struct{})}
+			fake := &fakeEndpointServer{failure: code, done: make(chan struct{})}
 			buf := bufconn.Listen(1024 * 1024)
 			gs := grpc.NewServer()
 			endpointv1.RegisterEndpointRegistryServer(gs, fake)
 			go func() { _ = gs.Serve(buf) }()
 			defer gs.Stop()
-			cc, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
+			cc, err := grpc.NewClient("passthrough:///endpoints", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,13 +134,13 @@ func TestLostLeaseReservesNewGeneration(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, server, lis, _ := runtimeNodePair(t, time.Second, false)
-			fake := &fakeCatalogServer{failure: test.code, done: make(chan struct{})}
+			fake := &fakeEndpointServer{failure: test.code, done: make(chan struct{})}
 			buf := bufconn.Listen(1024 * 1024)
 			gs := grpc.NewServer()
 			endpointv1.RegisterEndpointRegistryServer(gs, fake)
 			go func() { _ = gs.Serve(buf) }()
 			defer gs.Stop()
-			cc, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
+			cc, err := grpc.NewClient("passthrough:///endpoints", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,25 +217,25 @@ func TestListenerClosesPendingHandshakesAndEnforcesLimit(t *testing.T) {
 	}
 }
 
-type recordingCatalogServer struct {
+type recordingEndpointServer struct {
 	endpointv1.UnimplementedEndpointRegistryServer
 	mu        sync.Mutex
 	registers []*endpointv1.RegisterEndpointRequest
 	deregs    int
 }
 
-func (s *recordingCatalogServer) RegisterEndpoint(_ context.Context, req *endpointv1.RegisterEndpointRequest) (*endpointv1.EndpointLease, error) {
+func (s *recordingEndpointServer) RegisterEndpoint(_ context.Context, req *endpointv1.RegisterEndpointRequest) (*endpointv1.EndpointLease, error) {
 	s.mu.Lock()
 	s.registers = append(s.registers, req)
 	s.mu.Unlock()
 	return &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
-func (s *recordingCatalogServer) SetEndpointServing(_ context.Context, _ *endpointv1.EndpointRequest) (*endpointv1.EndpointLease, error) {
+func (s *recordingEndpointServer) SetEndpointServing(_ context.Context, _ *endpointv1.EndpointRequest) (*endpointv1.EndpointLease, error) {
 	return &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
-func (s *recordingCatalogServer) DeregisterEndpoint(_ context.Context, _ *endpointv1.EndpointRequest) (*emptypb.Empty, error) {
+func (s *recordingEndpointServer) DeregisterEndpoint(_ context.Context, _ *endpointv1.EndpointRequest) (*emptypb.Empty, error) {
 	s.mu.Lock()
 	s.deregs++
 	s.mu.Unlock()
@@ -244,13 +244,13 @@ func (s *recordingCatalogServer) DeregisterEndpoint(_ context.Context, _ *endpoi
 
 func TestListenerCloseRespectsNotServing(t *testing.T) {
 	_, server, lis, _ := runtimeNodePair(t, time.Second, false)
-	rec := &recordingCatalogServer{}
+	rec := &recordingEndpointServer{}
 	buf := bufconn.Listen(1024 * 1024)
 	gs := grpc.NewServer()
 	endpointv1.RegisterEndpointRegistryServer(gs, rec)
 	go func() { _ = gs.Serve(buf) }()
 	defer gs.Stop()
-	cc, err := grpc.NewClient("passthrough:///catalog", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
+	cc, err := grpc.NewClient("passthrough:///endpoints", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return buf.Dial() }))
 	if err != nil {
 		t.Fatal(err)
 	}

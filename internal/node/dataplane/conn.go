@@ -10,7 +10,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-// Admission maintains a closed-when-zero channel for bounded shutdown.
+// Connection gating maintains a closed-when-zero channel for bounded shutdown.
 // Verified peer/service metadata permits selective synchronous revocation.
 func (r *Runtime) admit(c *Conn) error {
 	now := time.Now()

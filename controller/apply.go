@@ -83,8 +83,8 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 	}
 
 	desiredServices := make(map[string]model.Service, len(spec.Services))
-	desiredGrants := make(map[string]model.BindPolicy)
-	desiredAccess := make(map[string]model.AuthorizationPolicy)
+	desiredBindPolicies := make(map[string]model.BindPolicy)
+	desiredAuthzPolicies := make(map[string]model.AuthorizationPolicy)
 
 	for _, svcSpec := range spec.Services {
 		svc := model.Service{
@@ -101,18 +101,18 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		}
 		desiredServices[svc.Name] = svc
 
-		addGrant := func(principal model.Principal) error {
-			grantName := deterministicName(svc.Name, "bind", principal.String())
-			grant := model.BindPolicy{
+		addBindPolicy := func(principal model.Principal) error {
+			bindPolicyName := deterministicName(svc.Name, "bind", principal.String())
+			bindPolicy := model.BindPolicy{
 				Tenant:    tenant,
-				Name:      grantName,
+				Name:      bindPolicyName,
 				Service:   svc.Name,
 				Principal: principal,
 			}
-			if err := grant.Validate(); err != nil {
-				return fmt.Errorf("controller: apply: service %q bind policy %q: %w", svc.Name, grantName, err)
+			if err := bindPolicy.Validate(); err != nil {
+				return fmt.Errorf("controller: apply: service %q bind policy %q: %w", svc.Name, bindPolicyName, err)
 			}
-			desiredGrants[grantName] = grant
+			desiredBindPolicies[bindPolicyName] = bindPolicy
 			return nil
 		}
 
@@ -121,7 +121,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			if err != nil {
 				return fmt.Errorf("controller: apply: service %q provider[%d]: %w", svc.Name, i, err)
 			}
-			if err := addGrant(principal); err != nil {
+			if err := addBindPolicy(principal); err != nil {
 				return err
 			}
 		}
@@ -130,7 +130,7 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			if err != nil {
 				return fmt.Errorf("controller: apply: service %q provider_groups[%d]: %w", svc.Name, i, err)
 			}
-			if err := addGrant(principal); err != nil {
+			if err := addBindPolicy(principal); err != nil {
 				return err
 			}
 		}
@@ -149,11 +149,11 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 					PathPrefix: rule.PathPrefix,
 				}
 			}
-			accessName := rule.Name
-			if accessName == "" {
+			authzName := rule.Name
+			if authzName == "" {
 				methods := append([]string(nil), rule.Methods...)
 				slices.Sort(methods)
-				accessName = deterministicName(
+				authzName = deterministicName(
 					svc.Name,
 					"allow",
 					principal.String(),
@@ -164,29 +164,29 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 					strings.Join(methods, ","),
 				)
 			}
-			acc := model.AuthorizationPolicy{
+			authzPolicy := model.AuthorizationPolicy{
 				Tenant:  tenant,
-				Name:    accessName,
+				Name:    authzName,
 				Service: svc.Name,
 				Port:    rule.Port,
 				Source:  principal,
 				L7:      l7,
 			}
-			if err := acc.Validate(); err != nil {
-				return fmt.Errorf("controller: apply: service %q allow %q: %w", svc.Name, accessName, err)
+			if err := authzPolicy.Validate(); err != nil {
+				return fmt.Errorf("controller: apply: service %q allow %q: %w", svc.Name, authzName, err)
 			}
-			if _, dup := desiredAccess[accessName]; dup {
-				return fmt.Errorf("controller: apply: duplicate allow rule %q: %w", accessName, model.ErrInvalid)
+			if _, dup := desiredAuthzPolicies[authzName]; dup {
+				return fmt.Errorf("controller: apply: duplicate allow rule %q: %w", authzName, model.ErrInvalid)
 			}
-			desiredAccess[accessName] = acc
+			desiredAuthzPolicies[authzName] = authzPolicy
 		}
 	}
 
-	if err := validateReferences(desiredGroups, desiredServices, desiredGrants, desiredAccess); err != nil {
+	if err := validateReferences(desiredGroups, desiredServices, desiredBindPolicies, desiredAuthzPolicies); err != nil {
 		return err
 	}
 
-	desiredBytes, err := marshalDesiredCatalog(tenant, desiredGroups, desiredServices, desiredGrants, desiredAccess)
+	desiredBytes, err := marshalDesiredObjects(tenant, desiredGroups, desiredServices, desiredBindPolicies, desiredAuthzPolicies)
 	if err != nil {
 		return err
 	}
@@ -201,8 +201,8 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 func validateReferences(
 	groups map[string]model.PrincipalGroup,
 	services map[string]model.Service,
-	grants map[string]model.BindPolicy,
-	access map[string]model.AuthorizationPolicy,
+	bindPolicies map[string]model.BindPolicy,
+	authzPolicies map[string]model.AuthorizationPolicy,
 ) error {
 	groupOK := func(p model.Principal) bool {
 		if p.Group == "" {
@@ -211,32 +211,32 @@ func validateReferences(
 		_, ok := groups[p.Group]
 		return ok
 	}
-	for name, g := range grants {
-		if !groupOK(g.Principal) {
-			return fmt.Errorf("controller: apply: bind policy %q references undeclared group %q: %w", name, g.Principal.Group, model.ErrInvalid)
+	for name, bp := range bindPolicies {
+		if !groupOK(bp.Principal) {
+			return fmt.Errorf("controller: apply: bind policy %q references undeclared group %q: %w", name, bp.Principal.Group, model.ErrInvalid)
 		}
 	}
-	for name, a := range access {
-		if !groupOK(a.Source) {
-			return fmt.Errorf("controller: apply: allow %q references undeclared group %q: %w", name, a.Source.Group, model.ErrInvalid)
+	for name, ap := range authzPolicies {
+		if !groupOK(ap.Source) {
+			return fmt.Errorf("controller: apply: allow %q references undeclared group %q: %w", name, ap.Source.Group, model.ErrInvalid)
 		}
-		if a.Port != "" {
-			if _, ok := services[a.Service].Port(a.Port); !ok {
-				return fmt.Errorf("controller: apply: allow %q references unknown port %q of service %q: %w", name, a.Port, a.Service, model.ErrInvalid)
+		if ap.Port != "" {
+			if _, ok := services[ap.Service].Port(ap.Port); !ok {
+				return fmt.Errorf("controller: apply: allow %q references unknown port %q of service %q: %w", name, ap.Port, ap.Service, model.ErrInvalid)
 			}
 		}
 	}
 	return nil
 }
 
-func marshalDesiredCatalog(
+func marshalDesiredObjects(
 	tenant string,
 	groups map[string]model.PrincipalGroup,
 	services map[string]model.Service,
-	grants map[string]model.BindPolicy,
-	access map[string]model.AuthorizationPolicy,
+	bindPolicies map[string]model.BindPolicy,
+	authzPolicies map[string]model.AuthorizationPolicy,
 ) (map[store.ObjectKey][]byte, error) {
-	out := make(map[store.ObjectKey][]byte, len(groups)+len(services)+len(grants)+len(access))
+	out := make(map[store.ObjectKey][]byte, len(groups)+len(services)+len(bindPolicies)+len(authzPolicies))
 	for name, g := range groups {
 		data, err := json.Marshal(storedSpec[model.PrincipalGroup]{Spec: g})
 		if err != nil {
@@ -251,15 +251,15 @@ func marshalDesiredCatalog(
 		}
 		out[store.ObjectKey{Tenant: tenant, Kind: model.ServiceKind, Name: name}] = data
 	}
-	for name, grant := range grants {
-		data, err := json.Marshal(storedSpec[model.BindPolicy]{Spec: grant})
+	for name, bp := range bindPolicies {
+		data, err := json.Marshal(storedSpec[model.BindPolicy]{Spec: bp})
 		if err != nil {
 			return nil, err
 		}
 		out[store.ObjectKey{Tenant: tenant, Kind: model.BindPolicyKind, Name: name}] = data
 	}
-	for name, acc := range access {
-		data, err := json.Marshal(storedSpec[model.AuthorizationPolicy]{Spec: acc})
+	for name, ap := range authzPolicies {
+		data, err := json.Marshal(storedSpec[model.AuthorizationPolicy]{Spec: ap})
 		if err != nil {
 			return nil, err
 		}

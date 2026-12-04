@@ -163,7 +163,7 @@ func testSharedWatchHandoff(t *testing.T, backing sharedWatchBackend) {
 	request := &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: node.ID}, TypeUrl: model.PlanTypeURL}
 	// All read entry points authenticate against the persisted peer binding.
 	if _, err := clients[1].FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: request.Node, Tenant: "other", TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
-		t.Fatalf("follower cross-tenant admission: %v", err)
+		t.Fatalf("follower cross-tenant session auth: %v", err)
 	}
 	if _, err := clients[1].FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: "forged"}, TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("follower forged peer: %v", err)

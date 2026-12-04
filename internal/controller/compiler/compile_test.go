@@ -39,7 +39,7 @@ func seed(t *testing.T, s store.ObjectStore) (model.NodeIdentity, endpoint.Regis
 }
 
 // compilePlan consumes only one previously captured coherent View. It never
-// performs another store read, including for endpoint eligibility or grants.
+// performs another store read, including for endpoint eligibility or bind policies.
 func compilePlan(view store.View, recipient model.NodeIdentity, now time.Time, validity time.Duration) (model.Plan, error) {
 	c, err := compiler.Decode(view, recipient.Tenant)
 	if err != nil {
@@ -48,7 +48,7 @@ func compilePlan(view store.View, recipient model.NodeIdentity, now time.Time, v
 	return compiler.Compile(c, view.Revision, recipient, now, validity)
 }
 
-func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (compiler.State, error) {
+func decodeTenantState(viewer store.Viewer, ctx context.Context, tenant string) (compiler.State, error) {
 	v, err := viewer.View(ctx, compiler.Ranges(tenant))
 	if err != nil {
 		return compiler.State{}, err
@@ -58,7 +58,7 @@ func readCatalog(viewer store.Viewer, ctx context.Context, tenant string) (compi
 
 func testCanBindFromViewer(v store.Viewer) func(context.Context, string, string, spiffeid.ID) (bool, error) {
 	return func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
-		c, err := readCatalog(v, ctx, tenant)
+		c, err := decodeTenantState(v, ctx, tenant)
 		if err != nil {
 			return false, err
 		}
@@ -305,7 +305,7 @@ func TestGroupAndExactRulesCompileEquivalent(t *testing.T) {
 	if !reflect.DeepEqual(exact.Inbound, grouped.Inbound) || !reflect.DeepEqual(exactOut.Outbound, groupedOut.Outbound) {
 		t.Fatalf("group projection differs: %+v %+v", exact, grouped)
 	}
-	// Group removal must remove both bind admission and inbound permission.
+	// Group removal must remove both bind authorization and inbound permission.
 	if err := s.DeleteObject(ctx, store.ObjectKey{Tenant: "acme", Kind: model.PrincipalGroupKind, Name: "owners"}); err != nil {
 		t.Fatal(err)
 	}

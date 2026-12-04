@@ -16,7 +16,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-func BenchmarkCatalogDecode(b *testing.B) {
+func BenchmarkStateDecode(b *testing.B) {
 	owner := spiffeid.RequireFromString("spiffe://test/owner")
 	now := time.Now().UTC()
 	for _, services := range []int{100, 1000} {

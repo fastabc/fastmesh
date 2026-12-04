@@ -42,7 +42,7 @@ func TestStandbySessionAuthIncludesLeaderHint(t *testing.T) {
 		}
 		_, err = c.authorize(context.Background(), "node", "acme")
 		if status.Code(err) != codes.Unavailable || !strings.Contains(status.Convert(err).Message(), "leader:9443") {
-			t.Fatalf("standby admission omitted leader address: %v", err)
+			t.Fatalf("standby session auth omitted leader address: %v", err)
 		}
 	}
 }

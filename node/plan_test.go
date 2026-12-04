@@ -356,9 +356,9 @@ func TestHAFailoverOnPrimaryDeadlineExceeded(t *testing.T) {
 	t.Parallel()
 
 	n := &Node{cfg: Config{ConnectTimeout: time.Second}}
-	primary := &fakeCatalogServer{failure: codes.DeadlineExceeded, done: make(chan struct{})}
-	standby := &fakeCatalogServer{done: make(chan struct{})}
-	for _, server := range []*fakeCatalogServer{primary, standby} {
+	primary := &fakeEndpointServer{failure: codes.DeadlineExceeded, done: make(chan struct{})}
+	standby := &fakeEndpointServer{done: make(chan struct{})}
+	for _, server := range []*fakeEndpointServer{primary, standby} {
 		lis := bufconn.Listen(1 << 20)
 		gs := grpc.NewServer()
 		endpointv1.RegisterEndpointRegistryServer(gs, server)

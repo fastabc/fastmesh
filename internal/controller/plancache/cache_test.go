@@ -389,7 +389,7 @@ func TestCacheCanceledWaiterDoesNotCancelOtherWaiters(t *testing.T) {
 	if _, _, err := c.Resource(context.Background(), s, recipient, model.PlanTypeURL, f.now, time.Minute, nil); err != nil {
 		t.Fatal(err)
 	}
-	c.slots <- struct{}{} // Hold compilation admission, not the cache mutex.
+	c.slots <- struct{}{} // Hold compilation concurrency slot, not the cache mutex.
 	recipient.NodeID = "shared"
 	firstCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()

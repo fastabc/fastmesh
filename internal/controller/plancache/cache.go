@@ -21,7 +21,7 @@ type projection struct {
 	topology []byte
 }
 
-// ErrCapacity reports that all cold-build admission slots are occupied.
+// ErrCapacity reports that all cold-build concurrency slots are occupied.
 var ErrCapacity = errors.New("plancache: pending capacity reached")
 
 type cacheKey struct {

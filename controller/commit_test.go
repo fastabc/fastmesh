@@ -19,7 +19,7 @@ import (
 func TestServiceDeletionCanResumeAfterPartialCommit(t *testing.T) {
 	for _, operation := range []string{"DeleteService", "Apply"} {
 		t.Run(operation, func(t *testing.T) {
-			c, s, session := endpointCatalogController(t)
+			c, s, session := endpointTestController(t)
 			backing := &boundedTxnStore{Store: s, limit: 1}
 			c.objects = backing
 			ctx := context.Background()

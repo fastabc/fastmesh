@@ -100,7 +100,7 @@ func TestApplyDeclarativeReconcileAndPrune(t *testing.T) {
 	}
 	svcs, _ = backing.ListObjects(ctx, model.DefaultTenant, model.ServiceKind)
 	if len(svcs) != 2 {
-		t.Fatalf("invalid Apply mutated catalog: services = %d, want 2", len(svcs))
+		t.Fatalf("invalid Apply mutated store: services = %d, want 2", len(svcs))
 	}
 
 	// Remove billing and callers group; Apply should prune both.
@@ -121,11 +121,11 @@ func TestApplyDeclarativeReconcileAndPrune(t *testing.T) {
 		t.Fatalf("Apply(spec2): %v", err)
 	}
 	svcs, _ = backing.ListObjects(ctx, model.DefaultTenant, model.ServiceKind)
-	grants, _ := backing.ListObjects(ctx, model.DefaultTenant, model.BindPolicyKind)
-	access, _ := backing.ListObjects(ctx, model.DefaultTenant, model.AuthorizationPolicyKind)
+	bindPolicies, _ := backing.ListObjects(ctx, model.DefaultTenant, model.BindPolicyKind)
+	authzPolicies, _ := backing.ListObjects(ctx, model.DefaultTenant, model.AuthorizationPolicyKind)
 	groups, _ := backing.ListObjects(ctx, model.DefaultTenant, model.PrincipalGroupKind)
-	if len(svcs) != 1 || len(grants) != 1 || len(access) != 1 || len(groups) != 0 {
-		t.Fatalf("after prune: svcs=%d grants=%d access=%d groups=%d, want 1/1/1/0", len(svcs), len(grants), len(access), len(groups))
+	if len(svcs) != 1 || len(bindPolicies) != 1 || len(authzPolicies) != 1 || len(groups) != 0 {
+		t.Fatalf("after prune: svcs=%d bindPolicies=%d authzPolicies=%d groups=%d, want 1/1/1/0", len(svcs), len(bindPolicies), len(authzPolicies), len(groups))
 	}
 }
 

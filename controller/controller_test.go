@@ -257,7 +257,7 @@ func TestRegistrationReadsDynamicControllerAddresses(t *testing.T) {
 		RequestId:         "0123456789abcdef0123456789abcdef",
 	})
 	if err != nil {
-		t.Fatalf("Bootstrap.Register failed: %v", err)
+		t.Fatalf("RegisterNode failed: %v", err)
 	}
 	if len(resp.ControllerAddresses) != 1 || resp.ControllerAddresses[0] != lis.Addr().String() {
 		t.Fatalf("ControllerAddresses = %v, want [%s]", resp.ControllerAddresses, lis.Addr().String())
@@ -427,9 +427,9 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 	if err := c.PutAuthorizationPolicy(ctx, model.AuthorizationPolicy{Tenant: "acme", Name: "self", Service: "payments", Source: model.Principal{ID: owner}}); err != nil {
 		t.Fatal(err)
 	}
-	catalogClient := endpointv1.NewEndpointRegistryClient(conn)
+	endpointClient := endpointv1.NewEndpointRegistryClient(conn)
 	epReq := &endpointv1.RegisterEndpointRequest{NodeId: register.NodeId, Service: "payments", Port: "api", InstanceId: "payments-1", Generation: 1, Address: "127.0.0.1:8443", Ready: true}
-	lease, err := catalogClient.RegisterEndpoint(ctx, epReq)
+	lease, err := endpointClient.RegisterEndpoint(ctx, epReq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,8 +453,8 @@ func TestStandaloneControllerLifecycle(t *testing.T) {
 		t.Fatalf("incomplete plan: %+v", plan)
 	}
 	epReq.NodeId = "forged"
-	if _, err := catalogClient.RegisterEndpoint(ctx, epReq); status.Code(err) != codes.PermissionDenied {
-		t.Fatalf("forged catalog peer: %v", err)
+	if _, err := endpointClient.RegisterEndpoint(ctx, epReq); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("forged endpoint registry peer: %v", err)
 	}
 	if _, err := discovery.FetchSnapshot(ctx, &discoveryv1.FetchSnapshotRequest{Node: &discoveryv1.Node{Id: register.NodeId}, Tenant: "other", TypeUrl: model.PlanTypeURL}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("cross-tenant fetch: %v", err)

@@ -17,7 +17,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
-func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, model.NodeIdentity) {
+func endpointTestController(t *testing.T) (*Controller, *memory.Store, model.NodeIdentity) {
 	t.Helper()
 	ctx := context.Background()
 	s := memory.New()
@@ -37,7 +37,7 @@ func endpointCatalogController(t *testing.T) (*Controller, *memory.Store, model.
 }
 
 func TestPutServicePreservesDesiredPortsWithoutMutatingCaller(t *testing.T) {
-	c, s, _ := endpointCatalogController(t)
+	c, s, _ := endpointTestController(t)
 	desired := model.Service{Tenant: "acme", Name: "payments", Ports: []model.ServicePort{{Name: "api", Number: 9090, Protocol: "http"}}, RequiresL7: true}
 	if err := c.PutService(context.Background(), desired); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestPutServicePreservesDesiredPortsWithoutMutatingCaller(t *testing.T) {
 }
 
 func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
-	c, s, session := endpointCatalogController(t)
+	c, s, session := endpointTestController(t)
 	ctx := context.Background()
 	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	req := endpoint.Registration{Service: "payments", Port: "api", InstanceID: "live", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true}
@@ -106,7 +106,7 @@ func TestDeleteServiceCascadesLiveEndpointsAndTombstones(t *testing.T) {
 }
 
 func TestDeleteServiceAndAdminDeletesRejectInvalidInputWithoutSideEffects(t *testing.T) {
-	c, s, session := endpointCatalogController(t)
+	c, s, session := endpointTestController(t)
 	ctx := context.Background()
 	m := endpoint.Manager{Objects: s, CanBind: testCanBindFromViewer(s)}
 	req := endpoint.Registration{Service: "payments", Port: "api", InstanceID: "live", Generation: 1, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Ready: true}
@@ -352,7 +352,7 @@ func TestExplainAccessDiagnosticReasons(t *testing.T) {
 }
 
 func TestDeleteServiceRevokesBindAndAuthorizationPolicies(t *testing.T) {
-	c, s, session := endpointCatalogController(t)
+	c, s, session := endpointTestController(t)
 	ctx := context.Background()
 	consumer := spiffeid.RequireFromString("spiffe://test/orders")
 

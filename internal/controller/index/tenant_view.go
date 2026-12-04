@@ -31,12 +31,12 @@ type TenantView struct {
 	// objects holds the topology snapshot as of the start of TopologyEpoch.
 	// Pure lease renewals do not rewrite endpoint objects here; use
 	// EndpointDeadline for current lease expirations and never use View() for CAS.
-	objects    map[store.ObjectKey]store.Object
-	grants     map[store.ObjectKey]model.BindPolicy
-	groups     map[string]model.PrincipalGroup
-	bindOwners *BindOwners
-	deadlines  deadlineShards
-	state      *sharedState
+	objects      map[store.ObjectKey]store.Object
+	bindPolicies map[store.ObjectKey]model.BindPolicy
+	groups       map[string]model.PrincipalGroup
+	bindOwners   *BindOwners
+	deadlines    deadlineShards
+	state        *sharedState
 }
 
 // BindOwners returns the immutable binding ownership index for this revision.

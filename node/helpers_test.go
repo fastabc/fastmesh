@@ -224,7 +224,7 @@ func (o *countingObserver) ControlContact(_ string, err error) {
 	}
 }
 
-type fakeCatalogServer struct {
+type fakeEndpointServer struct {
 	endpointv1.UnimplementedEndpointRegistryServer
 	mu                      sync.Mutex
 	attempts, registrations int
@@ -234,7 +234,7 @@ type fakeCatalogServer struct {
 	doneOnce                sync.Once
 }
 
-func (s *fakeCatalogServer) RenewEndpoint(_ context.Context, r *endpointv1.EndpointRequest) (*endpointv1.EndpointLease, error) {
+func (s *fakeEndpointServer) RenewEndpoint(_ context.Context, r *endpointv1.EndpointRequest) (*endpointv1.EndpointLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.attempts++
@@ -248,7 +248,7 @@ func (s *fakeCatalogServer) RenewEndpoint(_ context.Context, r *endpointv1.Endpo
 	return &endpointv1.EndpointLease{ExpiresAt: timestamppb.New(time.Now().Add(3 * time.Second))}, nil
 }
 
-func (s *fakeCatalogServer) RegisterEndpoint(_ context.Context, r *endpointv1.RegisterEndpointRequest) (*endpointv1.EndpointLease, error) {
+func (s *fakeEndpointServer) RegisterEndpoint(_ context.Context, r *endpointv1.RegisterEndpointRequest) (*endpointv1.EndpointLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.registrations++

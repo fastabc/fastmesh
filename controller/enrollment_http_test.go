@@ -186,9 +186,9 @@ func testManagedEnrollment(t *testing.T, backing interface {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	bootstrapClient := registrationv1.NewRegistrationServiceClient(conn)
+	registrationClient := registrationv1.NewRegistrationServiceClient(conn)
 	rewritten := "fmreg" + strings.TrimPrefix(token.Raw, "fmenroll")
-	if _, err := bootstrapClient.RegisterNode(ctx, &registrationv1.RegisterNodeRequest{RequestId: "0123456789abcdef0123456789abcdef", RegistrationToken: rewritten}); status.Code(err) != codes.PermissionDenied {
+	if _, err := registrationClient.RegisterNode(ctx, &registrationv1.RegisterNodeRequest{RequestId: "0123456789abcdef0123456789abcdef", RegistrationToken: rewritten}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("managed token accepted by bootstrap enrollment: %v", err)
 	}
 	otherPeer := discoveryv1.NewDiscoveryClient(conn)

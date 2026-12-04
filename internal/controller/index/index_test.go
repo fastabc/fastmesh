@@ -53,7 +53,7 @@ func TestCompleteRevisionPublishesAtomicStateAndKeepsPreviousView(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One transaction removes the old owner and grants a replacement. Readers
+	// One transaction removes the old owner and adds a replacement bind policy. Readers
 	// must see the whole revision, never an intermediate union of authorities.
 	replacement := object(t, model.BindPolicyKind, "new", model.BindPolicy{Tenant: "default", Service: "api", Principal: model.Principal{ID: caller}})
 	e := model.Endpoint{Tenant: "default", Service: "api", Port: "tcp", InstanceID: "new", Owner: owner, Address: netip.MustParseAddrPort("127.0.0.1:80"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: time.Now().Add(time.Minute)}
@@ -84,7 +84,7 @@ func TestCompleteRevisionPublishesAtomicStateAndKeepsPreviousView(t *testing.T) 
 		t.Fatal("partial transaction or mutated previous snapshot")
 	}
 	if next.CanBind("api", owner) || !next.CanBind("api", caller) || !old.CanBind("api", owner) {
-		t.Fatal("lease admission index mixed grant revisions")
+		t.Fatal("bind ownership index mixed bind policy revisions")
 	}
 	p, err := compiler.Compile(nextCat, next.Revision, model.NodeIdentity{Tenant: "default", NodeID: "node", WorkloadID: caller}, time.Now(), time.Minute)
 	if err != nil || len(p.Outbound) != 1 || len(p.Outbound[0].Endpoints) != 0 || len(p.Outbound[0].Owners) != 1 || p.Outbound[0].Owners[0] != caller {
@@ -94,7 +94,7 @@ func TestCompleteRevisionPublishesAtomicStateAndKeepsPreviousView(t *testing.T) 
 	i.apply(store.RevisionBatch{Revision: v.Revision, Events: []store.Event{{Type: store.EventPut, Object: grant}}})
 	same, _ := i.TenantView(ctx, "default")
 	if same != next {
-		t.Fatal("replayed revision replaced catalog")
+		t.Fatal("replayed revision replaced tenant view")
 	}
 	view := next.View()
 	for r, objects := range view.Objects {
