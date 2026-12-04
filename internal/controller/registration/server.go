@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -72,9 +73,14 @@ func (s *Server) RegisterNode(ctx context.Context, req *registrationv1.RegisterN
 			Tenant:     tok.Tenant,
 			Intent:     model.IntentActive,
 		}
-		// The controller's cell establishes the node's managed cell label.
-		if s.Cell != "" {
-			node.ManagedLabels = map[string]string{label: s.Cell}
+		// Inherit authoritative labels from the registration token, then stamp
+		// the controller's cell so cell binding cannot be overridden.
+		if len(tok.Labels) > 0 || s.Cell != "" {
+			node.ManagedLabels = make(map[string]string, len(tok.Labels)+1)
+			maps.Copy(node.ManagedLabels, tok.Labels)
+			if s.Cell != "" {
+				node.ManagedLabels[label] = s.Cell
+			}
 		}
 		capabilities := slices.Clone(req.GetCapabilities())
 		if !slices.Contains(capabilities, model.PlanCapability) {

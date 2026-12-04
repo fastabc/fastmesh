@@ -43,10 +43,17 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 	observed := n.Status
 	capabilities := observed.ReportedCapabilities
 	cell := n.ManagedLabels[c.enrollmentCellLabel()]
+	var labels map[string]string
+	if len(observed.ReportedLabels) > 0 || len(n.ManagedLabels) > 0 {
+		labels = make(map[string]string, len(observed.ReportedLabels)+len(n.ManagedLabels))
+		maps.Copy(labels, observed.ReportedLabels)
+		// Authoritative control-plane ManagedLabels take precedence over self-reported labels.
+		maps.Copy(labels, n.ManagedLabels)
+	}
 	return discovery.Session{
 		Identity: model.NodeIdentity{Tenant: n.Tenant, NodeID: n.ID, WorkloadID: n.WorkloadID},
 		Cell:     cell,
-		Labels:   maps.Clone(observed.ReportedLabels),
+		Labels:   labels,
 		Node:     &discoveryv1.Node{Id: n.ID, WorkloadId: n.WorkloadID.String(), Capabilities: capabilities, Intent: n.Intent, Generation: n.Generation, ObservedIntent: observed.ObservedIntent, ObservedGeneration: observed.ObservedGeneration},
 	}, nil
 }
