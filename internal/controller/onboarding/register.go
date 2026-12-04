@@ -17,6 +17,7 @@ import (
 const (
 	KindOnboardingResult       = "OnboardingResult"
 	defaultOnboardingResultTTL = 24 * time.Hour
+	maxPrunePerPass            = 256
 )
 
 // Register consumes a registration token and creates the complete Node in one
@@ -182,7 +183,8 @@ func (m *Manager) commit(ctx context.Context, raw, workload, requestID string, m
 
 // PruneExpired removes expired RegistrationToken, EnrollmentToken, and
 // OnboardingResult records at most once per PruneInterval (or sooner when a
-// newly created record expires).
+// newly created record expires). Deletions are batched by MaxTransactionChanges
+// and bounded to maxPrunePerPass per pass so reconciliation stays within budget.
 func (m *Manager) PruneExpired(ctx context.Context) error {
 	now := m.clock().UTC()
 	m.pruneMu.Lock()
@@ -194,6 +196,9 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 
 	interval := m.pruneInterval()
 	earliest := now.Add(interval)
+	expired := make([]store.Object, 0, maxPrunePerPass)
+	hasMore := false
+
 	regTokens, err := m.objects.ListObjects(ctx, model.SystemTenant, KindRegistrationToken)
 	if err != nil {
 		return err
@@ -217,41 +222,58 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := store.DeleteObjectIfVersion(ctx, m.objects, obj.Key, obj.ResourceVersion); err != nil && !errors.Is(err, store.ErrNotFound) {
-			if _, fenced := store.LeaderHint(err); fenced {
+		if len(expired) >= maxPrunePerPass {
+			hasMore = true
+			break
+		}
+		expired = append(expired, obj)
+	}
+	if !hasMore {
+		results, err := m.objects.ListObjects(ctx, model.SystemTenant, KindOnboardingResult)
+		if err != nil {
+			return err
+		}
+		for _, obj := range results {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if !errors.Is(err, store.ErrConflict) {
-				return err
+			rec, err := decodeOnboardingRecord(obj.Data)
+			if err != nil || rec.ExpiresAt.IsZero() {
+				continue
 			}
+			if now.Before(rec.ExpiresAt) {
+				if rec.ExpiresAt.Before(earliest) {
+					earliest = rec.ExpiresAt
+				}
+				continue
+			}
+			if len(expired) >= maxPrunePerPass {
+				hasMore = true
+				break
+			}
+			expired = append(expired, obj)
 		}
 	}
-	results, err := m.objects.ListObjects(ctx, model.SystemTenant, KindOnboardingResult)
-	if err != nil {
-		return err
+
+	batchSize := store.MaxTransactionChanges(m.objects)
+	if batchSize <= 0 || batchSize > maxPrunePerPass {
+		batchSize = maxPrunePerPass
 	}
-	for _, obj := range results {
+	for start := 0; start < len(expired); start += batchSize {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rec, err := decodeOnboardingRecord(obj.Data)
-		if err != nil || rec.ExpiresAt.IsZero() {
-			continue
+		end := min(start+batchSize, len(expired))
+		if err := m.deleteExpiredBatch(ctx, expired[start:end]); err != nil {
+			return err
 		}
-		if now.Before(rec.ExpiresAt) {
-			if rec.ExpiresAt.Before(earliest) {
-				earliest = rec.ExpiresAt
-			}
-			continue
-		}
-		if err := store.DeleteObjectIfVersion(ctx, m.objects, obj.Key, obj.ResourceVersion); err != nil && !errors.Is(err, store.ErrNotFound) {
-			if _, fenced := store.LeaderHint(err); fenced {
-				return err
-			}
-			if !errors.Is(err, store.ErrConflict) {
-				return err
-			}
-		}
+	}
+
+	if hasMore {
+		m.pruneMu.Lock()
+		m.nextPrune = now
+		m.pruneMu.Unlock()
+		return nil
 	}
 	floor := now.Add(min(time.Second, interval))
 	if earliest.Before(floor) {
@@ -260,5 +282,45 @@ func (m *Manager) PruneExpired(ctx context.Context) error {
 	m.pruneMu.Lock()
 	m.nextPrune = earliest
 	m.pruneMu.Unlock()
+	return nil
+}
+
+func (m *Manager) deleteExpiredBatch(ctx context.Context, batch []store.Object) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	changes := make([]store.ObjectChange, 0, len(batch))
+	for _, obj := range batch {
+		changes = append(changes, store.ObjectChange{Object: obj, Delete: true})
+	}
+	err := store.ApplyObjects(ctx, m.objects, changes)
+	if err == nil {
+		return nil
+	}
+	var notLeader *store.NotLeaderError
+	if errors.As(err, &notLeader) {
+		return err
+	}
+	if !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrTransactionUnsupported) && !errors.Is(err, store.ErrTransactionTooLarge) {
+		return err
+	}
+	// Fall back to single-object conditional deletes when a batch conflicts
+	// with a concurrent update/deletion (or the backend lacks transactions).
+	for _, obj := range batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		delErr := store.DeleteObjectIfVersion(ctx, m.objects, obj.Key, obj.ResourceVersion)
+		if delErr == nil || errors.Is(delErr, store.ErrNotFound) {
+			continue
+		}
+		if errors.As(delErr, &notLeader) {
+			return delErr
+		}
+		if errors.Is(delErr, store.ErrConflict) {
+			continue
+		}
+		return delErr
+	}
 	return nil
 }
