@@ -288,6 +288,15 @@ func (c State) trafficFor(tenant, service, port string) *model.TrafficConfig {
 		if cloned.RateLimit != nil {
 			merged.RateLimit = cloned.RateLimit
 		}
+		if cloned.SlowStart != nil {
+			merged.SlowStart = cloned.SlowStart
+		}
+		if cloned.Mirror != nil {
+			merged.Mirror = cloned.Mirror
+		}
+		if cloned.Fault != nil {
+			merged.Fault = cloned.Fault
+		}
 	}
 	for _, tp := range policies {
 		if tp.Port == "" {

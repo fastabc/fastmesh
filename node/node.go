@@ -45,6 +45,11 @@ type Config struct {
 	// ControlOnly runs registration, auto-renewal, and ControlConn() without
 	// subscribing to fastmesh.plan.v1 or validating ListenAddress.
 	ControlOnly bool
+	// RelayAddrs lists external relay endpoints advertised for NAT-behind services.
+	RelayAddrs []string
+	// HealthCheck optionally runs periodic readiness probes for bound listeners.
+	HealthCheck         func(context.Context) error
+	HealthCheckInterval time.Duration
 }
 
 // Node embeds control-plane synchronization and local service communication.

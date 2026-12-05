@@ -130,7 +130,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 			}
 			remaining--
 			dialCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
-			conn, err := r.dialMTLS(dialCtx, endpoint.Address.String(), cfg)
+			conn, viaRelay, err := r.dialEndpointMTLS(dialCtx, p.Cell, endpoint, cfg, attemptTimeout)
 			cancel()
 			if err != nil {
 				if canceled := ctx.Err(); canceled != nil {
@@ -148,6 +148,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 							Duration:   time.Since(dialStarted),
 							Err:        canceled,
 							Ejected:    ejected,
+							ViaRelay:   viaRelay,
 						})
 					}
 					return nil, canceled
@@ -182,6 +183,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 						Duration:   time.Since(dialStarted),
 						Err:        err,
 						Ejected:    ejected,
+						ViaRelay:   viaRelay,
 					})
 				}
 				return nil, err
@@ -195,6 +197,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 					Attempts:   attempts,
 					Duration:   time.Since(dialStarted),
 					Ejected:    ejected,
+					ViaRelay:   viaRelay,
 				})
 			}
 			return tracked, nil

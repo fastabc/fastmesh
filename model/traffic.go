@@ -190,16 +190,72 @@ func (r *RateLimitPolicy) Validate() error {
 	return nil
 }
 
+// SlowStartPolicy ramps up traffic weight linearly for newly serving endpoints
+// over Window to protect cold-start caches/runtimes.
+type SlowStartPolicy struct {
+	Window           time.Duration `json:"window"`
+	MinWeightPercent int           `json:"min_weight_percent"`
+}
+
+func (s *SlowStartPolicy) Validate() error {
+	if s == nil {
+		return nil
+	}
+	if s.Window <= 0 || s.MinWeightPercent < 1 || s.MinWeightPercent > 99 {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// MirrorPolicy asynchronously duplicates a percentage of outbound traffic to a
+// shadow service without blocking the primary request path.
+type MirrorPolicy struct {
+	Service    ServiceRef    `json:"service"`
+	Percentage float64       `json:"percentage"`
+	Timeout    time.Duration `json:"timeout,omitempty"`
+}
+
+func (m *MirrorPolicy) Validate() error {
+	if m == nil {
+		return nil
+	}
+	if !m.Service.Valid() || m.Percentage <= 0 || m.Percentage > 100 || m.Timeout < 0 {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// FaultInjectionPolicy injects controlled client-side delay and/or abort codes
+// for chaos testing.
+type FaultInjectionPolicy struct {
+	Delay      time.Duration `json:"delay,omitempty"`
+	AbortCode  int           `json:"abort_code,omitempty"`
+	Percentage float64       `json:"percentage"`
+}
+
+func (f *FaultInjectionPolicy) Validate() error {
+	if f == nil {
+		return nil
+	}
+	if f.Percentage <= 0 || f.Percentage > 100 || f.Delay < 0 || f.AbortCode < 0 || (f.Delay == 0 && f.AbortCode == 0) {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // TrafficConfig holds the orthogonal traffic governance knobs projected onto
 // OutboundService entries.
 type TrafficConfig struct {
-	Timeout          *TimeoutPolicy      `json:"timeout,omitempty"`
-	Retry            *RetryPolicy        `json:"retry,omitempty"`
-	OutlierDetection *OutlierDetection   `json:"outlier_detection,omitempty"`
-	CellAffinity     *CellAffinityPolicy `json:"cell_affinity,omitempty"`
-	Weights          []WeightedTarget    `json:"weights,omitempty"`
-	HeaderRoutes     []HeaderRoute       `json:"header_routes,omitempty"`
-	RateLimit        *RateLimitPolicy    `json:"rate_limit,omitempty"`
+	Timeout          *TimeoutPolicy        `json:"timeout,omitempty"`
+	Retry            *RetryPolicy          `json:"retry,omitempty"`
+	OutlierDetection *OutlierDetection     `json:"outlier_detection,omitempty"`
+	CellAffinity     *CellAffinityPolicy   `json:"cell_affinity,omitempty"`
+	Weights          []WeightedTarget      `json:"weights,omitempty"`
+	HeaderRoutes     []HeaderRoute         `json:"header_routes,omitempty"`
+	RateLimit        *RateLimitPolicy      `json:"rate_limit,omitempty"`
+	SlowStart        *SlowStartPolicy      `json:"slow_start,omitempty"`
+	Mirror           *MirrorPolicy         `json:"mirror,omitempty"`
+	Fault            *FaultInjectionPolicy `json:"fault,omitempty"`
 }
 
 func (c *TrafficConfig) Validate() error {
@@ -229,6 +285,15 @@ func (c *TrafficConfig) Validate() error {
 		}
 	}
 	if err := c.RateLimit.Validate(); err != nil {
+		return err
+	}
+	if err := c.SlowStart.Validate(); err != nil {
+		return err
+	}
+	if err := c.Mirror.Validate(); err != nil {
+		return err
+	}
+	if err := c.Fault.Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -286,6 +351,18 @@ func (c *TrafficConfig) Clone() *TrafficConfig {
 	if c.RateLimit != nil {
 		cp := *c.RateLimit
 		out.RateLimit = &cp
+	}
+	if c.SlowStart != nil {
+		cp := *c.SlowStart
+		out.SlowStart = &cp
+	}
+	if c.Mirror != nil {
+		cp := *c.Mirror
+		out.Mirror = &cp
+	}
+	if c.Fault != nil {
+		cp := *c.Fault
+		out.Fault = &cp
 	}
 	return out
 }

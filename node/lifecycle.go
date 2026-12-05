@@ -97,6 +97,9 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		renewLaunched = true
 		go n.runAutoRenew()
 	}
+	if n.cfg.HealthCheck != nil {
+		go n.runHealthCheck(n.ctx)
+	}
 	go func() { <-n.ctx.Done(); _ = n.Close() }()
 	return n.awaitUsablePlan(ctx, ready)
 }

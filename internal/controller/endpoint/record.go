@@ -32,7 +32,7 @@ func Decode(obj store.Object) (Record, error) {
 		if !record.RetainUntil.After(record.RemovedAt) {
 			return record, model.ErrInvalid
 		}
-	} else if !model.ExactName(e.Port) || !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() || e.Address.Addr().IsMulticast() || e.LeaseExpiresAt.IsZero() {
+	} else if !model.ExactName(e.Port) || (!e.HasDirectAddr() && !e.HasRelayPath()) || e.LeaseExpiresAt.IsZero() {
 		return record, model.ErrInvalid
 	}
 	return record, nil

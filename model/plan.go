@@ -105,7 +105,7 @@ func (out OutboundService) ValidFor(tenant string) bool {
 	instances := make(map[string]bool, len(out.Endpoints))
 	for _, e := range out.Endpoints {
 		instance := e.Owner.String() + "/" + e.InstanceID
-		if instances[instance] || e.Tenant != effectiveTenant || e.Service != out.Service || e.Port != out.Port.Name || e.Owner.IsZero() || !ExactName(e.InstanceID) || e.Generation == 0 || !(e.Ready || e.Serving) || !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() || e.Address.Addr().IsMulticast() || e.LeaseExpiresAt.IsZero() {
+		if instances[instance] || e.Tenant != effectiveTenant || e.Service != out.Service || e.Port != out.Port.Name || e.Owner.IsZero() || !ExactName(e.InstanceID) || e.Generation == 0 || !(e.Ready || e.Serving) || (!e.HasDirectAddr() && !e.HasRelayPath()) || e.LeaseExpiresAt.IsZero() {
 			return false
 		}
 		instances[instance] = true

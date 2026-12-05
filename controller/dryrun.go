@@ -207,9 +207,33 @@ func (c *Controller) DryRunApply(ctx context.Context, spec MeshSpec) (DryRunResu
 		if err != nil {
 			return DryRunResult{}, err
 		}
-		for _, n := range nodes {
-			if n.Intent != model.IntentDisabled {
-				result.AffectedNodes = append(result.AffectedNodes, n.ID)
+		hasGlobalChange := false
+		for _, ch := range result.Changes {
+			if ch.Kind == model.PrincipalGroupKind || ch.Kind == model.TrustBundleKind {
+				hasGlobalChange = true
+				break
+			}
+		}
+		if hasGlobalChange || len(result.AffectedServices) == 0 {
+			for _, n := range nodes {
+				if n.Intent != model.IntentDisabled {
+					result.AffectedNodes = append(result.AffectedNodes, n.ID)
+				}
+			}
+		} else if decoded, decErr := compiler.Decode(view, tenant); decErr == nil {
+			depGraph := compiler.BuildDepGraph(tenant, decoded)
+			impacted := depGraph.AffectedWorkloads(result.AffectedServices)
+			impactedSet := make(map[string]struct{}, len(impacted))
+			for _, id := range impacted {
+				impactedSet[id.String()] = struct{}{}
+			}
+			for _, n := range nodes {
+				if n.Intent == model.IntentDisabled {
+					continue
+				}
+				if _, ok := impactedSet[n.WorkloadID.String()]; ok {
+					result.AffectedNodes = append(result.AffectedNodes, n.ID)
+				}
 			}
 		}
 	}
