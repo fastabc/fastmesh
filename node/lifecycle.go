@@ -69,6 +69,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		n.mu.Unlock()
 		n.startHostConfigs(recipient)
 		n.startHostResourceReporter(recipient)
+		n.startQuotaClient(recipient)
 		if n.autoRenewEnabled() {
 			renewLaunched = true
 			go n.runAutoRenew()
@@ -101,6 +102,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	launched = true
 	n.startHostConfigs(recipient)
 	n.startHostResourceReporter(recipient)
+	n.startQuotaClient(recipient)
 	go n.runControl(cfg, runDone)
 	if n.autoRenewEnabled() {
 		renewLaunched = true
@@ -139,6 +141,7 @@ func (n *Node) Run(ctx context.Context) error {
 // The caller owns the identity Source.
 func (n *Node) Close() error {
 	n.closeOnce.Do(func() {
+		n.flushQuotaOnClose()
 		n.mu.Lock()
 		n.closed = true
 		waitStart, cancel, baseCancel := n.starting || n.started, n.cancel, n.baseCancel
@@ -158,6 +161,7 @@ func (n *Node) Close() error {
 			<-n.renewDone
 			n.hcWG.Wait()
 			n.hrWG.Wait()
+			n.quotaWG.Wait()
 		}
 		n.mu.Lock()
 		tunnels := make([]*Tunnel, 0, len(n.tunnels))

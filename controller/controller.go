@@ -13,6 +13,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/index"
 	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/internal/controller/plancache"
+	"github.com/fastabc/fastmesh/internal/controller/quota"
 	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
 	"github.com/fastabc/fastmesh/internal/controller/telemetry"
 	"github.com/fastabc/fastmesh/model"
@@ -53,6 +54,7 @@ type Config struct {
 	grpcRegistrars []func(*grpc.Server)
 	enrollment     *EnrollmentConfig
 	resources      telemetry.Config
+	quota          quota.Config
 }
 
 type Option func(*Config)
@@ -75,6 +77,7 @@ type Controller struct {
 	index             *index.Index
 	hostconfigs       *plancache.HostConfigManager
 	resources         *telemetry.MemoryStore
+	quotas            *quota.Manager
 	plans             plancache.Cache
 	discoverySrv      atomic.Pointer[discovery.Server]
 }
@@ -148,6 +151,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
 	c.hostconfigs = plancache.NewHostConfigManager(watchable, viewer)
 	c.resources = telemetry.NewMemoryStore(cfg.resources)
+	c.quotas = quota.NewManager(c.objects, viewer, cfg.quota)
 	c.sessionauth = &sessionauth.Authenticator{
 		Objects:         c.objects,
 		NodeObject:      c.index.NodeObject,

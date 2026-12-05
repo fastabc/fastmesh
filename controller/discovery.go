@@ -9,8 +9,8 @@ import (
 	discoveryv1 "github.com/fastabc/fastmesh/api/discovery/v1"
 	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/plancache"
-	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/internal/plansign"
+	"github.com/fastabc/fastmesh/model"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -59,6 +59,18 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 }
 
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {
+	if r.TypeURL == model.QuotaTypeURL {
+		inputRev, rev, resource, signFn, err := c.quotas.BuildSnapshot(ctx, r.Session.Identity.Tenant, c.cfg.Identity)
+		if err != nil {
+			return discovery.Artifact{}, err
+		}
+		return discovery.Artifact{
+			InputRevision: inputRev,
+			Revision:      rev,
+			Resources:     []*discoveryv1.Resource{resource},
+			Sign:          signFn,
+		}, nil
+	}
 	if ns, ok := model.ParseHostConfigTypeURL(r.TypeURL); ok {
 		inputRev, rev, resource, signFn, err := c.hostconfigs.Build(ctx, r.Session.Identity, r.Session.Cell, r.Session.Labels, ns, c.cfg.Identity)
 		if errors.Is(err, model.ErrHostConfigTooLarge) {
@@ -128,6 +140,9 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 }
 
 func (c *Controller) watch(ctx context.Context, session discovery.Session, typeURL string) (<-chan struct{}, error) {
+	if typeURL == model.QuotaTypeURL {
+		return c.quotas.Subscribe(ctx, session.Identity.Tenant)
+	}
 	if ns, ok := model.ParseHostConfigTypeURL(typeURL); ok {
 		return c.hostconfigs.Subscribe(ctx, session.Identity.Tenant, ns)
 	}

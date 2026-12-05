@@ -13,10 +13,12 @@ import (
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	quotav1 "github.com/fastabc/fastmesh/internal/api/quota/v1"
 	telemetryv1 "github.com/fastabc/fastmesh/internal/api/telemetry/v1"
 	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
+	"github.com/fastabc/fastmesh/internal/controller/quota"
 	"github.com/fastabc/fastmesh/internal/controller/registration"
 	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
 	"github.com/fastabc/fastmesh/internal/controller/storeschema"
@@ -63,6 +65,13 @@ func (c *Controller) RegisterServices(gs *grpc.Server) {
 	}})
 	telemetryv1.RegisterTelemetryServiceServer(gs, &telemetry.Server{
 		Store: c.resources,
+		AuthorizeSession: func(ctx context.Context, nodeID string) (model.Node, error) {
+			return c.sessionauth.AuthorizeReadSession(ctx, nodeID, "")
+		},
+	})
+	quotav1.RegisterQuotaServiceServer(gs, &quota.Server{
+		Manager:         c.quotas,
+		AuthorizeLeader: c.requireLeader,
 		AuthorizeSession: func(ctx context.Context, nodeID string) (model.Node, error) {
 			return c.sessionauth.AuthorizeReadSession(ctx, nodeID, "")
 		},
@@ -192,6 +201,21 @@ func (c *Controller) Run(ctx context.Context) error {
 			_ = c.elector.Release(releaseCtx)
 		}()
 	}
+	wasActive := c.Active()
+	if wasActive && c.quotas != nil {
+		if err := c.quotas.LoadFromStore(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("controller: initial quota load failed", "error", err)
+		}
+	}
+	defer func() {
+		if c.quotas != nil && (c.Active() || wasActive) {
+			flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := c.quotas.FlushCheckpoints(flushCtx, true); err != nil {
+				slog.Warn("controller: final quota checkpoint flush failed", "error", err)
+			}
+		}
+	}()
 	tick := time.NewTicker(c.cfg.ReconcileInterval)
 	defer tick.Stop()
 	reconcileBackoff := backoff.Jittered{Base: min(c.cfg.ReconcileInterval, 30*time.Second), Max: 30 * time.Second}
@@ -202,13 +226,27 @@ func (c *Controller) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-tick.C:
 		}
+		now := time.Now()
 		if c.resources != nil {
-			c.resources.Prune(time.Now())
+			c.resources.Prune(now)
 		}
-		if !c.Active() {
+		active := c.Active()
+		if active && !wasActive && c.quotas != nil {
+			if err := c.quotas.LoadFromStore(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("controller: quota load on leader activation failed", "error", err)
+			}
+		}
+		wasActive = active
+		if !active {
 			continue
 		}
-		if time.Now().Before(retryAt) {
+		if c.quotas != nil {
+			c.quotas.PruneExpiredLeases(now)
+			if err := c.quotas.FlushCheckpoints(ctx, false); err != nil && ctx.Err() == nil {
+				slog.Warn("controller: quota checkpoint flush failed", "error", err)
+			}
+		}
+		if now.Before(retryAt) {
 			continue
 		}
 		if err := c.reconcile(ctx); err != nil {

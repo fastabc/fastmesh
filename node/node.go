@@ -60,6 +60,8 @@ type Config struct {
 	HostConfigs map[string]HostConfigHandler
 	// hostResourceReporter configures periodic and high-water host resource reporting.
 	hostResourceReporter *hostResourceReporterConfig
+	// quotaClient configures the distributed UsageQuota credit-lease client.
+	quotaClient *QuotaClientConfig
 }
 
 // Node embeds control-plane synchronization and local service communication.
@@ -99,6 +101,8 @@ type Node struct {
 	lastHostRes       model.HostResourceSnapshot
 	hasLastHostRes    bool
 	hrWG              sync.WaitGroup
+	quota             *QuotaClient
+	quotaWG           sync.WaitGroup
 	closeOnce         sync.Once
 	closeErr          error
 }

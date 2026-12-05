@@ -1,0 +1,37 @@
+syntax = "proto3";
+package fastmesh.quota.v1;
+option go_package = "github.com/fastabc/fastmesh/internal/api/quota/v1;quotav1";
+
+service QuotaService {
+  rpc SyncQuota(SyncQuotaRequest) returns (SyncQuotaResponse);
+}
+
+message SyncQuotaRequest {
+  string node_id = 1;
+  repeated QuotaUsageDelta deltas = 2;
+}
+
+message QuotaUsageDelta {
+  string tenant = 1;
+  string metric = 2;
+  int64 consumed_delta = 3;
+  int64 request_credit = 4;
+  int64 seq_id = 5;
+  bool release_lease = 6;
+}
+
+message SyncQuotaResponse {
+  repeated QuotaLeaseGrant grants = 1;
+}
+
+message QuotaLeaseGrant {
+  string tenant = 1;
+  string metric = 2;
+  int64 granted_credit = 3;
+  int64 lease_ttl_ms = 4;
+  bool exhausted = 5;
+  int64 ack_seq_id = 6;
+  string on_unreachable = 7;
+  int64 grace_allowance = 8;
+  int64 remaining_global = 9;
+}
