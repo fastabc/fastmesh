@@ -68,6 +68,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		n.controlState = "connected"
 		n.mu.Unlock()
 		n.startHostConfigs(recipient)
+		n.startHostResourceReporter(recipient)
 		if n.autoRenewEnabled() {
 			renewLaunched = true
 			go n.runAutoRenew()
@@ -99,6 +100,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	n.mu.Unlock()
 	launched = true
 	n.startHostConfigs(recipient)
+	n.startHostResourceReporter(recipient)
 	go n.runControl(cfg, runDone)
 	if n.autoRenewEnabled() {
 		renewLaunched = true
@@ -155,6 +157,7 @@ func (n *Node) Close() error {
 			<-runDone
 			<-n.renewDone
 			n.hcWG.Wait()
+			n.hrWG.Wait()
 		}
 		n.mu.Lock()
 		tunnels := make([]*Tunnel, 0, len(n.tunnels))

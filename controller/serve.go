@@ -13,12 +13,14 @@ import (
 	endpointv1 "github.com/fastabc/fastmesh/api/endpoint/v1"
 	registrationv1 "github.com/fastabc/fastmesh/api/registration/v1"
 	"github.com/fastabc/fastmesh/identity/spiffe"
+	telemetryv1 "github.com/fastabc/fastmesh/internal/api/telemetry/v1"
 	"github.com/fastabc/fastmesh/internal/backoff"
 	"github.com/fastabc/fastmesh/internal/controller/discovery"
 	"github.com/fastabc/fastmesh/internal/controller/endpoint"
 	"github.com/fastabc/fastmesh/internal/controller/registration"
 	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
 	"github.com/fastabc/fastmesh/internal/controller/storeschema"
+	"github.com/fastabc/fastmesh/internal/controller/telemetry"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"google.golang.org/grpc"
@@ -59,6 +61,12 @@ func (c *Controller) RegisterServices(gs *grpc.Server) {
 		session, err := c.authorize(ctx, id, "")
 		return endpoint.SessionInfo{Identity: session.Identity, Cell: session.Cell, Labels: session.Labels}, err
 	}})
+	telemetryv1.RegisterTelemetryServiceServer(gs, &telemetry.Server{
+		Store: c.resources,
+		AuthorizeSession: func(ctx context.Context, nodeID string) (model.Node, error) {
+			return c.sessionauth.AuthorizeReadSession(ctx, nodeID, "")
+		},
+	})
 	for _, register := range c.cfg.grpcRegistrars {
 		register(gs)
 	}
@@ -193,6 +201,9 @@ func (c *Controller) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
+		}
+		if c.resources != nil {
+			c.resources.Prune(time.Now())
 		}
 		if !c.Active() {
 			continue

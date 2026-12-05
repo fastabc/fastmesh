@@ -58,6 +58,8 @@ type Config struct {
 	HealthCheckInterval time.Duration
 	// HostConfigs registers per-namespace HostConfig update handlers.
 	HostConfigs map[string]HostConfigHandler
+	// hostResourceReporter configures periodic and high-water host resource reporting.
+	hostResourceReporter *hostResourceReporterConfig
 }
 
 // Node embeds control-plane synchronization and local service communication.
@@ -94,6 +96,9 @@ type Node struct {
 	tunnels           map[*Tunnel]struct{}
 	activeHostConfigs map[string]HostConfigUpdate
 	hcWG              sync.WaitGroup
+	lastHostRes       model.HostResourceSnapshot
+	hasLastHostRes    bool
+	hrWG              sync.WaitGroup
 	closeOnce         sync.Once
 	closeErr          error
 }

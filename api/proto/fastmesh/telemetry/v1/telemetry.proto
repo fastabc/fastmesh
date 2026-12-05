@@ -1,0 +1,59 @@
+syntax = "proto3";
+package fastmesh.telemetry.v1;
+option go_package = "github.com/fastabc/fastmesh/internal/api/telemetry/v1;telemetryv1";
+
+import "google/protobuf/timestamp.proto";
+
+service TelemetryService {
+  rpc ReportHostResources(ReportHostResourcesRequest) returns (ReportHostResourcesResponse);
+}
+
+message ReportHostResourcesRequest {
+  string node_id = 1;
+  HostResourceSnapshot snapshot = 2;
+  bool edge_triggered = 3;
+}
+
+message ReportHostResourcesResponse {
+  bool accepted = 1;
+}
+
+message HostResourceSnapshot {
+  google.protobuf.Timestamp captured_at = 1;
+
+  // CPU utilization and effective capacity.
+  double cpu_percent = 2;
+  double process_cpu = 3;
+  double cpu_cores = 4;
+  double load1 = 5;
+  double load5 = 6;
+  double load15 = 7;
+
+  // Memory utilization in bytes.
+  uint64 mem_total_bytes = 8;
+  uint64 mem_used_bytes = 9;
+  uint64 mem_available_bytes = 10;
+  double mem_used_percent = 11;
+  uint64 process_rss_bytes = 12;
+
+  // Network throughput and socket summary.
+  uint64 net_rx_bytes_per_sec = 13;
+  uint64 net_tx_bytes_per_sec = 14;
+  uint32 active_connections = 15;
+  uint64 net_errors = 16;
+  uint64 net_drops = 17;
+
+  // Disk (StateDir filesystem) and file descriptor capacity.
+  uint64 disk_free_bytes = 18;
+  uint64 disk_total_bytes = 19;
+  uint32 fd_used = 20;
+  uint32 fd_limit = 21;
+
+  // Go runtime metrics.
+  uint32 goroutines = 22;
+  uint64 heap_alloc = 23;
+  uint64 gc_pause_p99_ns = 24;
+
+  // Container cgroup limit indicator.
+  bool cgroup_limited = 25;
+}

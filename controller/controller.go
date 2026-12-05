@@ -14,6 +14,7 @@ import (
 	"github.com/fastabc/fastmesh/internal/controller/onboarding"
 	"github.com/fastabc/fastmesh/internal/controller/plancache"
 	"github.com/fastabc/fastmesh/internal/controller/sessionauth"
+	"github.com/fastabc/fastmesh/internal/controller/telemetry"
 	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 	"github.com/fastabc/fastmesh/store/election"
@@ -51,6 +52,7 @@ type Config struct {
 	Elector        *election.Elector
 	grpcRegistrars []func(*grpc.Server)
 	enrollment     *EnrollmentConfig
+	resources      telemetry.Config
 }
 
 type Option func(*Config)
@@ -72,6 +74,7 @@ type Controller struct {
 	endpoints         *endpoint.Manager
 	index             *index.Index
 	hostconfigs       *plancache.HostConfigManager
+	resources         *telemetry.MemoryStore
 	plans             plancache.Cache
 	discoverySrv      atomic.Pointer[discovery.Server]
 }
@@ -144,6 +147,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
 	c.hostconfigs = plancache.NewHostConfigManager(watchable, viewer)
+	c.resources = telemetry.NewMemoryStore(cfg.resources)
 	c.sessionauth = &sessionauth.Authenticator{
 		Objects:         c.objects,
 		NodeObject:      c.index.NodeObject,
