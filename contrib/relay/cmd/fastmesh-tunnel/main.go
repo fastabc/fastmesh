@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/fastabc/fastmesh/contrib/relay"
+	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/fastabc/fastmesh/node"
 )
 
@@ -99,24 +100,17 @@ func main() {
 				allowedIDs = append(allowedIDs, t)
 			}
 		}
-		id, err := node.OpenEnrolledIdentity(ctx, enrollOpts, node.AutoRenewConfig{Disabled: true})
-		if err != nil {
-			slog.Error("fastmesh-tunnel: failed to open enrolled identity for relay", "error", err)
-			os.Exit(1)
-		}
-		defer id.Close()
-
-		tr, err := relay.NewTransport(relay.TransportConfig{
-			Identity:        id,
-			TrustDomain:     id.TrustDomain(),
-			AllowedRelayIDs: allowedIDs,
-			RelayAddrs:      addrs,
-		})
-		if err != nil {
-			slog.Error("fastmesh-tunnel: failed to configure relay transport", "error", err)
-			os.Exit(1)
-		}
-		nodeOpts = append(nodeOpts, node.WithTransport(tr), node.WithRelay(addrs...))
+		nodeOpts = append(nodeOpts,
+			node.WithRelay(addrs...),
+			node.WithTransportFactory(func(id spiffe.Source, td string) (node.Transport, error) {
+				return relay.NewTransport(relay.TransportConfig{
+					Identity:        id,
+					TrustDomain:     td,
+					AllowedRelayIDs: allowedIDs,
+					RelayAddrs:      addrs,
+				})
+			}),
+		)
 	}
 
 	n, err := node.OpenEnrolled(ctx, enrollOpts, nodeOpts...)

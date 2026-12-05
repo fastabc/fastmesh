@@ -125,7 +125,7 @@ func (r *Runtime) recordFailure(endpoints []model.Endpoint, circuit *breaker.Bre
 // RecordEndpointResult feeds an L7 call outcome (HTTP or gRPC) into the
 // endpoint's circuit breaker while respecting MaxEjectionPercent.
 func (r *Runtime) RecordEndpointResult(ref model.ServiceRef, ep model.Endpoint, ok bool) {
-	if !ep.Address.IsValid() {
+	if ep.InstanceID == "" {
 		return
 	}
 	now := time.Now()

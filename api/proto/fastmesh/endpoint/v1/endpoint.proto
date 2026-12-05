@@ -23,6 +23,8 @@ message RegisterEndpointRequest {
   bool serving = 8;
   bool terminating = 9;
   map<string, string> labels = 10;
+  repeated string relay_addrs = 11;
+  string relay_slot = 12;
 }
 
 message EndpointRequest {

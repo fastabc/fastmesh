@@ -51,6 +51,7 @@ type Conn struct {
 	ref                       model.ServiceRef
 	peer                      spiffeid.ID
 	outbound, httpMode, ready bool
+	viaRelay                  bool
 	endpoint                  model.Endpoint
 	once                      sync.Once
 }
@@ -86,6 +87,7 @@ func PeerID(conn net.Conn) (spiffeid.ID, bool) {
 
 func (c *Conn) Service() model.ServiceRef          { return c.ref }
 func (c *Conn) Outbound() bool                     { return c.outbound }
+func (c *Conn) ViaRelay() bool                     { return c.viaRelay }
 func (c *Conn) Endpoint() model.Endpoint           { return c.endpoint }
 func (c *Conn) Read(b []byte) (int, error)         { return c.conn.Read(b) }
 func (c *Conn) Write(b []byte) (int, error)        { return c.conn.Write(b) }

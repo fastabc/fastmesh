@@ -109,6 +109,16 @@ func WithTransport(t Transport) Option {
 	}
 }
 
+// WithTransportFactory lazily constructs the underlay Transport after the Node
+// initializes its unified auto-renewing SPIFFE identity source, avoiding
+// duplicate enrollment or separate credential lifecycles.
+func WithTransportFactory(fn func(identity spiffe.Source, trustDomain string) (Transport, error)) Option {
+	return func(c *Config) error {
+		c.TransportFactory = fn
+		return nil
+	}
+}
+
 // WithRelay configures relay server addresses advertised alongside (or instead
 // of) direct addresses for NAT-behind workloads.
 func WithRelay(addrs ...string) Option {
@@ -120,6 +130,16 @@ func WithRelay(addrs ...string) Option {
 			}
 			c.RelayAddrs = append(c.RelayAddrs, trimmed)
 		}
+		return nil
+	}
+}
+
+// WithRelayOnly configures a NAT-behind provider node to skip binding a local
+// direct TCP listener and accept inbound mesh traffic exclusively over relay
+// slots. Requires at least one relay address via WithRelay.
+func WithRelayOnly() Option {
+	return func(c *Config) error {
+		c.RelayOnly = true
 		return nil
 	}
 }

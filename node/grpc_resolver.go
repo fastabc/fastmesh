@@ -16,6 +16,8 @@ import (
 // GRPCScheme is the target URI scheme used by FastMesh's native gRPC resolver.
 const GRPCScheme = "fastmesh"
 
+const grpcInstancePrefix = "instance://"
+
 const defaultGRPCServiceConfig = `{"loadBalancingConfig":[{"round_robin":{}}]}`
 
 // GRPCTarget formats a gRPC client target URI for service suitable for
@@ -36,6 +38,16 @@ func (n *Node) dialEndpoint(ctx context.Context, ref ServiceRef, addr netip.Addr
 	ctx, cancel := context.WithTimeout(ctx, n.dialTimeout())
 	defer cancel()
 	conn, err := n.runtime.DialEndpoint(ctx, ref, addr)
+	if Reason(err) == "denied" && n.runtime.Observer() != nil {
+		n.runtime.Observer().ConnDenied(Outbound, ref, n.runtime.Recipient().WorkloadID, err.Error())
+	}
+	return conn, err
+}
+
+func (n *Node) dialInstance(ctx context.Context, ref ServiceRef, instanceID string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.dialTimeout())
+	defer cancel()
+	conn, err := n.runtime.DialInstance(ctx, ref, instanceID)
 	if Reason(err) == "denied" && n.runtime.Observer() != nil {
 		n.runtime.Observer().ConnDenied(Outbound, ref, n.runtime.Recipient().WorkloadID, err.Error())
 	}
@@ -127,7 +139,7 @@ func (r *meshResolver) push() {
 	addrs := make([]string, len(eps))
 	resEndpoints := make([]resolver.Endpoint, len(eps))
 	for i, ep := range eps {
-		addrStr := ep.Address.String()
+		addrStr := grpcInstancePrefix + ep.InstanceID
 		addrs[i] = addrStr
 		resEndpoints[i] = resolver.Endpoint{
 			Addresses: []resolver.Address{{Addr: addrStr}},

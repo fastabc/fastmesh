@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -79,5 +81,48 @@ func TestServerRejectsUnauthenticatedAndDraining(t *testing.T) {
 	// Shutdown marks draining cleanly.
 	if err := srv.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown = %v", err)
+	}
+}
+
+func TestRelayConnReadDeadlineInterruptsBlockedRead(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	_, wPipe := io.Pipe()
+	_, cancel := context.WithCancel(context.Background())
+	conn := newRelayConn(pr, wPipe, cancel, relayAddrVal("local"), relayAddrVal("remote"))
+	defer conn.Close()
+
+	if err := conn.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
+		t.Fatalf("SetReadDeadline: %v", err)
+	}
+	started := time.Now()
+	buf := make([]byte, 16)
+	_, err := conn.Read(buf)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("Read err = %v, want os.ErrDeadlineExceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Fatalf("Read deadline took too long: %v", elapsed)
+	}
+}
+
+func TestRelayHealthOrderingAndDrainingCooldown(t *testing.T) {
+	tr, err := NewTransport(TransportConfig{
+		Identity:    staticSource{},
+		TrustDomain: "example.org",
+		RelayAddrs:  []string{"r1:443", "r2:443", "r3:443"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	tr.healthFor("r1:443").recordSuccess(50 * time.Millisecond)
+	tr.healthFor("r2:443").recordSuccess(10 * time.Millisecond)
+	tr.healthFor("r3:443").recordFailure(true)
+
+	ordered := tr.orderedRelayAddrs([]string{"r1:443", "r2:443", "r3:443"})
+	if len(ordered) != 3 || ordered[0] != "r2:443" || ordered[2] != "r3:443" {
+		t.Fatalf("unexpected relay ordering: %v", ordered)
 	}
 }

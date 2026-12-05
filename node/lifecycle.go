@@ -174,6 +174,9 @@ func (n *Node) Close() error {
 			n.pipeline.Wait()
 		}
 		n.closeErr = n.runtime.Shutdown(ctx)
+		if closer, ok := n.ownedTransport.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		}
 		for _, conn := range n.controllerConns() {
 			_ = conn.Close()
 		}

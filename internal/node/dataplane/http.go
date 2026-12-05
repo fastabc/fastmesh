@@ -119,6 +119,7 @@ type AuthInfo struct {
 	ID       spiffeid.ID
 	Service  model.ServiceRef
 	Endpoint model.Endpoint
+	ViaRelay bool
 }
 
 func (AuthInfo) AuthType() string { return "fastmesh" }

@@ -200,3 +200,44 @@ func TestRegisterRPCAuthoritativeCellAndMergedLabels(t *testing.T) {
 		t.Fatalf("Endpoint.Labels = %+v, want env=prod track=canary zone=a", e.Labels)
 	}
 }
+
+func TestRegisterRPCRelayOnlyAndDualPath(t *testing.T) {
+	s := memory.New()
+	session, req := seed(t, s)
+	m := &endpoint.Manager{Objects: s, CanBind: func(ctx context.Context, tenant, service string, workload spiffeid.ID) (bool, error) {
+		v, err := s.View(ctx, compiler.Ranges(tenant))
+		if err != nil {
+			return false, err
+		}
+		c, err := compiler.Decode(v, tenant)
+		if err != nil {
+			return false, err
+		}
+		return c.CanBind(tenant, service, workload), nil
+	}}
+	rpc := endpoint.Server{Manager: m, AuthorizeSession: func(_ context.Context, _ string) (endpoint.SessionInfo, error) {
+		return endpoint.SessionInfo{Identity: session, Cell: "edge-1"}, nil
+	}}
+	if _, err := rpc.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{
+		NodeId:     session.NodeID,
+		Service:    req.Service,
+		Port:       req.Port,
+		InstanceId: req.InstanceID,
+		Generation: req.Generation,
+		Serving:    true,
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument without address or relay, got %v", err)
+	}
+	if _, err := rpc.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{
+		NodeId:     session.NodeID,
+		Service:    req.Service,
+		Port:       req.Port,
+		InstanceId: req.InstanceID,
+		Generation: req.Generation,
+		RelayAddrs: []string{"relay-a:443"},
+		RelaySlot:  "payments/api/inst-1",
+		Serving:    true,
+	}); err != nil {
+		t.Fatalf("relay-only RegisterEndpoint: %v", err)
+	}
+}

@@ -39,6 +39,9 @@ type Config struct {
 	// Transport optionally overrides the underlay data-plane dialer/listener
 	// beneath FastMesh's mandatory SPIFFE mTLS handshake and authorization.
 	Transport Transport
+	// TransportFactory lazily creates Transport using the Node's unified
+	// SPIFFE identity source and resolved trust domain.
+	TransportFactory func(identity spiffe.Source, trustDomain string) (Transport, error)
 	// AutoRenew optionally manages background enrollment SVID renewal using
 	// RenewEnrollment while the Node is running.
 	AutoRenew *AutoRenewConfig
@@ -47,6 +50,8 @@ type Config struct {
 	ControlOnly bool
 	// RelayAddrs lists external relay endpoints advertised for NAT-behind services.
 	RelayAddrs []string
+	// RelayOnly disables direct TCP listening and registers only relay paths.
+	RelayOnly bool
 	// HealthCheck optionally runs periodic readiness probes for bound listeners.
 	HealthCheck         func(context.Context) error
 	HealthCheckInterval time.Duration
@@ -58,6 +63,7 @@ type Node struct {
 	cfg               Config
 	x509Source        *spiffe.X509Source
 	baseCancel        context.CancelFunc
+	ownedTransport    Transport
 	state             *state.Store
 	runtime           *dataplane.Runtime
 	pipeline          *pipeline.Pipeline
@@ -82,6 +88,32 @@ type Node struct {
 	tunnels           map[*Tunnel]struct{}
 	closeOnce         sync.Once
 	closeErr          error
+}
+
+func validateListenConfig(cfg *Config) error {
+	if cfg.RelayOnly {
+		if len(cfg.RelayAddrs) == 0 {
+			return errors.New("node: relay-only mode requires at least one relay address")
+		}
+		return nil
+	}
+	if cfg.ListenAddress == "" {
+		cfg.ListenAddress = "127.0.0.1:0"
+	}
+	listen, err := netip.ParseAddrPort(cfg.ListenAddress)
+	if err != nil {
+		return errors.New("node: listen address must be an IP and port")
+	}
+	if cfg.AdvertiseAddress == "" && (listen.Addr().IsUnspecified() || listen.Addr().IsMulticast()) {
+		return errors.New("node: wildcard listener requires a concrete advertise address")
+	}
+	if cfg.AdvertiseAddress != "" {
+		a, err := netip.ParseAddrPort(cfg.AdvertiseAddress)
+		if err != nil || a.Addr().IsUnspecified() || a.Addr().IsMulticast() {
+			return errors.New("node: advertise address must be a concrete IP and port")
+		}
+	}
+	return nil
 }
 
 func New(cfg Config, options ...Option) (*Node, error) {
@@ -113,24 +145,30 @@ func New(cfg Config, options ...Option) (*Node, error) {
 		cfg.DrainTimeout = 5 * time.Second
 	}
 	if !cfg.ControlOnly {
-		if cfg.ListenAddress == "" {
-			cfg.ListenAddress = "127.0.0.1:0"
-		}
-		listen, err := netip.ParseAddrPort(cfg.ListenAddress)
-		if err != nil {
-			return nil, errors.New("node: listen address must be an IP and port")
-		}
-		if cfg.AdvertiseAddress == "" && (listen.Addr().IsUnspecified() || listen.Addr().IsMulticast()) {
-			return nil, errors.New("node: wildcard listener requires a concrete advertise address")
-		}
-		if cfg.AdvertiseAddress != "" {
-			a, err := netip.ParseAddrPort(cfg.AdvertiseAddress)
-			if err != nil || a.Addr().IsUnspecified() || a.Addr().IsMulticast() {
-				return nil, errors.New("node: advertise address must be a concrete IP and port")
-			}
+		if err := validateListenConfig(&cfg); err != nil {
+			return nil, err
 		}
 	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
+	var ownedTransport Transport
+	if cfg.Transport == nil && cfg.TransportFactory != nil {
+		td := cfg.TrustDomain
+		if td == "" {
+			svid, err := cfg.Identity.GetSVID(baseCtx)
+			if err != nil {
+				baseCancel()
+				return nil, err
+			}
+			td = svid.ID.TrustDomain().String()
+		}
+		tr, err := cfg.TransportFactory(cfg.Identity, td)
+		if err != nil {
+			baseCancel()
+			return nil, err
+		}
+		cfg.Transport = tr
+		ownedTransport = tr
+	}
 	x509Src := spiffe.NewX509Source(baseCtx, cfg.Identity)
 	r := dataplane.New(x509Src, cfg.ConnectTimeout)
 	if cfg.Observer != nil {
@@ -143,15 +181,16 @@ func New(cfg Config, options ...Option) (*Node, error) {
 		r.SetTransport(cfg.Transport)
 	}
 	n := &Node{
-		cfg:        cfg,
-		x509Source: x509Src,
-		baseCancel: baseCancel,
-		runtime:    r,
-		initDone:   make(chan struct{}),
-		runDone:    make(chan struct{}),
-		renewDone:  make(chan struct{}),
-		bindings:   map[ServiceRef]*Listener{},
-		tunnels:    map[*Tunnel]struct{}{},
+		cfg:            cfg,
+		x509Source:     x509Src,
+		baseCancel:     baseCancel,
+		ownedTransport: ownedTransport,
+		runtime:        r,
+		initDone:       make(chan struct{}),
+		runDone:        make(chan struct{}),
+		renewDone:      make(chan struct{}),
+		bindings:       map[ServiceRef]*Listener{},
+		tunnels:        map[*Tunnel]struct{}{},
 	}
 	return n, nil
 }

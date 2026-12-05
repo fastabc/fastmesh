@@ -51,9 +51,17 @@ func (s *Server) RegisterEndpoint(ctx context.Context, req *endpointv1.RegisterE
 	if err != nil {
 		return nil, err
 	}
-	addr, err := netip.ParseAddrPort(req.GetAddress())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid endpoint address")
+	var addr netip.AddrPort
+	if raw := req.GetAddress(); raw != "" {
+		addr, err = netip.ParseAddrPort(raw)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid endpoint address")
+		}
+	}
+	relayAddrs := req.GetRelayAddrs()
+	relaySlot := req.GetRelaySlot()
+	if !addr.IsValid() && (len(relayAddrs) == 0 || !model.ValidRelaySlot(relaySlot)) {
+		return nil, status.Error(codes.InvalidArgument, "endpoint requires direct address or valid relay path")
 	}
 	ep, err := s.Manager.Register(ctx, session.Identity, Registration{
 		Service:     req.GetService(),
@@ -61,6 +69,8 @@ func (s *Server) RegisterEndpoint(ctx context.Context, req *endpointv1.RegisterE
 		InstanceID:  req.GetInstanceId(),
 		Generation:  req.GetGeneration(),
 		Address:     addr,
+		RelayAddrs:  relayAddrs,
+		RelaySlot:   relaySlot,
 		Ready:       req.GetReady(),
 		Serving:     req.GetServing(),
 		Terminating: req.GetTerminating(),

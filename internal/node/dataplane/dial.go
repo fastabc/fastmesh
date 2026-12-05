@@ -170,7 +170,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 			if probe {
 				r.notifyAvailability()
 			}
-			tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, endpoint: endpoint, ready: true}
+			tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, viaRelay: viaRelay, endpoint: endpoint, ready: true}
 			if err := r.admit(tracked); err != nil {
 				_ = conn.Close()
 				if out.Port.Protocol == model.ProtocolTCP {
@@ -218,9 +218,24 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 }
 
 // DialEndpoint dials a specific authorized endpoint address from the current
-// fresh signed plan while enforcing SPIFFE mTLS owner verification, outlier
-// circuit breaking, and connection admission.
+// fresh signed plan while enforcing SPIFFE mTLS owner verification, smart
+// direct/relay path selection, outlier circuit breaking, and connection admission.
 func (r *Runtime) DialEndpoint(ctx context.Context, ref model.ServiceRef, addr netip.AddrPort) (net.Conn, error) {
+	return r.dialSpecificEndpoint(ctx, ref, func(e model.Endpoint) bool {
+		return e.Address == addr
+	})
+}
+
+// DialInstance dials a specific authorized endpoint instance (including
+// relay-only endpoints without a direct IP) from the current fresh signed plan
+// via the smart direct/relay dialer.
+func (r *Runtime) DialInstance(ctx context.Context, ref model.ServiceRef, instanceID string) (net.Conn, error) {
+	return r.dialSpecificEndpoint(ctx, ref, func(e model.Endpoint) bool {
+		return e.InstanceID == instanceID
+	})
+}
+
+func (r *Runtime) dialSpecificEndpoint(ctx context.Context, ref model.ServiceRef, match func(model.Endpoint) bool) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -236,7 +251,7 @@ func (r *Runtime) DialEndpoint(ctx context.Context, ref model.ServiceRef, addr n
 	var endpoint model.Endpoint
 	found := false
 	for _, e := range out.Endpoints {
-		if e.Address == addr && e.Serving && now.Before(e.LeaseExpiresAt) {
+		if match(e) && e.Serving && now.Before(e.LeaseExpiresAt) {
 			endpoint = e
 			found = true
 			break
@@ -292,7 +307,7 @@ func (r *Runtime) DialEndpoint(ctx context.Context, ref model.ServiceRef, addr n
 	native := r.x509Source
 	tlsCfg := tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(endpoint.Owner))
 	dialCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
-	conn, err := r.dialMTLS(dialCtx, endpoint.Address.String(), tlsCfg)
+	conn, viaRelay, err := r.dialEndpointMTLS(dialCtx, p.Cell, endpoint, tlsCfg, attemptTimeout)
 	cancel()
 	if err != nil {
 		if canceled := ctx.Err(); canceled != nil {
@@ -315,7 +330,7 @@ func (r *Runtime) DialEndpoint(ctx context.Context, ref model.ServiceRef, addr n
 	if probe {
 		r.notifyAvailability()
 	}
-	tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, endpoint: endpoint, ready: true}
+	tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, viaRelay: viaRelay, endpoint: endpoint, ready: true}
 	if err := r.admit(tracked); err != nil {
 		_ = conn.Close()
 		return nil, err

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,6 +56,9 @@ func (n *Node) GRPCDialOptions(service ServiceRef) []grpc.DialOption {
 		grpc.WithResolvers(n.grpcResolverBuilder(service)),
 		grpc.WithDefaultServiceConfig(defaultGRPCServiceConfig),
 		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			if instanceID, ok := strings.CutPrefix(addr, grpcInstancePrefix); ok && instanceID != "" {
+				return n.dialInstance(ctx, service, instanceID)
+			}
 			if ap, err := netip.ParseAddrPort(addr); err == nil && ap.IsValid() {
 				return n.dialEndpoint(ctx, service, ap)
 			}
@@ -72,7 +76,7 @@ func (n *Node) recordGRPCEndpointOutcome(service ServiceRef, parentCtx context.C
 		return
 	}
 	info, ok := pr.AuthInfo.(dataplane.AuthInfo)
-	if !ok || !info.Endpoint.Address.IsValid() {
+	if !ok || info.Endpoint.InstanceID == "" {
 		return
 	}
 	if err == nil || errors.Is(err, io.EOF) {
@@ -224,7 +228,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 				cancelTry()
 			}
 
-			if info, ok := pr.AuthInfo.(dataplane.AuthInfo); ok && info.Endpoint.Address.IsValid() {
+			if info, ok := pr.AuthInfo.(dataplane.AuthInfo); ok && info.Endpoint.InstanceID != "" {
 				lastEPID = info.Endpoint.InstanceID
 				if err == nil {
 					n.runtime.RecordEndpointResult(service, info.Endpoint, true)
@@ -321,7 +325,7 @@ func (c meshCredentials) authenticate(conn net.Conn) (net.Conn, credentials.Auth
 	if !ok || !verified || m.Outbound() == c.server || (!c.server && m.Service() != c.service) {
 		return nil, nil, ErrDenied
 	}
-	return conn, dataplane.AuthInfo{CommonAuthInfo: credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity}, ID: id, Service: m.Service(), Endpoint: m.Endpoint()}, nil
+	return conn, dataplane.AuthInfo{CommonAuthInfo: credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity}, ID: id, Service: m.Service(), Endpoint: m.Endpoint(), ViaRelay: m.ViaRelay()}, nil
 }
 func (c meshCredentials) ClientHandshake(_ context.Context, _ string, conn net.Conn) (net.Conn, credentials.AuthInfo, error) {
 	return c.authenticate(conn)

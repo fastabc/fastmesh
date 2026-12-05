@@ -28,6 +28,7 @@ type Listener struct {
 	listener   *dataplane.Listener
 	node       *Node
 	instance   string
+	relaySlot  string
 	generation uint64
 	cancel     context.CancelFunc
 	done       chan struct{}
@@ -61,12 +62,17 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 			n.mu.Unlock()
 		}
 	}()
-	l, err := n.runtime.Listen(ctx, ref, n.cfg.ListenAddress, httpMode)
+	id := sha256.Sum256([]byte(nodeID + "\x00" + ref.Service + "\x00" + ref.Port))
+	instanceID := fmt.Sprintf("mesh-%x", id[:16])
+	var relaySlot string
+	if len(n.cfg.RelayAddrs) > 0 {
+		relaySlot = fmt.Sprintf("%s/%s/%s", ref.Service, ref.Port, instanceID)
+	}
+	l, err := n.runtime.ListenWithRelay(ctx, ref, n.cfg.ListenAddress, relaySlot, n.cfg.RelayOnly, httpMode)
 	if err != nil {
 		return nil, err
 	}
-	id := sha256.Sum256([]byte(nodeID + "\x00" + ref.Service + "\x00" + ref.Port))
-	b := &Listener{listener: l, node: n, instance: fmt.Sprintf("mesh-%x", id[:16]), serving: true, done: make(chan struct{})}
+	b := &Listener{listener: l, node: n, instance: instanceID, relaySlot: relaySlot, serving: true, done: make(chan struct{})}
 	lease, err := b.register(ctx, true)
 	if err != nil {
 		_ = l.Close()
@@ -114,7 +120,19 @@ func (b *Listener) registerConditions(ctx context.Context, serving, terminating 
 	b.generation = generation
 	nodeID := b.node.currentNodeID()
 	lease, err := b.node.lease(ctx, func(ctx context.Context, client endpointv1.EndpointRegistryClient) (*endpointv1.EndpointLease, error) {
-		return client.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{NodeId: nodeID, Service: b.listener.Service().Service, Port: b.listener.Service().Port, InstanceId: b.instance, Generation: generation, Address: b.advertiseAddress(), Ready: serving && !terminating, Serving: serving, Terminating: terminating})
+		return client.RegisterEndpoint(ctx, &endpointv1.RegisterEndpointRequest{
+			NodeId:      nodeID,
+			Service:     b.listener.Service().Service,
+			Port:        b.listener.Service().Port,
+			InstanceId:  b.instance,
+			Generation:  generation,
+			Address:     b.advertiseAddress(),
+			RelayAddrs:  b.node.cfg.RelayAddrs,
+			RelaySlot:   b.relaySlot,
+			Ready:       serving && !terminating,
+			Serving:     serving,
+			Terminating: terminating,
+		})
 	})
 	if err == nil {
 		b.recordLease(lease, serving)
@@ -175,10 +193,19 @@ func (b *Listener) renew(ctx context.Context, lease *endpointv1.EndpointLease) {
 }
 
 func (b *Listener) advertiseAddress() string {
+	if b.node.cfg.RelayOnly {
+		return ""
+	}
 	if b.node.cfg.AdvertiseAddress == "" {
+		if b.Addr() == nil {
+			return ""
+		}
 		return b.Addr().String()
 	}
-	a := netip.MustParseAddrPort(b.node.cfg.AdvertiseAddress)
+	a, err := netip.ParseAddrPort(b.node.cfg.AdvertiseAddress)
+	if err != nil {
+		return ""
+	}
 	if a.Port() == 0 {
 		if tcpAddr, ok := b.Addr().(*net.TCPAddr); ok {
 			a = netip.AddrPortFrom(a.Addr(), uint16(tcpAddr.Port))

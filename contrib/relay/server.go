@@ -94,6 +94,7 @@ type pendingSession struct {
 	dialReq    *http.Request
 	dialWriter http.ResponseWriter
 	dialFlush  http.Flusher
+	closed     atomic.Bool
 	pairedCh   chan acceptSide
 	doneCh     chan struct{}
 }
@@ -177,7 +178,22 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if ln == nil {
 		return errors.New("relay: listener required")
 	}
-	tlsCfg, err := spiffe.ServerTLSConfig(ctx, s.cfg.Identity, s.cfg.TrustDomain, false)
+	x509Src := spiffe.NewX509Source(ctx, s.cfg.Identity)
+	if s.cfg.FederatedBundles != nil {
+		fed := make(map[spiffeid.TrustDomain][][]byte)
+		for _, b := range s.cfg.FederatedBundles.Bundles() {
+			auths := b.X509Authorities()
+			ders := make([][]byte, 0, len(auths))
+			for _, cert := range auths {
+				ders = append(ders, cert.Raw)
+			}
+			if len(ders) > 0 {
+				fed[b.TrustDomain()] = ders
+			}
+		}
+		x509Src.SetFederatedBundles(fed)
+	}
+	tlsCfg, err := spiffe.ServerTLSConfigFromX509Source(x509Src, s.cfg.TrustDomain, false)
 	if err != nil {
 		return err
 	}
@@ -487,9 +503,18 @@ func (s *Server) handleDial(w http.ResponseWriter, r *http.Request) {
 	select {
 	case accepted = <-sess.pairedCh:
 	case <-timer.C:
+		if sess.closed.Swap(true) {
+			// handleAccept already claimed pairing; release it cleanly so it never leaks.
+			accepted = <-sess.pairedCh
+			close(accepted.doneCh)
+		}
 		s.reject(w, consumerID, PathDial, http.StatusGatewayTimeout, "accept_timeout")
 		return
 	case <-r.Context().Done():
+		if sess.closed.Swap(true) {
+			accepted = <-sess.pairedCh
+			close(accepted.doneCh)
+		}
 		return
 	}
 
@@ -506,6 +531,16 @@ func (s *Server) handleDial(w http.ResponseWriter, r *http.Request) {
 		s.cfg.Observer.OnStreamPaired(consumerID, targetOwner, slot)
 	}
 
+	var abortOnce sync.Once
+	abortBoth := func() {
+		abortOnce.Do(func() {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+			_ = http.NewResponseController(accepted.writer).SetReadDeadline(time.Now())
+			_ = r.Body.Close()
+			_ = accepted.req.Body.Close()
+		})
+	}
+
 	var bytesUp, bytesDown atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -517,6 +552,9 @@ func (s *Server) handleDial(w http.ResponseWriter, r *http.Request) {
 		var n int64
 		n, upErr = copyHalfDuplex(r.Context(), accepted.writer, accepted.flush, r.Body, consumerID, targetOwner, s.cfg.QuotaHook)
 		bytesUp.Store(n)
+		if upErr != nil {
+			abortBoth()
+		}
 	}()
 
 	// Provider -> Consumer
@@ -525,6 +563,9 @@ func (s *Server) handleDial(w http.ResponseWriter, r *http.Request) {
 		var n int64
 		n, downErr = copyHalfDuplex(accepted.req.Context(), w, flusher, accepted.req.Body, consumerID, targetOwner, s.cfg.QuotaHook)
 		bytesDown.Store(n)
+		if downErr != nil {
+			abortBoth()
+		}
 	}()
 
 	wg.Wait()
@@ -570,6 +611,11 @@ func (s *Server) handleAccept(w http.ResponseWriter, r *http.Request) {
 		delete(s.pendingPerSlot, key)
 	}
 	s.mu.Unlock()
+
+	if sess.closed.Swap(true) {
+		s.reject(w, providerID, PathAccept, http.StatusGone, "session_expired")
+		return
+	}
 
 	rc := http.NewResponseController(w)
 	_ = rc.EnableFullDuplex()

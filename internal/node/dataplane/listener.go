@@ -17,6 +17,10 @@ import (
 )
 
 func (r *Runtime) Listen(ctx context.Context, ref model.ServiceRef, address string, httpMode bool) (*Listener, error) {
+	return r.ListenWithRelay(ctx, ref, address, "", false, httpMode)
+}
+
+func (r *Runtime) ListenWithRelay(ctx context.Context, ref model.ServiceRef, address, relaySlot string, relayOnly, httpMode bool) (*Listener, error) {
 	state := r.state()
 	ci := state.inboundEntry(ref)
 	if !state.fresh(time.Now()) || ci == nil || ci.service == nil || ((ci.service.RequiresL7 || ci.service.Port.RequiresL7) && !httpMode) || (httpMode && ci.service.Port.Protocol != "http" && ci.service.Port.Protocol != "grpc") {
@@ -37,10 +41,35 @@ func (r *Runtime) Listen(ctx context.Context, ref model.ServiceRef, address stri
 		}
 		return nil
 	})
-	lis, err := r.underlay().Listen(ctx, "tcp", address)
-	if err != nil {
-		return nil, err
+
+	var listeners []net.Listener
+	if !relayOnly && address != "" {
+		tcpLis, err := r.underlay().Listen(ctx, "tcp", address)
+		if err != nil {
+			return nil, err
+		}
+		listeners = append(listeners, tcpLis)
 	}
+	if relaySlot != "" {
+		relayLis, err := r.underlay().Listen(ctx, "relay", relaySlot)
+		if err != nil {
+			for _, ln := range listeners {
+				_ = ln.Close()
+			}
+			return nil, err
+		}
+		listeners = append(listeners, relayLis)
+	}
+	if len(listeners) == 0 {
+		return nil, errors.New("dataplane: no direct or relay listener configured")
+	}
+	var lis net.Listener
+	if len(listeners) == 1 {
+		lis = listeners[0]
+	} else {
+		lis = newCompositeListener(listeners...)
+	}
+
 	handshakeCtx, cancel := context.WithCancel(context.Background())
 	l := &Listener{listener: lis, runtime: r, ref: ref, httpMode: httpMode, config: cfg, ctx: handshakeCtx, cancel: cancel, accepted: make(chan net.Conn, MaxPendingHandshakes), done: make(chan struct{})}
 	r.mu.Lock()
