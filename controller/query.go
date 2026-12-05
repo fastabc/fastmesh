@@ -398,9 +398,10 @@ func (c *Controller) ExportSpec(ctx context.Context, tenant string) (MeshSpec, e
 			continue
 		}
 		svcSpec := ServiceSpec{
-			Name:       svc.Name,
-			Ports:      slices.Clone(svc.Ports),
-			RequiresL7: svc.RequiresL7,
+			Name:            svc.Name,
+			Ports:           slices.Clone(svc.Ports),
+			RequiresL7:      svc.RequiresL7,
+			ExportToTenants: slices.Clone(svc.ExportToTenants),
 		}
 
 		// Providers & ProviderGroups

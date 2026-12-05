@@ -24,10 +24,28 @@ type Service struct {
 	Name       string        `json:"name"`
 	Ports      []ServicePort `json:"ports"`
 	RequiresL7 bool          `json:"requires_l7,omitempty"`
+	// ExportToTenants lists external tenants allowed to consume this service
+	// ("*" exports to all tenants; empty restricts visibility to Tenant only).
+	ExportToTenants []string `json:"export_to_tenants,omitempty"`
 }
 
 func ExactName(s string) bool {
 	return s != "" && !strings.ContainsAny(s, "*? /\\\t\r\n")
+}
+
+// IsExportedTo reports whether this service is visible to consumerTenant.
+// Same-tenant consumption is always allowed; cross-tenant consumption requires
+// consumerTenant (or "*") to appear in ExportToTenants.
+func (s Service) IsExportedTo(consumerTenant string) bool {
+	if consumerTenant == "" || consumerTenant == s.Tenant {
+		return true
+	}
+	for _, target := range s.ExportToTenants {
+		if target == "*" || target == consumerTenant {
+			return true
+		}
+	}
+	return false
 }
 
 func (s Service) Validate() error {
@@ -40,6 +58,16 @@ func (s Service) Validate() error {
 			return ErrInvalid
 		}
 		seen[p.Name] = true
+	}
+	seenExports := map[string]bool{}
+	for _, target := range s.ExportToTenants {
+		if target != "*" && !ExactName(target) {
+			return ErrInvalid
+		}
+		if seenExports[target] {
+			return ErrInvalid
+		}
+		seenExports[target] = true
 	}
 	return nil
 }

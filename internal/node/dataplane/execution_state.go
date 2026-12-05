@@ -90,18 +90,30 @@ func (h *planHolder) Store(source, p *model.Plan) {
 		}
 	}
 	if len(p.Outbound) > 0 {
-		next.outbound = make(map[model.ServiceRef]*model.OutboundService, len(p.Outbound))
-		next.outboundEndpoints = make(map[model.ServiceRef]map[endpointKey]model.Endpoint, len(p.Outbound))
+		next.outbound = make(map[model.ServiceRef]*model.OutboundService, len(p.Outbound)*2)
+		next.outboundEndpoints = make(map[model.ServiceRef]map[endpointKey]model.Endpoint, len(p.Outbound)*2)
 		for i := range p.Outbound {
 			out := &p.Outbound[i]
-			ref := model.ServiceRef{Service: out.Service, Port: out.Port.Name}
-			if next.outbound[ref] == nil {
-				next.outbound[ref] = out
-				idx := make(map[endpointKey]model.Endpoint, len(out.Endpoints))
-				for _, ep := range out.Endpoints {
-					idx[keyOf(ep)] = ep
+			idx := make(map[endpointKey]model.Endpoint, len(out.Endpoints))
+			for _, ep := range out.Endpoints {
+				idx[keyOf(ep)] = ep
+			}
+			effectiveTenant := out.Tenant
+			if effectiveTenant == "" {
+				effectiveTenant = p.Tenant
+			}
+			explicitRef := model.ServiceRef{Tenant: effectiveTenant, Service: out.Service, Port: out.Port.Name}
+			if next.outbound[explicitRef] == nil {
+				next.outbound[explicitRef] = out
+				next.outboundEndpoints[explicitRef] = idx
+			}
+			// Local-tenant outbound services can also be referenced with empty Tenant.
+			if effectiveTenant == p.Tenant {
+				localRef := model.ServiceRef{Service: out.Service, Port: out.Port.Name}
+				if next.outbound[localRef] == nil {
+					next.outbound[localRef] = out
+					next.outboundEndpoints[localRef] = idx
 				}
-				next.outboundEndpoints[ref] = idx
 			}
 		}
 	}
@@ -158,7 +170,15 @@ func (r *Runtime) outbound(p *model.Plan, ref model.ServiceRef) *model.OutboundS
 	}
 	for i := range p.Outbound {
 		out := &p.Outbound[i]
-		if out.Service == ref.Service && out.Port.Name == ref.Port {
+		effectiveTenant := out.Tenant
+		if effectiveTenant == "" {
+			effectiveTenant = p.Tenant
+		}
+		targetTenant := ref.Tenant
+		if targetTenant == "" {
+			targetTenant = p.Tenant
+		}
+		if effectiveTenant == targetTenant && out.Service == ref.Service && out.Port.Name == ref.Port {
 			return out
 		}
 	}

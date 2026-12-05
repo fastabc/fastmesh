@@ -11,10 +11,19 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 )
 
+// CrossTenantExport supplies an already-decoded foreign tenant state and
+// optional live deadline lookup for dual-lock cross-tenant service projection.
+type CrossTenantExport struct {
+	Tenant   string
+	State    State
+	Deadline func(service string, key store.ObjectKey) (time.Time, bool)
+}
+
 // CompileOptions configures optional per-recipient plan compilation inputs.
 type CompileOptions struct {
-	Cell     string
-	Deadline func(service string, key store.ObjectKey) (time.Time, bool)
+	Cell               string
+	Deadline           func(service string, key store.ObjectKey) (time.Time, bool)
+	CrossTenantExports []CrossTenantExport
 }
 
 // Compile projects an already decoded immutable tenant state.
@@ -29,7 +38,8 @@ func CompileWithDeadlines(c State, revision int64, recipient model.NodeIdentity,
 }
 
 // CompileWithOptions projects an immutable tenant state for recipient with
-// optional cell metadata and lightweight endpoint lease deadline overrides.
+// optional cell metadata, lightweight endpoint lease deadline overrides, and
+// dual-lock cross-tenant exported services.
 func CompileWithOptions(c State, revision int64, recipient model.NodeIdentity, now time.Time, validity time.Duration, opts CompileOptions) (model.Plan, error) {
 	p := model.Plan{Tenant: recipient.Tenant, NodeID: recipient.NodeID, WorkloadID: recipient.WorkloadID, Cell: opts.Cell, InputRevision: revision, NotAfter: now.Add(validity).UTC(), Inbound: []model.InboundService{}, Outbound: []model.OutboundService{}}
 	if recipient.WorkloadID.IsZero() || recipient.NodeID == "" || validity <= 0 {
@@ -103,6 +113,79 @@ func CompileWithOptions(c State, revision int64, recipient model.NodeIdentity, n
 			p.Outbound = append(p.Outbound, out)
 		}
 	}
+
+	// Dual-lock cross-tenant projection:
+	// Lock 1: foreign service must explicitly list recipient.Tenant (or "*") in ExportToTenants.
+	// Lock 2: foreign tenant AuthorizationPolicy must explicitly allow recipient.WorkloadID.
+	if len(opts.CrossTenantExports) > 0 {
+		exports := append([]CrossTenantExport(nil), opts.CrossTenantExports...)
+		sort.Slice(exports, func(i, j int) bool { return exports[i].Tenant < exports[j].Tenant })
+		for _, ext := range exports {
+			if ext.Tenant == "" || ext.Tenant == recipient.Tenant {
+				continue
+			}
+			extNames := make([]string, 0, len(ext.State.Services))
+			for name := range ext.State.Services {
+				extNames = append(extNames, name)
+			}
+			sort.Strings(extNames)
+			for _, name := range extNames {
+				record := ext.State.Services[name]
+				if !record.Spec.IsExportedTo(recipient.Tenant) {
+					continue
+				}
+				rules := ext.State.accessRulesFor(ext.Tenant, name)
+				owners, ownerSet := ext.State.ownersFor(ext.Tenant, name)
+				for _, port := range record.Spec.Ports {
+					hasAllow := false
+					hasUnconditionalDeny := false
+					for _, rule := range rules {
+						if rule.Port != "" && rule.Port != port.Name {
+							continue
+						}
+						action := rule.Action.Effective()
+						for _, source := range ext.State.members(rule.Source) {
+							if source == recipient.WorkloadID {
+								switch action {
+								case model.ActionAllow:
+									hasAllow = true
+								case model.ActionDeny:
+									if rule.L7 == nil && rule.GRPC == nil {
+										hasUnconditionalDeny = true
+									}
+								}
+							}
+						}
+					}
+					if !hasAllow || hasUnconditionalDeny {
+						continue
+					}
+					effectiveRequiresL7 := record.Spec.RequiresL7 || port.RequiresL7
+					out := model.OutboundService{
+						Tenant:     ext.Tenant,
+						Service:    name,
+						Port:       port,
+						RequiresL7: effectiveRequiresL7,
+						Owners:     owners,
+						Endpoints:  []model.Endpoint{},
+						Traffic:    ext.State.trafficFor(ext.Tenant, name, port.Name),
+					}
+					for _, e := range record.Endpoints {
+						if ext.Deadline != nil {
+							if updated, ok := ext.Deadline(e.Service, storekeys.Endpoint(e.Tenant, e.Service, e.Owner, e.InstanceID)); ok {
+								e.LeaseExpiresAt = updated
+							}
+						}
+						if isEndpointActive(e, ext.Tenant, name, port.Name, ownerSet, now) {
+							out.Endpoints = append(out.Endpoints, e)
+						}
+					}
+					p.Outbound = append(p.Outbound, out)
+				}
+			}
+		}
+	}
+
 	p.TrustBundles = projectTrustBundles(c.TrustBundles, recipient.WorkloadID.TrustDomain(), p.Inbound, p.Outbound)
 	if !p.Valid() {
 		return p, model.ErrInvalid

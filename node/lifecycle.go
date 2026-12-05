@@ -56,6 +56,24 @@ func (n *Node) Start(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	if n.cfg.ControlOnly {
+		n.mu.Lock()
+		if n.closed {
+			n.mu.Unlock()
+			return net.ErrClosed
+		}
+		n.recipient = recipient
+		n.starting = false
+		n.started = true
+		n.controlState = "connected"
+		n.mu.Unlock()
+		if n.autoRenewEnabled() {
+			renewLaunched = true
+			go n.runAutoRenew()
+		}
+		go func() { <-n.ctx.Done(); _ = n.Close() }()
+		return nil
+	}
 	ready := make(chan struct{}, 1)
 	cfg, err := n.newControlConfig(recipient, ready)
 	if err != nil {
@@ -66,8 +84,12 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		n.mu.Unlock()
 		return net.ErrClosed
 	}
+	n.recipient = recipient
 	n.starting = false
 	n.started = true
+	n.controlStarted = true
+	n.meshPlanActive = true
+	n.meshPlanReady = ready
 	n.mu.Unlock()
 	launched = true
 	go n.runControl(cfg)
@@ -76,7 +98,7 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		go n.runAutoRenew()
 	}
 	go func() { <-n.ctx.Done(); _ = n.Close() }()
-	return n.awaitUsablePlan(ready)
+	return n.awaitUsablePlan(ctx, ready)
 }
 
 // Run synchronizes until cancellation or a terminal control-stream failure.
@@ -84,7 +106,15 @@ func (n *Node) Run(ctx context.Context) error {
 	if err := n.Start(ctx); err != nil {
 		return err
 	}
-	<-n.runDone
+	n.mu.Lock()
+	controlStarted := n.controlStarted
+	runDone := n.runDone
+	n.mu.Unlock()
+	if controlStarted {
+		<-runDone
+	} else {
+		<-n.ctx.Done()
+	}
 	n.mu.Lock()
 	err := n.runErr
 	n.mu.Unlock()
@@ -109,7 +139,10 @@ func (n *Node) Close() error {
 		}
 		if waitStart {
 			<-n.initDone
-			<-n.runDone
+			n.mu.Lock()
+			runDone := n.runDone
+			n.mu.Unlock()
+			<-runDone
 			<-n.renewDone
 		}
 		n.mu.Lock()
@@ -264,7 +297,7 @@ func (n *Node) runControl(cfg control.Config) {
 	close(n.runDone)
 	n.cancel()
 }
-func (n *Node) awaitUsablePlan(ready <-chan struct{}) error {
+func (n *Node) awaitUsablePlan(waitCtx context.Context, ready <-chan struct{}) error {
 	for !dataplane.Fresh(n.runtime.CurrentPlan()) {
 		select {
 		case <-ready:
@@ -273,6 +306,8 @@ func (n *Node) awaitUsablePlan(ready <-chan struct{}) error {
 			err := n.runErr
 			n.mu.Unlock()
 			return err
+		case <-waitCtx.Done():
+			return waitCtx.Err()
 		case <-n.ctx.Done():
 			return n.ctx.Err()
 		}

@@ -21,6 +21,16 @@ import (
 )
 
 func PeerSVID(ctx context.Context) (spiffeid.ID, *x509.Certificate, error) {
+	id, chain, err := PeerCertChain(ctx)
+	if err != nil {
+		return spiffeid.ID{}, nil, err
+	}
+	return id, chain[0], nil
+}
+
+// PeerCertChain extracts the authenticated peer SPIFFE ID and verified
+// certificate chain from an incoming gRPC mTLS context.
+func PeerCertChain(ctx context.Context) (spiffeid.ID, []*x509.Certificate, error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
 		return spiffeid.ID{}, nil, status.Error(codes.Unauthenticated, "missing mTLS peer")
@@ -33,7 +43,13 @@ func PeerSVID(ctx context.Context) (spiffeid.ID, *x509.Certificate, error) {
 	if err != nil {
 		return spiffeid.ID{}, nil, status.Error(codes.Unauthenticated, "invalid peer SVID")
 	}
-	return id, cert, nil
+	chain := make([]*x509.Certificate, 0, len(info.State.PeerCertificates))
+	if len(info.State.PeerCertificates) > 0 {
+		chain = append(chain, info.State.PeerCertificates...)
+	} else if cert != nil {
+		chain = append(chain, cert)
+	}
+	return id, chain, nil
 }
 
 type Authenticator struct {
@@ -49,21 +65,27 @@ type Authenticator struct {
 
 // AuthorizeSession verifies the peer against the node record and session scope.
 func (s *Authenticator) AuthorizeSession(ctx context.Context, nodeID, requestedTenant string) (model.Node, error) {
-	return s.authorizeSession(ctx, nodeID, requestedTenant, false)
+	return s.authorizeSession(ctx, nodeID, requestedTenant, false, false)
 }
 
 // AuthorizeReadSession retains identity, tenant and cell checks but cannot
 // claim an unassigned node. Followers serve only the leader's enrolled cell.
 func (s *Authenticator) AuthorizeReadSession(ctx context.Context, nodeID, requestedTenant string) (model.Node, error) {
-	return s.authorizeSession(ctx, nodeID, requestedTenant, true)
+	return s.authorizeSession(ctx, nodeID, requestedTenant, true, false)
 }
 
-func (s *Authenticator) authorizeSession(ctx context.Context, nodeID, requestedTenant string, readOnly bool) (model.Node, error) {
+// AuthorizeWithOptions verifies the peer against nodeID with explicit tenant,
+// strict mTLS override, and optional ephemeral LastContact refresh.
+func (s *Authenticator) AuthorizeWithOptions(ctx context.Context, nodeID, requestedTenant string, strictMTLS, touchContact bool) (model.Node, error) {
+	return s.authorizeSession(ctx, nodeID, requestedTenant, !touchContact, strictMTLS)
+}
+
+func (s *Authenticator) authorizeSession(ctx context.Context, nodeID, requestedTenant string, readOnly, strictMTLS bool) (model.Node, error) {
 	if nodeID == "" {
 		return model.Node{}, status.Error(codes.InvalidArgument, "missing node id")
 	}
 	var node model.Node
-	if s.DevInsecure {
+	if s.DevInsecure && !strictMTLS {
 		var err error
 		node, err = s.readDevNode(ctx, nodeID, requestedTenant)
 		if err != nil {

@@ -42,6 +42,9 @@ type Config struct {
 	// AutoRenew optionally manages background enrollment SVID renewal using
 	// RenewEnrollment while the Node is running.
 	AutoRenew *AutoRenewConfig
+	// ControlOnly runs registration, auto-renewal, and ControlConn() without
+	// subscribing to fastmesh.plan.v1 or validating ListenAddress.
+	ControlOnly bool
 }
 
 // Node embeds control-plane synchronization and local service communication.
@@ -56,6 +59,10 @@ type Node struct {
 	mu                sync.Mutex
 	starting          bool
 	started, closed   bool
+	controlStarted    bool
+	meshPlanActive    bool
+	meshPlanReady     chan struct{}
+	recipient         model.NodeIdentity
 	ctx               context.Context
 	cancel            context.CancelFunc
 	initDone, runDone chan struct{}
@@ -100,20 +107,22 @@ func New(cfg Config, options ...Option) (*Node, error) {
 	if cfg.DrainTimeout <= 0 {
 		cfg.DrainTimeout = 5 * time.Second
 	}
-	if cfg.ListenAddress == "" {
-		cfg.ListenAddress = "127.0.0.1:0"
-	}
-	listen, err := netip.ParseAddrPort(cfg.ListenAddress)
-	if err != nil {
-		return nil, errors.New("node: listen address must be an IP and port")
-	}
-	if cfg.AdvertiseAddress == "" && (listen.Addr().IsUnspecified() || listen.Addr().IsMulticast()) {
-		return nil, errors.New("node: wildcard listener requires a concrete advertise address")
-	}
-	if cfg.AdvertiseAddress != "" {
-		a, err := netip.ParseAddrPort(cfg.AdvertiseAddress)
-		if err != nil || a.Addr().IsUnspecified() || a.Addr().IsMulticast() {
-			return nil, errors.New("node: advertise address must be a concrete IP and port")
+	if !cfg.ControlOnly {
+		if cfg.ListenAddress == "" {
+			cfg.ListenAddress = "127.0.0.1:0"
+		}
+		listen, err := netip.ParseAddrPort(cfg.ListenAddress)
+		if err != nil {
+			return nil, errors.New("node: listen address must be an IP and port")
+		}
+		if cfg.AdvertiseAddress == "" && (listen.Addr().IsUnspecified() || listen.Addr().IsMulticast()) {
+			return nil, errors.New("node: wildcard listener requires a concrete advertise address")
+		}
+		if cfg.AdvertiseAddress != "" {
+			a, err := netip.ParseAddrPort(cfg.AdvertiseAddress)
+			if err != nil || a.Addr().IsUnspecified() || a.Addr().IsMulticast() {
+				return nil, errors.New("node: advertise address must be a concrete IP and port")
+			}
 		}
 	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())

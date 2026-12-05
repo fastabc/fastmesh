@@ -31,14 +31,15 @@ type MeshSpec struct {
 // ServiceSpec declares a service, its bind providers (compiled to model.BindPolicy),
 // and its inbound allow rules (compiled to model.AuthorizationPolicy).
 type ServiceSpec struct {
-	Name           string                          `json:"name" yaml:"name"`
-	Ports          []model.ServicePort             `json:"ports" yaml:"ports"`
-	RequiresL7     bool                            `json:"requires_l7,omitempty" yaml:"requires_l7,omitempty"`
-	Providers      []string                        `json:"providers,omitempty" yaml:"providers,omitempty"`
-	ProviderGroups []string                        `json:"provider_groups,omitempty" yaml:"provider_groups,omitempty"`
-	Allow          []AllowRule                     `json:"allow,omitempty" yaml:"allow,omitempty"`
-	Traffic        *model.TrafficConfig            `json:"traffic,omitempty" yaml:"traffic,omitempty"`
-	PortTraffic    map[string]*model.TrafficConfig `json:"port_traffic,omitempty" yaml:"port_traffic,omitempty"`
+	Name            string                          `json:"name" yaml:"name"`
+	Ports           []model.ServicePort             `json:"ports" yaml:"ports"`
+	RequiresL7      bool                            `json:"requires_l7,omitempty" yaml:"requires_l7,omitempty"`
+	ExportToTenants []string                        `json:"export_to_tenants,omitempty" yaml:"export_to_tenants,omitempty"`
+	Providers       []string                        `json:"providers,omitempty" yaml:"providers,omitempty"`
+	ProviderGroups  []string                        `json:"provider_groups,omitempty" yaml:"provider_groups,omitempty"`
+	Allow           []AllowRule                     `json:"allow,omitempty" yaml:"allow,omitempty"`
+	Traffic         *model.TrafficConfig            `json:"traffic,omitempty" yaml:"traffic,omitempty"`
+	PortTraffic     map[string]*model.TrafficConfig `json:"port_traffic,omitempty" yaml:"port_traffic,omitempty"`
 }
 
 // AllowRule authorizes a workload SPIFFE ID or principal group to call a service.
@@ -126,10 +127,11 @@ func compileApplySpec(spec MeshSpec) (string, map[store.ObjectKey][]byte, error)
 
 	for _, svcSpec := range spec.Services {
 		svc := model.Service{
-			Tenant:     tenant,
-			Name:       svcSpec.Name,
-			Ports:      svcSpec.Ports,
-			RequiresL7: svcSpec.RequiresL7,
+			Tenant:          tenant,
+			Name:            svcSpec.Name,
+			Ports:           svcSpec.Ports,
+			RequiresL7:      svcSpec.RequiresL7,
+			ExportToTenants: svcSpec.ExportToTenants,
 		}
 		if err := svc.Validate(); err != nil {
 			return "", nil, fmt.Errorf("controller: apply: invalid service %q: %w", svcSpec.Name, err)

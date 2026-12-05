@@ -26,6 +26,7 @@ type InboundService struct {
 }
 
 type OutboundService struct {
+	Tenant     string         `json:"tenant,omitempty"`
 	Service    string         `json:"service"`
 	Port       ServicePort    `json:"port"`
 	RequiresL7 bool           `json:"requires_l7,omitempty"`
@@ -84,8 +85,12 @@ func (a InboundAllow) ValidFor(tenant string, in InboundService) bool {
 
 // ValidFor validates an outbound service entry, its owners, and its endpoints.
 func (out OutboundService) ValidFor(tenant string) bool {
+	effectiveTenant := out.Tenant
+	if effectiveTenant == "" {
+		effectiveTenant = tenant
+	}
 	if (Service{
-		Tenant:     tenant,
+		Tenant:     effectiveTenant,
 		Name:       out.Service,
 		Ports:      []ServicePort{out.Port},
 		RequiresL7: out.RequiresL7,
@@ -100,7 +105,7 @@ func (out OutboundService) ValidFor(tenant string) bool {
 	instances := make(map[string]bool, len(out.Endpoints))
 	for _, e := range out.Endpoints {
 		instance := e.Owner.String() + "/" + e.InstanceID
-		if instances[instance] || e.Tenant != tenant || e.Service != out.Service || e.Port != out.Port.Name || e.Owner.IsZero() || !ExactName(e.InstanceID) || e.Generation == 0 || !(e.Ready || e.Serving) || !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() || e.Address.Addr().IsMulticast() || e.LeaseExpiresAt.IsZero() {
+		if instances[instance] || e.Tenant != effectiveTenant || e.Service != out.Service || e.Port != out.Port.Name || e.Owner.IsZero() || !ExactName(e.InstanceID) || e.Generation == 0 || !(e.Ready || e.Serving) || !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() || e.Address.Addr().IsMulticast() || e.LeaseExpiresAt.IsZero() {
 			return false
 		}
 		instances[instance] = true
@@ -130,7 +135,11 @@ func (p Plan) Valid() bool {
 	}
 	seen = make(map[string]bool, len(p.Outbound))
 	for _, out := range p.Outbound {
-		key := out.Service + "/" + out.Port.Name
+		effectiveTenant := out.Tenant
+		if effectiveTenant == "" {
+			effectiveTenant = p.Tenant
+		}
+		key := effectiveTenant + "/" + out.Service + "/" + out.Port.Name
 		if seen[key] || !out.ValidFor(p.Tenant) {
 			return false
 		}
