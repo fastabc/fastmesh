@@ -56,6 +56,8 @@ type Config struct {
 	// HealthCheck optionally runs periodic readiness probes for bound listeners.
 	HealthCheck         func(context.Context) error
 	HealthCheckInterval time.Duration
+	// HostConfigs registers per-namespace HostConfig update handlers.
+	HostConfigs map[string]HostConfigHandler
 }
 
 // Node embeds control-plane synchronization and local service communication.
@@ -90,6 +92,8 @@ type Node struct {
 	conns             []*grpc.ClientConn
 	bindings          map[ServiceRef]*Listener
 	tunnels           map[*Tunnel]struct{}
+	activeHostConfigs map[string]HostConfigUpdate
+	hcWG              sync.WaitGroup
 	closeOnce         sync.Once
 	closeErr          error
 }

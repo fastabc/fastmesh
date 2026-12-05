@@ -59,6 +59,21 @@ func (c *Controller) authorizeSession(ctx context.Context, id, tenant string, re
 }
 
 func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (discovery.Artifact, error) {
+	if ns, ok := model.ParseHostConfigTypeURL(r.TypeURL); ok {
+		inputRev, rev, resource, signFn, err := c.hostconfigs.Build(ctx, r.Session.Identity, r.Session.Cell, r.Session.Labels, ns, c.cfg.Identity)
+		if errors.Is(err, model.ErrHostConfigTooLarge) {
+			return discovery.Artifact{}, status.Error(codes.ResourceExhausted, err.Error())
+		}
+		if err != nil {
+			return discovery.Artifact{}, err
+		}
+		return discovery.Artifact{
+			InputRevision: inputRev,
+			Revision:      rev,
+			Resources:     []*discoveryv1.Resource{resource},
+			Sign:          signFn,
+		}, nil
+	}
 	if r.TypeURL != model.PlanTypeURL {
 		if c.cfg.discovery.Builder == nil {
 			return discovery.Artifact{}, status.Errorf(codes.Unimplemented, "unsupported discovery type %q", r.TypeURL)
@@ -113,6 +128,9 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 }
 
 func (c *Controller) watch(ctx context.Context, session discovery.Session, typeURL string) (<-chan struct{}, error) {
+	if ns, ok := model.ParseHostConfigTypeURL(typeURL); ok {
+		return c.hostconfigs.Subscribe(ctx, session.Identity.Tenant, ns)
+	}
 	if typeURL != model.PlanTypeURL {
 		if c.cfg.discovery.Watch == nil {
 			return nil, status.Errorf(codes.Unimplemented, "unsupported discovery type %q", typeURL)

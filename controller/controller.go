@@ -71,6 +71,7 @@ type Controller struct {
 	onboarding        *onboarding.Manager
 	endpoints         *endpoint.Manager
 	index             *index.Index
+	hostconfigs       *plancache.HostConfigManager
 	plans             plancache.Cache
 	discoverySrv      atomic.Pointer[discovery.Server]
 }
@@ -142,6 +143,7 @@ func New(cfg Config, opts ...Option) (*Controller, error) {
 	})
 	c.index = index.New(watchable, viewer)
 	c.index.Expiry.NodeTTL = cfg.EphemeralTTL
+	c.hostconfigs = plancache.NewHostConfigManager(watchable, viewer)
 	c.sessionauth = &sessionauth.Authenticator{
 		Objects:         c.objects,
 		NodeObject:      c.index.NodeObject,

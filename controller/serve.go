@@ -159,6 +159,8 @@ func (c *Controller) Run(ctx context.Context) error {
 	indexDone := make(chan error, 1)
 	go func() { indexDone <- c.index.Run(indexCtx) }()
 	defer func() { stopIndex(); <-indexDone }()
+	stopHC := c.hostconfigs.Bind(ctx)
+	defer stopHC()
 	if c.ownsElection {
 		if !c.Active() {
 			if _, err := c.elector.TryAcquire(ctx); err != nil {

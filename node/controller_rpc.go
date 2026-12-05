@@ -19,7 +19,7 @@ func (n *Node) dialOptions(ctx context.Context) ([]grpc.DialOption, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg)), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(model.MaxPlanEnvelopeBytes))}, nil
+	return []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg)), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(max(model.MaxPlanEnvelopeBytes, model.MaxHostConfigEnvelopeBytes)))}, nil
 }
 
 func (n *Node) currentNodeID() string {

@@ -108,6 +108,9 @@ func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.Disc
 		if typeURL == model.PlanTypeURL && proto.Size(response) > model.MaxPlanEnvelopeBytes {
 			return status.Error(codes.ResourceExhausted, model.ErrPlanTooLarge.Error())
 		}
+		if _, ok := model.ParseHostConfigTypeURL(typeURL); ok && proto.Size(response) > model.MaxHostConfigEnvelopeBytes {
+			return status.Error(codes.ResourceExhausted, model.ErrHostConfigTooLarge.Error())
+		}
 		if err := sendResponse(ctx, func() error { return stream.Send(response) }, s.cfg.AckTimeout); err != nil {
 			return err
 		}

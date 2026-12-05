@@ -20,6 +20,9 @@ type Config struct {
 	Receiver       PlanReceiver
 	Node           func() *discoveryv1.Node
 	DialOptions    func(context.Context) ([]grpc.DialOption, error)
+	// Conn optionally supplies an existing shared ControlConn instead of
+	// dialing a new gRPC client connection per stream.
+	Conn           grpc.ClientConnInterface
 	Backoff        time.Duration
 	ControlContact func(string, error)
 	AfterApply     func(context.Context, string, *discoveryv1.Node, error) error

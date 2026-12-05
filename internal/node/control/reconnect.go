@@ -47,6 +47,9 @@ func (c *Client) Run(ctx context.Context, addrs []string) error {
 }
 
 func (c *Client) connectAndStream(ctx context.Context, addr string) error {
+	if c.cfg.Conn != nil {
+		return c.Session(ctx, c.cfg.Conn)
+	}
 	opts, err := c.cfg.DialOptions(ctx)
 	if err != nil {
 		return &dialConfigError{err: err}

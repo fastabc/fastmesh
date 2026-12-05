@@ -105,7 +105,7 @@ func New(cfg Config) *Server {
 		cfg.MaxStreams = 1024
 	}
 	if cfg.MaxStreamsPerNode <= 0 {
-		cfg.MaxStreamsPerNode = 4
+		cfg.MaxStreamsPerNode = 16
 	}
 	s := &Server{cfg: cfg, nodes: make(map[model.NodeIdentity]int)}
 	s.observer, _ = cfg.Metrics.(StreamObserver)
@@ -177,6 +177,9 @@ func (s *Server) FetchSnapshot(ctx context.Context, req *discoveryv1.FetchSnapsh
 	response := &discoveryv1.FetchSnapshotResponse{Tenant: session.Identity.Tenant, Revision: built.Revision, Snapshot: snapshotPayload, SnapshotSignature: built.Signature, Node: session.Node, TypeUrl: typeURL}
 	if typeURL == model.PlanTypeURL && proto.Size(response) > model.MaxPlanEnvelopeBytes {
 		return nil, status.Error(codes.ResourceExhausted, model.ErrPlanTooLarge.Error())
+	}
+	if _, ok := model.ParseHostConfigTypeURL(typeURL); ok && proto.Size(response) > model.MaxHostConfigEnvelopeBytes {
+		return nil, status.Error(codes.ResourceExhausted, model.ErrHostConfigTooLarge.Error())
 	}
 	return response, nil
 }
