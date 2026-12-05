@@ -27,11 +27,7 @@ func repoRoot(t *testing.T) string {
 
 func goEnv(t *testing.T, root string) []string {
 	t.Helper()
-	proxy := os.Getenv("GOPROXY")
-	if proxy == "" {
-		proxy = "direct"
-	}
-	base := append(os.Environ(), "GOWORK=off", "GOPROXY="+proxy)
+	base := append(os.Environ(), "GOWORK=off")
 	cmd := exec.Command("go", "env", "GOVERSION")
 	cmd.Dir = root
 	cmd.Env = base
@@ -126,7 +122,14 @@ func startProcess(t *testing.T, dir string, env []string, name, binary string, a
 		done <- err
 	}()
 	proc := &managedProcess{cancel: cancel, logPath: logPath, done: done}
-	t.Cleanup(proc.stop)
+	t.Cleanup(func() {
+		proc.stop()
+		if t.Failed() {
+			if raw, err := os.ReadFile(logPath); err == nil && len(raw) > 0 {
+				t.Logf("=== %s log ===\n%s", name, string(raw))
+			}
+		}
+	})
 
 	if readyMarker != "" {
 		waitUntil(t, 20*time.Second, name+" readiness ("+readyMarker+")", func() bool {

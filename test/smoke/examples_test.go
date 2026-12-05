@@ -117,7 +117,9 @@ func TestSmokeAppConfig(t *testing.T) {
 	}
 	startProcess(t, dir, env, "controller-restarted", binary, ctrlArgs, "controller-ready")
 	startProcess(t, dir, env, "config-server-restarted", binary, srvArgs, "config-server-ready")
-	waitUntil(t, 20*time.Second, "apps recovered to revision 3", func() bool { return bothAt(3) })
+	// Default per-endpoint circuit breaker cooldown is 30s; allow enough time
+	// for half-open recovery if the 503 fault injection + server stop tripped it.
+	waitUntil(t, 45*time.Second, "apps recovered to revision 3", func() bool { return bothAt(3) })
 }
 
 func TestSmokeMicroservices(t *testing.T) {
