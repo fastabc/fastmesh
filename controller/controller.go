@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
@@ -71,6 +72,7 @@ type Controller struct {
 	endpoints         *endpoint.Manager
 	index             *index.Index
 	plans             plancache.Cache
+	discoverySrv      atomic.Pointer[discovery.Server]
 }
 
 func New(cfg Config, opts ...Option) (*Controller, error) {

@@ -12,9 +12,10 @@ import (
 )
 
 type Runtime struct {
-	recipient    model.NodeIdentity
-	observer     atomic.Pointer[Observer]
-	transport    atomic.Pointer[Transport]
+	recipient       model.NodeIdentity
+	observer        atomic.Pointer[Observer]
+	trafficObserver atomic.Pointer[TrafficObserver]
+	transport       atomic.Pointer[Transport]
 	observedHash string
 	x509Source   *spiffe.X509Source
 	timeout      time.Duration
@@ -92,6 +93,21 @@ func (r *Runtime) SetObserver(observer Observer) {
 
 func (r *Runtime) Observer() Observer {
 	if p := r.observer.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (r *Runtime) SetTrafficObserver(observer TrafficObserver) {
+	if observer == nil {
+		r.trafficObserver.Store(nil)
+		return
+	}
+	r.trafficObserver.Store(&observer)
+}
+
+func (r *Runtime) TrafficObserver() TrafficObserver {
+	if p := r.trafficObserver.Load(); p != nil {
 		return *p
 	}
 	return nil

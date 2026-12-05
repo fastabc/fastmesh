@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/fastabc/fastmesh/internal/storekeys"
+	"github.com/fastabc/fastmesh/model"
 	"github.com/fastabc/fastmesh/store"
 )
 
@@ -22,11 +24,35 @@ type marker struct {
 	Version int `json:"version"`
 }
 
-// Ensure checks the store schema marker or initializes it on an empty store.
-// Non-empty stores without a matching marker fail closed with ErrStoreSchema.
+// isMeshObjectKind reports whether kind belongs to FastMesh's own control-plane
+// object space. Non-mesh host objects (such as FastGate tenant metadata or
+// quotas sharing the same ObjectStore) return false so Ensure can safely
+// initialize the schema marker on shared stores.
+func isMeshObjectKind(kind string) bool {
+	if strings.HasPrefix(kind, "mesh.") {
+		return true
+	}
+	switch kind {
+	case model.NodeKind,
+		"RegistrationToken",
+		"EnrollmentToken",
+		"OnboardingResult":
+		return true
+	default:
+		return false
+	}
+}
+
+// Ensure checks the store schema marker or initializes it when no conflicting
+// unversioned FastMesh objects exist. Shared stores containing only non-mesh
+// host objects are initialized safely. Unversioned stores that already contain
+// FastMesh objects fail closed with ErrStoreSchema.
 func Ensure(ctx context.Context, objects store.ObjectStore, viewer store.Viewer) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if objects == nil {
+		return errors.New("controller: object store required")
 	}
 	key := storekeys.StoreSchema()
 	obj, err := objects.GetObject(ctx, key)
@@ -36,20 +62,37 @@ func Ensure(ctx context.Context, objects store.ObjectStore, viewer store.Viewer)
 	case !errors.Is(err, store.ErrNotFound):
 		return err
 	}
-	v, err := viewer.View(ctx, []store.Range{{}})
-	if err != nil {
-		return err
-	}
-	hasOther := false
-	for _, objs := range v.Objects {
+	hasUnversionedMesh := false
+	if viewer != nil {
+		v, err := viewer.View(ctx, []store.Range{{}})
+		if err != nil {
+			return err
+		}
+		for _, objs := range v.Objects {
+			for _, existing := range objs {
+				if existing.Key == key {
+					return validateMarker(existing.Data)
+				}
+				if isMeshObjectKind(existing.Key.Kind) {
+					hasUnversionedMesh = true
+				}
+			}
+		}
+	} else {
+		objs, err := objects.ListObjects(ctx, "", "")
+		if err != nil {
+			return err
+		}
 		for _, existing := range objs {
 			if existing.Key == key {
 				return validateMarker(existing.Data)
 			}
-			hasOther = true
+			if isMeshObjectKind(existing.Key.Kind) {
+				hasUnversionedMesh = true
+			}
 		}
 	}
-	if hasOther {
+	if hasUnversionedMesh {
 		return fmt.Errorf("%w: unversioned store", ErrStoreSchema)
 	}
 	data, err := json.Marshal(marker{Version: Version})

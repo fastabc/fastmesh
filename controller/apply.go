@@ -64,12 +64,24 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 	if err := c.requireLeader(); err != nil {
 		return err
 	}
+	tenant, desiredBytes, err := compileApplySpec(spec)
+	if err != nil {
+		return err
+	}
+	viewer, ok := c.storeViewer()
+	if !ok {
+		return store.ErrViewUnsupported
+	}
+	return c.applyAtomic(ctx, viewer, tenant, desiredBytes)
+}
+
+func compileApplySpec(spec MeshSpec) (string, map[store.ObjectKey][]byte, error) {
 	tenant := spec.Tenant
 	if tenant == "" {
 		tenant = model.DefaultTenant
 	}
 	if !model.ExactName(tenant) {
-		return model.ErrInvalid
+		return "", nil, model.ErrInvalid
 	}
 
 	desiredGroups := make(map[string]model.PrincipalGroup, len(spec.Groups))
@@ -78,13 +90,13 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			g.Tenant = tenant
 		}
 		if g.Tenant != tenant {
-			return fmt.Errorf("controller: apply: group %q tenant mismatch: %w", g.Name, model.ErrInvalid)
+			return "", nil, fmt.Errorf("controller: apply: group %q tenant mismatch: %w", g.Name, model.ErrInvalid)
 		}
 		if err := g.Validate(); err != nil {
-			return fmt.Errorf("controller: apply: invalid group %q: %w", g.Name, err)
+			return "", nil, fmt.Errorf("controller: apply: invalid group %q: %w", g.Name, err)
 		}
 		if _, dup := desiredGroups[g.Name]; dup {
-			return fmt.Errorf("controller: apply: duplicate group %q: %w", g.Name, model.ErrInvalid)
+			return "", nil, fmt.Errorf("controller: apply: duplicate group %q: %w", g.Name, model.ErrInvalid)
 		}
 		desiredGroups[g.Name] = g
 	}
@@ -95,14 +107,14 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			tb.Tenant = tenant
 		}
 		if tb.Tenant != tenant {
-			return fmt.Errorf("controller: apply: trust bundle %q tenant mismatch: %w", tb.TrustDomain, model.ErrInvalid)
+			return "", nil, fmt.Errorf("controller: apply: trust bundle %q tenant mismatch: %w", tb.TrustDomain, model.ErrInvalid)
 		}
 		if err := tb.Validate(); err != nil {
-			return fmt.Errorf("controller: apply: invalid trust bundle %q: %w", tb.TrustDomain, err)
+			return "", nil, fmt.Errorf("controller: apply: invalid trust bundle %q: %w", tb.TrustDomain, err)
 		}
 		tdName := tb.TrustDomain.String()
 		if _, dup := desiredTrustBundles[tdName]; dup {
-			return fmt.Errorf("controller: apply: duplicate trust bundle %q: %w", tdName, model.ErrInvalid)
+			return "", nil, fmt.Errorf("controller: apply: duplicate trust bundle %q: %w", tdName, model.ErrInvalid)
 		}
 		desiredTrustBundles[tdName] = tb
 	}
@@ -120,10 +132,10 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 			RequiresL7: svcSpec.RequiresL7,
 		}
 		if err := svc.Validate(); err != nil {
-			return fmt.Errorf("controller: apply: invalid service %q: %w", svcSpec.Name, err)
+			return "", nil, fmt.Errorf("controller: apply: invalid service %q: %w", svcSpec.Name, err)
 		}
 		if _, dup := desiredServices[svc.Name]; dup {
-			return fmt.Errorf("controller: apply: duplicate service %q: %w", svc.Name, model.ErrInvalid)
+			return "", nil, fmt.Errorf("controller: apply: duplicate service %q: %w", svc.Name, model.ErrInvalid)
 		}
 		desiredServices[svc.Name] = svc
 
@@ -145,26 +157,26 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 		for i, provider := range svcSpec.Providers {
 			principal, err := parseProvider(provider)
 			if err != nil {
-				return fmt.Errorf("controller: apply: service %q provider[%d]: %w", svc.Name, i, err)
+				return "", nil, fmt.Errorf("controller: apply: service %q provider[%d]: %w", svc.Name, i, err)
 			}
 			if err := addBindPolicy(principal); err != nil {
-				return err
+				return "", nil, err
 			}
 		}
 		for i, group := range svcSpec.ProviderGroups {
 			principal, err := parsePrincipal("", group)
 			if err != nil {
-				return fmt.Errorf("controller: apply: service %q provider_groups[%d]: %w", svc.Name, i, err)
+				return "", nil, fmt.Errorf("controller: apply: service %q provider_groups[%d]: %w", svc.Name, i, err)
 			}
 			if err := addBindPolicy(principal); err != nil {
-				return err
+				return "", nil, err
 			}
 		}
 
 		for i, rule := range svcSpec.Allow {
 			principal, err := parsePrincipal(rule.From, rule.Group)
 			if err != nil {
-				return fmt.Errorf("controller: apply: service %q allow[%d]: %w", svc.Name, i, err)
+				return "", nil, fmt.Errorf("controller: apply: service %q allow[%d]: %w", svc.Name, i, err)
 			}
 			var l7 *model.HTTPMatch
 			if rule.Method != "" || rule.Path != "" || len(rule.Methods) > 0 || rule.PathPrefix != "" {
@@ -215,10 +227,10 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 				GRPC:    grpcMatch,
 			}
 			if err := authzPolicy.Validate(); err != nil {
-				return fmt.Errorf("controller: apply: service %q allow %q: %w", svc.Name, authzName, err)
+				return "", nil, fmt.Errorf("controller: apply: service %q allow %q: %w", svc.Name, authzName, err)
 			}
 			if _, dup := desiredAuthzPolicies[authzName]; dup {
-				return fmt.Errorf("controller: apply: duplicate allow rule %q: %w", authzName, model.ErrInvalid)
+				return "", nil, fmt.Errorf("controller: apply: duplicate allow rule %q: %w", authzName, model.ErrInvalid)
 			}
 			desiredAuthzPolicies[authzName] = authzPolicy
 		}
@@ -232,16 +244,16 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 				TrafficConfig: *svcSpec.Traffic.Clone(),
 			}
 			if err := tp.Validate(); err != nil {
-				return fmt.Errorf("controller: apply: service %q traffic policy: %w", svc.Name, err)
+				return "", nil, fmt.Errorf("controller: apply: service %q traffic policy: %w", svc.Name, err)
 			}
 			desiredTrafficPolicies[tpName] = tp
 		}
 		for portName, cfg := range svcSpec.PortTraffic {
 			if cfg == nil {
-				return fmt.Errorf("controller: apply: service %q port_traffic %q: %w", svc.Name, portName, model.ErrInvalid)
+				return "", nil, fmt.Errorf("controller: apply: service %q port_traffic %q: %w", svc.Name, portName, model.ErrInvalid)
 			}
 			if _, ok := svc.Port(portName); !ok {
-				return fmt.Errorf("controller: apply: service %q port_traffic references unknown port %q: %w", svc.Name, portName, model.ErrInvalid)
+				return "", nil, fmt.Errorf("controller: apply: service %q port_traffic references unknown port %q: %w", svc.Name, portName, model.ErrInvalid)
 			}
 			tpName := deterministicName(svc.Name, "traffic", portName)
 			tp := model.TrafficPolicy{
@@ -252,26 +264,21 @@ func (c *Controller) Apply(ctx context.Context, spec MeshSpec) error {
 				TrafficConfig: *cfg.Clone(),
 			}
 			if err := tp.Validate(); err != nil {
-				return fmt.Errorf("controller: apply: service %q port_traffic %q: %w", svc.Name, portName, err)
+				return "", nil, fmt.Errorf("controller: apply: service %q port_traffic %q: %w", svc.Name, portName, err)
 			}
 			desiredTrafficPolicies[tpName] = tp
 		}
 	}
 
 	if err := validateReferences(desiredGroups, desiredServices, desiredBindPolicies, desiredAuthzPolicies); err != nil {
-		return err
+		return "", nil, err
 	}
 
 	desiredBytes, err := marshalDesiredObjects(tenant, desiredGroups, desiredTrustBundles, desiredServices, desiredBindPolicies, desiredAuthzPolicies, desiredTrafficPolicies)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-
-	viewer, ok := c.storeViewer()
-	if !ok {
-		return store.ErrViewUnsupported
-	}
-	return c.applyAtomic(ctx, viewer, tenant, desiredBytes)
+	return tenant, desiredBytes, nil
 }
 
 func validateReferences(

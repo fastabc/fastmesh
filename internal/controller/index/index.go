@@ -60,6 +60,30 @@ func (i *Index) NodeObject(nodeID string) (store.Object, bool) {
 	return storeutil.CloneObject(obj), true
 }
 
+// CachedTenantView returns the materialized TenantView without blocking when
+// the index is already available, or (nil, false) if Run has not initialized it.
+func (i *Index) CachedTenantView(tenant string) (*TenantView, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.available {
+		return nil, false
+	}
+	s := i.views[tenant]
+	if s == nil {
+		s = &TenantView{
+			Tenant:        tenant,
+			Revision:      i.revision,
+			TopologyEpoch: i.nextEpochLocked(tenant),
+			objects:       map[store.ObjectKey]store.Object{},
+			deadlines:     deadlineShards{},
+			state:         &sharedState{},
+		}
+		s.loadGroups()
+		i.views[tenant] = s
+	}
+	return s, true
+}
+
 func (i *Index) nextEpochLocked(tenant string) uint64 {
 	i.topologyEpochs[tenant]++
 	return i.topologyEpochs[tenant]

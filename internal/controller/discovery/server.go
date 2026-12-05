@@ -77,12 +77,15 @@ type Config struct {
 }
 type Server struct {
 	discoveryv1.UnimplementedDiscoveryServer
-	cfg      Config
-	observer StreamObserver
-	applied  planObserver
-	mu       sync.Mutex
-	streams  int
-	nodes    map[model.NodeIdentity]int
+	cfg         Config
+	observer    StreamObserver
+	applied     planObserver
+	mu          sync.Mutex
+	streams     int
+	nodes       map[model.NodeIdentity]int
+	diagMu      sync.Mutex
+	nodeDiag    map[string]*nodeDiagEntry
+	recentNACKs []StreamNACKRecord
 }
 
 func New(cfg Config) *Server {

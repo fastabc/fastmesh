@@ -33,8 +33,9 @@ type Config struct {
 	// control and apply work; a blocking hook can outlive this timeout.
 	DrainTimeout time.Duration
 	// DialTimeout bounds the whole Dial; ConnectTimeout bounds one attempt.
-	DialTimeout time.Duration
-	Observer    Observer
+	DialTimeout     time.Duration
+	Observer        Observer
+	TrafficObserver TrafficObserver
 	// Transport optionally overrides the underlay data-plane dialer/listener
 	// beneath FastMesh's mandatory SPIFFE mTLS handshake and authorization.
 	Transport Transport
@@ -120,6 +121,9 @@ func New(cfg Config, options ...Option) (*Node, error) {
 	r := dataplane.New(x509Src, cfg.ConnectTimeout)
 	if cfg.Observer != nil {
 		r.SetObserver(cfg.Observer)
+	}
+	if cfg.TrafficObserver != nil {
+		r.SetTrafficObserver(cfg.TrafficObserver)
 	}
 	if cfg.Transport != nil {
 		r.SetTransport(cfg.Transport)

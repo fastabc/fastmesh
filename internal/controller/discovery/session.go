@@ -58,6 +58,8 @@ func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.Disc
 		return err
 	}
 	defer releaseNode()
+	s.recordStreamConnect(initial.Identity)
+	defer s.recordStreamDisconnect(initial.Identity)
 	tenant := initial.Identity.Tenant
 	requests, recvErr := make(chan *discoveryv1.DiscoveryRequest, 8), make(chan error, 1)
 	go recvLoop(stream, requests, recvErr)
@@ -109,13 +111,15 @@ func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.Disc
 		if err := sendResponse(ctx, func() error { return stream.Send(response) }, s.cfg.AckTimeout); err != nil {
 			return err
 		}
+		sentAt := time.Now()
 		state.lastSent = version
 		state.pending = pendingPush{
 			nonce:         pushNonce,
 			revision:      built.Revision,
 			inputRevision: built.InputRevision,
-			sentAt:        time.Now(),
+			sentAt:        sentAt,
 		}
+		s.recordStreamPush(initial.Identity, built.Revision, sentAt)
 		ackTimer.Reset(s.cfg.AckTimeout)
 		return nil
 	}
@@ -155,8 +159,10 @@ func (s *Server) runFullSession(stream grpc.BidiStreamingServer[discoveryv1.Disc
 			if nack {
 				state.nacked = state.lastSent
 				state.forcePush = false
+				s.recordStreamNack(initial.Identity, state.pending.revision, request.GetErrorDetail().GetMessage(), time.Now().UTC())
 			} else {
 				s.recordApplied(node.GetId(), state.pending.inputRevision)
+				s.recordStreamAck(initial.Identity, state.pending.revision, time.Now().UTC())
 				state.acked = state.lastSent
 			}
 			state.pending = pendingPush{}

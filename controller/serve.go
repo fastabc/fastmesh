@@ -51,7 +51,9 @@ func (c *Controller) RegisterServices(gs *grpc.Server) {
 	dcfg.Authorize = c.authorizeDiscovery
 	dcfg.Builder = discovery.BuilderFunc(c.build)
 	dcfg.Watch = c.watch
-	discoveryv1.RegisterDiscoveryServer(gs, discovery.New(dcfg))
+	ds := discovery.New(dcfg)
+	c.discoverySrv.Store(ds)
+	discoveryv1.RegisterDiscoveryServer(gs, ds)
 	registrationv1.RegisterRegistrationServiceServer(gs, &registration.Server{Tokens: c.onboarding, DevInsecure: c.cfg.DevInsecure, Cell: c.cfg.Cell, TrustDomain: c.cfg.TrustDomain, ControllerAddresses: c.controllerAddresses, AuthorizeWrite: c.requireLeader, CellLabelKey: c.cfg.CellLabelKey})
 	endpointv1.RegisterEndpointRegistryServer(gs, &endpoint.Server{Manager: c.endpoints, AuthorizeSession: func(ctx context.Context, id string) (endpoint.SessionInfo, error) {
 		session, err := c.authorize(ctx, id, "")

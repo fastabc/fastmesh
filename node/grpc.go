@@ -166,6 +166,7 @@ func (s *governedClientStream) SendMsg(m any) error {
 
 func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		started := time.Now()
 		p := n.runtime.CurrentPlan()
 		out := n.runtime.Outbound(p, service)
 		var traffic *model.TrafficConfig
@@ -173,7 +174,17 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 			traffic = out.Traffic
 		}
 		if traffic != nil && traffic.RateLimit != nil && !n.runtime.AllowRequest(service, traffic.RateLimit) {
-			return status.Error(codes.ResourceExhausted, ErrRateLimited.Error())
+			err := status.Error(codes.ResourceExhausted, ErrRateLimited.Error())
+			n.runtime.RecordTraffic(ctx, TrafficEvent{
+				Direction:   Outbound,
+				Protocol:    model.ProtocolGRPC,
+				Service:     service,
+				Attempts:    0,
+				Duration:    time.Since(started),
+				Err:         err,
+				RateLimited: true,
+			})
+			return err
 		}
 		var reqTimeout, perTryTimeout time.Duration
 		if traffic != nil && traffic.Timeout != nil {
@@ -195,6 +206,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 		}
 
 		var lastErr error
+		var lastEPID string
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			tryCtx := baseCtx
 			var cancelTry context.CancelFunc
@@ -213,6 +225,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 			}
 
 			if info, ok := pr.AuthInfo.(dataplane.AuthInfo); ok && info.Endpoint.Address.IsValid() {
+				lastEPID = info.Endpoint.InstanceID
 				if err == nil {
 					n.runtime.RecordEndpointResult(service, info.Endpoint, true)
 				} else if ctx.Err() == nil {
@@ -226,15 +239,41 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 			}
 
 			if err == nil {
+				n.runtime.RecordTraffic(ctx, TrafficEvent{
+					Direction:  Outbound,
+					Protocol:   model.ProtocolGRPC,
+					Service:    service,
+					EndpointID: lastEPID,
+					Attempts:   attempt,
+					Duration:   time.Since(started),
+				})
 				return nil
 			}
 			lastErr = err
 			if attempt < maxAttempts && baseCtx.Err() == nil && shouldRetryGRPC(retryPolicy, err) {
 				if waitErr := waitRetryBackoff(baseCtx, retryPolicy, attempt); waitErr != nil {
+					n.runtime.RecordTraffic(ctx, TrafficEvent{
+						Direction:  Outbound,
+						Protocol:   model.ProtocolGRPC,
+						Service:    service,
+						EndpointID: lastEPID,
+						Attempts:   attempt,
+						Duration:   time.Since(started),
+						Err:        lastErr,
+					})
 					return lastErr
 				}
 				continue
 			}
+			n.runtime.RecordTraffic(ctx, TrafficEvent{
+				Direction:  Outbound,
+				Protocol:   model.ProtocolGRPC,
+				Service:    service,
+				EndpointID: lastEPID,
+				Attempts:   attempt,
+				Duration:   time.Since(started),
+				Err:        lastErr,
+			})
 			return lastErr
 		}
 		return lastErr

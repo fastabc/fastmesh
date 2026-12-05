@@ -113,6 +113,7 @@ type autoTransport struct {
 }
 
 func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	started := time.Now()
 	p := t.node.runtime.CurrentPlan()
 	if !dataplane.Fresh(p) {
 		return nil, ErrPlanUnavailable
@@ -122,11 +123,20 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrServiceUnavailable
 	}
 	traffic := out.Traffic
+	protocol := out.Port.Protocol
 	if traffic != nil && traffic.RateLimit != nil && !t.node.runtime.AllowRequest(t.ref, traffic.RateLimit) {
+		t.node.runtime.RecordTraffic(req.Context(), TrafficEvent{
+			Direction:   Outbound,
+			Protocol:    protocol,
+			Service:     t.ref,
+			Attempts:    0,
+			Duration:    time.Since(started),
+			Err:         ErrRateLimited,
+			RateLimited: true,
+		})
 		return nil, ErrRateLimited
 	}
 	var tr *http.Transport
-	protocol := out.Port.Protocol
 	switch protocol {
 	case model.ProtocolHTTP:
 		if t.ver == HTTP2 {
@@ -141,8 +151,10 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	default:
 		return nil, ErrProtocolMismatch
 	}
+	headerRouteName := ""
 	if traffic != nil && len(traffic.HeaderRoutes) > 0 {
 		if route, ok := matchHeaderRoute(req.Header, traffic.HeaderRoutes); ok {
+			headerRouteName = route.Header
 			tr = t.transportForHeaderRoute(protocol, route)
 		}
 	}
@@ -169,6 +181,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		baseCtx, cancelReq = context.WithTimeout(parentCtx, reqTimeout)
 	}
 
+	var lastEPID string
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		tryCtx := baseCtx
 		var cancelTry context.CancelFunc
@@ -186,6 +199,16 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				if cancelReq != nil {
 					cancelReq()
 				}
+				t.node.runtime.RecordTraffic(parentCtx, TrafficEvent{
+					Direction:   Outbound,
+					Protocol:    protocol,
+					Service:     t.ref,
+					EndpointID:  lastEPID,
+					HeaderRoute: headerRouteName,
+					Attempts:    attempt,
+					Duration:    time.Since(started),
+					Err:         err,
+				})
 				return nil, err
 			}
 			attemptReq.Body = body
@@ -211,6 +234,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			epMu.Lock()
 			ep := usedEP
 			epMu.Unlock()
+			lastEPID = ep.InstanceID
 			if err != nil || resp.StatusCode >= http.StatusInternalServerError {
 				if parentCtx.Err() == nil {
 					t.node.runtime.RecordEndpointResult(t.ref, ep, false)
@@ -231,6 +255,16 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				if cancelReq != nil {
 					cancelReq()
 				}
+				t.node.runtime.RecordTraffic(parentCtx, TrafficEvent{
+					Direction:   Outbound,
+					Protocol:    protocol,
+					Service:     t.ref,
+					EndpointID:  lastEPID,
+					HeaderRoute: headerRouteName,
+					Attempts:    attempt,
+					Duration:    time.Since(started),
+					Err:         waitErr,
+				})
 				return nil, waitErr
 			}
 			continue
@@ -243,8 +277,27 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			if cancelReq != nil {
 				cancelReq()
 			}
+			t.node.runtime.RecordTraffic(parentCtx, TrafficEvent{
+				Direction:   Outbound,
+				Protocol:    protocol,
+				Service:     t.ref,
+				EndpointID:  lastEPID,
+				HeaderRoute: headerRouteName,
+				Attempts:    attempt,
+				Duration:    time.Since(started),
+				Err:         err,
+			})
 			return nil, err
 		}
+		t.node.runtime.RecordTraffic(parentCtx, TrafficEvent{
+			Direction:   Outbound,
+			Protocol:    protocol,
+			Service:     t.ref,
+			EndpointID:  lastEPID,
+			HeaderRoute: headerRouteName,
+			Attempts:    attempt,
+			Duration:    time.Since(started),
+		})
 		if resp != nil && (cancelTry != nil || cancelReq != nil) {
 			resp.Body = &cancelOnCloseReadCloser{
 				ReadCloser: resp.Body,
@@ -257,6 +310,16 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if cancelReq != nil {
 		cancelReq()
 	}
+	t.node.runtime.RecordTraffic(parentCtx, TrafficEvent{
+		Direction:   Outbound,
+		Protocol:    protocol,
+		Service:     t.ref,
+		EndpointID:  lastEPID,
+		HeaderRoute: headerRouteName,
+		Attempts:    maxAttempts,
+		Duration:    time.Since(started),
+		Err:         baseCtx.Err(),
+	})
 	return nil, baseCtx.Err()
 }
 

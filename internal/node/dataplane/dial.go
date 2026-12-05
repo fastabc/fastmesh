@@ -95,6 +95,9 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 	if out.Traffic != nil && out.Traffic.Timeout != nil && out.Traffic.Timeout.Connect > 0 {
 		baseTimeout = out.Traffic.Timeout.Connect
 	}
+	dialStarted := time.Now()
+	attempts := 0
+	ejected := false
 	for _, tier := range tiers {
 		if len(tier) > 0 {
 			start := rand.IntN(len(tier))
@@ -118,6 +121,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 				remaining--
 				continue
 			}
+			attempts++
 			native := r.x509Source
 			cfg := tlsconfig.MTLSClientConfig(native, native, tlsconfig.AuthorizeID(endpoint.Owner))
 			attemptTimeout := baseTimeout
@@ -134,6 +138,18 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 						circuit.CancelProbe()
 						r.notifyAvailability()
 					}
+					if out.Port.Protocol == model.ProtocolTCP {
+						r.RecordTraffic(ctx, TrafficEvent{
+							Direction:  model.DirectionOutbound,
+							Protocol:   model.ProtocolTCP,
+							Service:    ref,
+							EndpointID: endpoint.InstanceID,
+							Attempts:   attempts,
+							Duration:   time.Since(dialStarted),
+							Err:        canceled,
+							Ejected:    ejected,
+						})
+					}
 					return nil, canceled
 				}
 				if observer := r.Observer(); observer != nil {
@@ -142,6 +158,9 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 				changed := r.recordFailure(endpoints, circuit, time.Now(), maxPct)
 				if probe || changed {
 					r.notifyAvailability()
+				}
+				if changed {
+					ejected = true
 				}
 				last = err
 				continue
@@ -153,10 +172,44 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 			tracked := &Conn{conn: conn, runtime: r, ref: ref, peer: endpoint.Owner, outbound: true, endpoint: endpoint, ready: true}
 			if err := r.admit(tracked); err != nil {
 				_ = conn.Close()
+				if out.Port.Protocol == model.ProtocolTCP {
+					r.RecordTraffic(ctx, TrafficEvent{
+						Direction:  model.DirectionOutbound,
+						Protocol:   model.ProtocolTCP,
+						Service:    ref,
+						EndpointID: endpoint.InstanceID,
+						Attempts:   attempts,
+						Duration:   time.Since(dialStarted),
+						Err:        err,
+						Ejected:    ejected,
+					})
+				}
 				return nil, err
+			}
+			if out.Port.Protocol == model.ProtocolTCP {
+				r.RecordTraffic(ctx, TrafficEvent{
+					Direction:  model.DirectionOutbound,
+					Protocol:   model.ProtocolTCP,
+					Service:    ref,
+					EndpointID: endpoint.InstanceID,
+					Attempts:   attempts,
+					Duration:   time.Since(dialStarted),
+					Ejected:    ejected,
+				})
 			}
 			return tracked, nil
 		}
+	}
+	if out.Port.Protocol == model.ProtocolTCP {
+		r.RecordTraffic(ctx, TrafficEvent{
+			Direction: model.DirectionOutbound,
+			Protocol:  model.ProtocolTCP,
+			Service:   ref,
+			Attempts:  attempts,
+			Duration:  time.Since(dialStarted),
+			Err:       last,
+			Ejected:   ejected,
+		})
 	}
 	return nil, last
 }
