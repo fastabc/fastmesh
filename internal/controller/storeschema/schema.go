@@ -113,6 +113,29 @@ func Ensure(ctx context.Context, objects store.ObjectStore, viewer store.Viewer)
 	return err
 }
 
+// DefaultMigrator holds the registered forward online schema migration steps
+// executed automatically by EnsureOrMigrate during controller startup.
+var DefaultMigrator = Migrator{}
+
+// EnsureOrMigrate validates or initializes the store schema marker and, when
+// an older valid schema version (< Version) is detected, runs DefaultMigrator
+// forward to Version automatically before failing closed.
+func EnsureOrMigrate(ctx context.Context, objects store.ObjectStore, viewer store.Viewer) error {
+	err := Ensure(ctx, objects, viewer)
+	if err == nil || !errors.Is(err, ErrStoreSchema) {
+		return err
+	}
+	obj, getErr := objects.GetObject(ctx, storekeys.StoreSchema())
+	if getErr != nil {
+		return err
+	}
+	var cur marker
+	if json.Unmarshal(obj.Data, &cur) != nil || cur.Version <= 0 || cur.Version >= Version {
+		return err
+	}
+	return DefaultMigrator.Migrate(ctx, objects, Version)
+}
+
 func validateMarker(data []byte) error {
 	var m marker
 	if json.Unmarshal(data, &m) != nil || m.Version != Version {

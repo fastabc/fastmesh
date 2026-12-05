@@ -46,14 +46,27 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+// DefaultLayoutMigrations holds registered forward node state layout migration
+// steps executed automatically by Open when an older layout.json is detected.
+var DefaultLayoutMigrations []LayoutMigration
+
 func (s *Store) ensureLayout() error {
 	data, err := os.ReadFile(filepath.Join(s.dir, layoutFile))
 	if err == nil {
 		var m layoutMarker
-		if json.Unmarshal(data, &m) != nil || m.Layout != layoutVersion {
+		if json.Unmarshal(data, &m) != nil || m.Layout <= 0 {
 			return fmt.Errorf("%w: state dir layout %q; clean reset required", ErrUnsupportedStateFormat, strings.TrimSpace(string(data)))
 		}
-		return nil
+		if m.Layout == layoutVersion {
+			return nil
+		}
+		if m.Layout < layoutVersion {
+			if err := MigrateLayout(s.dir, layoutVersion, DefaultLayoutMigrations); err != nil {
+				return err
+			}
+			return nil
+		}
+		return fmt.Errorf("%w: state dir layout %q; clean reset required", ErrUnsupportedStateFormat, strings.TrimSpace(string(data)))
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err

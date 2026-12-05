@@ -80,7 +80,7 @@ func (c *Controller) Serve(ctx context.Context, listener net.Listener) error {
 		c.cfg.ControllerAddrs = []string{addr}
 	}
 	c.addressesMu.Unlock()
-	if err := storeschema.Ensure(ctx, c.cfg.Objects, c.viewer); err != nil {
+	if err := storeschema.EnsureOrMigrate(ctx, c.cfg.Objects, c.viewer); err != nil {
 		return err
 	}
 	opts := []grpc.ServerOption{grpc.MaxConcurrentStreams(128)}
@@ -152,7 +152,7 @@ func (c *Controller) controllerAddresses() []string {
 // Run owns expiry reconciliation and, unless injected, lease renewal. Each
 // write still checks the current fence, including after a leader handoff.
 func (c *Controller) Run(ctx context.Context) error {
-	if err := storeschema.Ensure(ctx, c.cfg.Objects, c.viewer); err != nil {
+	if err := storeschema.EnsureOrMigrate(ctx, c.cfg.Objects, c.viewer); err != nil {
 		return err
 	}
 	indexCtx, stopIndex := context.WithCancel(ctx)
