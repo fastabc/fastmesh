@@ -65,10 +65,17 @@ func (n *Node) GRPCDialOptions(service ServiceRef) []grpc.DialOption {
 			return n.Dial(ctx, service)
 		}),
 		grpc.WithTransportCredentials(meshCredentials{service: service}),
-		grpc.WithAuthority(service.Service + ".mesh"),
+		grpc.WithAuthority(grpcAuthority(service)),
 		grpc.WithChainUnaryInterceptor(n.grpcUnaryClientInterceptor(service)),
 		grpc.WithChainStreamInterceptor(n.grpcStreamClientInterceptor(service)),
 	}
+}
+
+func grpcAuthority(service ServiceRef) string {
+	if service.Tenant != "" {
+		return service.Service + "." + service.Tenant + ".mesh"
+	}
+	return service.Service + ".mesh"
 }
 
 func (n *Node) recordGRPCEndpointOutcome(service ServiceRef, parentCtx context.Context, pr *peer.Peer, err error) {

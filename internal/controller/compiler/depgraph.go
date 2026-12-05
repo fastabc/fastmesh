@@ -15,19 +15,20 @@ type ServiceDeps struct {
 
 // DepGraph maintains an incremental reverse dependency index mapping each
 // service name in a tenant to the exact provider and consumer workloads that
-// depend on it. On single-service topology/policy/endpoint changes, callers
-// only need to invalidate and recompile plans for AffectedWorkloads.
+// depend on it, plus the inverse ByWorkload index for O(deg) epoch hashing.
 type DepGraph struct {
-	Tenant   string
-	Services map[string]ServiceDeps
+	Tenant     string
+	Services   map[string]ServiceDeps
+	ByWorkload map[spiffeid.ID][]string
 }
 
 // BuildDepGraph constructs a reverse dependency graph from a decoded tenant
 // State in O(BindPolicies + AuthorizationPolicies).
 func BuildDepGraph(tenant string, s State) DepGraph {
 	g := DepGraph{
-		Tenant:   tenant,
-		Services: make(map[string]ServiceDeps, len(s.Services)),
+		Tenant:     tenant,
+		Services:   make(map[string]ServiceDeps, len(s.Services)),
+		ByWorkload: make(map[spiffeid.ID][]string),
 	}
 	ensure := func(svc string) ServiceDeps {
 		d, ok := g.Services[svc]
@@ -40,6 +41,15 @@ func BuildDepGraph(tenant string, s State) DepGraph {
 		}
 		return d
 	}
+	byWorkloadSet := make(map[spiffeid.ID]map[string]struct{})
+	addDep := func(id spiffeid.ID, svc string) {
+		set := byWorkloadSet[id]
+		if set == nil {
+			set = make(map[string]struct{})
+			byWorkloadSet[id] = set
+		}
+		set[svc] = struct{}{}
+	}
 
 	for _, bp := range s.BindPolicies {
 		if bp.Tenant != tenant {
@@ -48,6 +58,7 @@ func BuildDepGraph(tenant string, s State) DepGraph {
 		d := ensure(bp.Service)
 		for _, id := range s.members(bp.Principal) {
 			d.Providers[id] = struct{}{}
+			addDep(id, bp.Service)
 		}
 	}
 
@@ -58,9 +69,25 @@ func BuildDepGraph(tenant string, s State) DepGraph {
 		d := ensure(ap.Service)
 		for _, id := range s.members(ap.Source) {
 			d.Consumers[id] = struct{}{}
+			addDep(id, ap.Service)
 		}
 	}
+
+	for id, set := range byWorkloadSet {
+		svcs := make([]string, 0, len(set))
+		for svc := range set {
+			svcs = append(svcs, svc)
+		}
+		slices.Sort(svcs)
+		g.ByWorkload[id] = svcs
+	}
 	return g
+}
+
+// ServicesForWorkload returns the deterministically sorted list of service
+// names in this tenant that workloadID binds or calls.
+func (g DepGraph) ServicesForWorkload(id spiffeid.ID) []string {
+	return g.ByWorkload[id]
 }
 
 // AffectedWorkloads returns the deduplicated, deterministically sorted list of

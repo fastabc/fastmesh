@@ -22,6 +22,8 @@ type Index struct {
 	mu             sync.Mutex
 	views          map[string]*TenantView
 	topologyEpochs map[string]uint64
+	exportEpoch    uint64
+	exportTargets  map[string]map[string]struct{}
 	nodes          map[store.ObjectKey]store.Object
 	revision       int64
 	available      bool
@@ -37,9 +39,36 @@ func New(objects store.RevisionWatcher, viewer store.Viewer) *Index {
 		viewer:         viewer,
 		views:          map[string]*TenantView{},
 		topologyEpochs: map[string]uint64{},
+		exportTargets:  map[string]map[string]struct{}{},
 		changed:        make(chan struct{}),
 		subscribers:    map[string]map[chan struct{}]struct{}{},
 	}
+}
+
+// CrossTenantExportsFor returns all foreign TenantViews that export at least
+// one service to tenant (including "*" wildcard exports) along with the
+// current global export epoch.
+func (i *Index) CrossTenantExportsFor(tenant string) ([]*TenantView, uint64) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.available || len(i.exportTargets) == 0 {
+		return nil, i.exportEpoch
+	}
+	var views []*TenantView
+	for srcTenant, targets := range i.exportTargets {
+		if srcTenant == tenant {
+			continue
+		}
+		_, exact := targets[tenant]
+		_, wildcard := targets["*"]
+		if !exact && !wildcard {
+			continue
+		}
+		if v := i.views[srcTenant]; v != nil {
+			views = append(views, v)
+		}
+	}
+	return views, i.exportEpoch
 }
 
 // ResetCount returns the number of full index resets completed so far.
@@ -70,10 +99,12 @@ func (i *Index) CachedTenantView(tenant string) (*TenantView, bool) {
 	}
 	s := i.views[tenant]
 	if s == nil {
+		epoch := i.nextEpochLocked(tenant)
 		s = &TenantView{
 			Tenant:        tenant,
 			Revision:      i.revision,
-			TopologyEpoch: i.nextEpochLocked(tenant),
+			TopologyEpoch: epoch,
+			GlobalEpoch:   epoch,
 			objects:       map[store.ObjectKey]store.Object{},
 			deadlines:     deadlineShards{},
 			state:         &sharedState{},
@@ -95,10 +126,12 @@ func (i *Index) TenantView(ctx context.Context, tenant string) (*TenantView, err
 		if i.available {
 			s := i.views[tenant]
 			if s == nil {
+				epoch := i.nextEpochLocked(tenant)
 				s = &TenantView{
 					Tenant:        tenant,
 					Revision:      i.revision,
-					TopologyEpoch: i.nextEpochLocked(tenant),
+					TopologyEpoch: epoch,
+					GlobalEpoch:   epoch,
 					objects:       map[store.ObjectKey]store.Object{},
 					deadlines:     deadlineShards{},
 					state:         &sharedState{},

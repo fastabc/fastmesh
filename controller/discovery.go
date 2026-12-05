@@ -74,7 +74,12 @@ func (c *Controller) build(ctx context.Context, r discovery.BuildRequest) (disco
 		recorder = c.compileObserver.RecordPlanCompile
 	}
 	now := time.Now().Truncate(time.Second)
-	resource, p, sigCache, err := c.plans.ResourceWithCellAndSignature(ctx, captured, r.Session.Identity, r.Session.Cell, r.TypeURL, now, c.cfg.PlanValidity, recorder)
+	crossExports, exportEpoch := c.index.CrossTenantExportsFor(r.Session.Identity.Tenant)
+	resource, p, sigCache, err := c.plans.ResourceWithOptions(ctx, captured, r.Session.Identity, r.TypeURL, now, c.cfg.PlanValidity, plancache.ResourceOptions{
+		Cell:         r.Session.Cell,
+		CrossExports: crossExports,
+		ExportEpoch:  exportEpoch,
+	}, recorder)
 	if errors.Is(err, plancache.ErrCapacity) || errors.Is(err, model.ErrPlanTooLarge) {
 		return discovery.Artifact{}, status.Error(codes.ResourceExhausted, err.Error())
 	}

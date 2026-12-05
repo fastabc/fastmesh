@@ -1,6 +1,8 @@
 package index
 
 import (
+	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/fastabc/fastmesh/internal/controller/compiler"
@@ -14,6 +16,7 @@ func (i *Index) reset(v store.View) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	next := map[string]*TenantView{}
+	nextExports := map[string]map[string]struct{}{}
 	var all []store.Object
 	i.nodes = map[store.ObjectKey]store.Object{}
 	for r, objects := range v.Objects {
@@ -27,10 +30,13 @@ func (i *Index) reset(v store.View) {
 		for _, obj := range objects {
 			s := next[obj.Key.Tenant]
 			if s == nil {
+				epoch := i.nextEpochLocked(obj.Key.Tenant)
 				s = &TenantView{
 					Tenant:        obj.Key.Tenant,
 					Revision:      v.Revision,
-					TopologyEpoch: i.nextEpochLocked(obj.Key.Tenant),
+					TopologyEpoch: epoch,
+					GlobalEpoch:   epoch,
+					ServiceEpochs: map[string]uint64{},
 					objects:       map[store.ObjectKey]store.Object{},
 					bindPolicies:  map[store.ObjectKey]model.BindPolicy{},
 					deadlines:     deadlineShards{},
@@ -58,11 +64,16 @@ func (i *Index) reset(v store.View) {
 			all = append(all, obj)
 		}
 	}
-	for _, s := range next {
+	for tenant, s := range next {
 		s.loadGroups()
 		s.bindOwners = buildBindOwners(s.bindPolicies, s.groups)
+		if targets := s.ExportTargets(); len(targets) > 0 {
+			nextExports[tenant] = targets
+		}
 	}
 	i.views = next
+	i.exportTargets = nextExports
+	i.exportEpoch++
 	i.revision = v.Revision
 	i.available = true
 	i.resetCount.Add(1)
@@ -151,8 +162,9 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 		}
 
 		if !topologyChanged {
-			// Pure lease renewal: preserve TopologyEpoch, share decoded State,
-			// objects, bind policies, groups, and untouched service deadline shards.
+			// Pure lease renewal: preserve TopologyEpoch, GlobalEpoch,
+			// ServiceEpochs, share decoded State, objects, bind policies,
+			// groups, and untouched service deadline shards.
 			var updates map[string]map[store.ObjectKey]time.Time
 			for _, e := range events {
 				if e.Object.Key.Kind != model.EndpointKind || e.Type == store.EventDelete {
@@ -176,6 +188,8 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				Tenant:        tenant,
 				Revision:      batch.Revision,
 				TopologyEpoch: old.TopologyEpoch,
+				GlobalEpoch:   old.GlobalEpoch,
+				ServiceEpochs: old.ServiceEpochs,
 				objects:       old.objects,
 				bindPolicies:  old.bindPolicies,
 				groups:        old.groups,
@@ -186,15 +200,18 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			continue
 		}
 
+		nextEpoch := i.nextEpochLocked(tenant)
 		s := &TenantView{
 			Tenant:        tenant,
 			Revision:      batch.Revision,
-			TopologyEpoch: i.nextEpochLocked(tenant),
+			TopologyEpoch: nextEpoch,
 			objects:       make(map[store.ObjectKey]store.Object),
 			deadlines:     deadlineShards{},
 			state:         &sharedState{},
 		}
 		if old != nil {
+			s.GlobalEpoch = old.GlobalEpoch
+			s.ServiceEpochs = maps.Clone(old.ServiceEpochs)
 			s.bindPolicies = old.bindPolicies
 			s.groups = old.groups
 			s.bindOwners = old.bindOwners
@@ -203,7 +220,24 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			for key, obj := range old.objects {
 				s.objects[key] = obj
 			}
+		} else {
+			s.GlobalEpoch = nextEpoch
+			s.ServiceEpochs = map[string]uint64{}
 		}
+		if s.ServiceEpochs == nil {
+			s.ServiceEpochs = map[string]uint64{}
+		}
+
+		globalChanged := old == nil
+		changedServices := map[string]struct{}{}
+		markService := func(svc string) {
+			if svc != "" {
+				changedServices[svc] = struct{}{}
+			} else {
+				globalChanged = true
+			}
+		}
+
 		bindPoliciesCopied := false
 		var deadlineChanges map[string]map[store.ObjectKey]time.Time
 		setDeadline := func(service string, key store.ObjectKey, deadline time.Time) {
@@ -229,6 +263,15 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 			}
 		}
 		for _, e := range events {
+			prev := s.objects[e.Object.Key]
+			if svcs, isGlobal := eventAffectedServices(prev, e); isGlobal {
+				globalChanged = true
+			} else {
+				for _, svc := range svcs {
+					markService(svc)
+				}
+			}
+
 			if e.Object.Key.Kind == model.BindPolicyKind {
 				if !bindPoliciesCopied {
 					bindPolicies := make(map[store.ObjectKey]model.BindPolicy, len(s.bindPolicies))
@@ -246,11 +289,9 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				}
 			}
 			if e.Type == store.EventDelete {
-				prev := s.objects[e.Object.Key]
 				delete(s.objects, e.Object.Key)
 				recordDelete(prev)
 			} else {
-				prev := s.objects[e.Object.Key]
 				cloned := storeutil.CloneObject(e.Object)
 				s.objects[e.Object.Key] = cloned
 				if e.Object.Key.Kind == model.EndpointKind {
@@ -265,6 +306,13 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 				}
 			}
 		}
+		if globalChanged {
+			s.GlobalEpoch = nextEpoch
+		} else {
+			for svc := range changedServices {
+				s.ServiceEpochs[svc] = nextEpoch
+			}
+		}
 		s.deadlines = s.deadlines.withChanges(deadlineChanges)
 		groupsUpdated := s.groups == nil || groupChanged(events, tenant)
 		if groupsUpdated {
@@ -275,10 +323,104 @@ func (i *Index) applyLocked(batch store.RevisionBatch, notify map[string]bool) {
 		}
 		i.views[tenant] = s
 		notify[tenant] = true
+
+		// Update cross-tenant export tracking and notify dependent tenants.
+		prevTargets := i.exportTargets[tenant]
+		newTargets := s.ExportTargets()
+		if len(newTargets) > 0 {
+			i.exportTargets[tenant] = newTargets
+		} else {
+			delete(i.exportTargets, tenant)
+		}
+		if len(prevTargets) > 0 || len(newTargets) > 0 {
+			i.exportEpoch++
+			notifyTargets := func(targets map[string]struct{}) {
+				for target := range targets {
+					if target == "*" {
+						for sub := range i.subscribers {
+							if sub != tenant {
+								notify[sub] = true
+							}
+						}
+					} else if target != tenant {
+						notify[target] = true
+					}
+				}
+			}
+			notifyTargets(prevTargets)
+			notifyTargets(newTargets)
+		}
 	}
 
 	i.revision = batch.Revision
 	i.Expiry.Apply(batch.Events)
+}
+
+func eventAffectedServices(prev store.Object, e store.Event) (services []string, global bool) {
+	switch e.Object.Key.Kind {
+	case model.ServiceKind:
+		return []string{e.Object.Key.Name}, false
+	case model.EndpointKind:
+		if len(prev.Data) > 0 {
+			if rec, err := endpoint.Decode(prev); err == nil && rec.Endpoint.Service != "" {
+				services = append(services, rec.Endpoint.Service)
+			}
+		}
+		if e.Type != store.EventDelete && len(e.Object.Data) > 0 {
+			if rec, err := endpoint.Decode(e.Object); err == nil && rec.Endpoint.Service != "" {
+				services = append(services, rec.Endpoint.Service)
+			}
+		}
+		if len(services) == 0 {
+			return nil, true
+		}
+		return services, false
+	case model.BindPolicyKind:
+		if len(prev.Data) > 0 {
+			if bp, err := compiler.DecodeBindPolicy(prev); err == nil && bp.Service != "" {
+				services = append(services, bp.Service)
+			}
+		}
+		if e.Type != store.EventDelete && len(e.Object.Data) > 0 {
+			if bp, err := compiler.DecodeBindPolicy(e.Object); err == nil && bp.Service != "" {
+				services = append(services, bp.Service)
+			}
+		}
+		if len(services) == 0 {
+			return nil, true
+		}
+		return services, false
+	case model.AuthorizationPolicyKind, model.TrafficPolicyKind:
+		extract := func(obj store.Object) string {
+			if len(obj.Data) == 0 {
+				return ""
+			}
+			var envelope struct {
+				Spec struct {
+					Service string `json:"service"`
+				} `json:"spec"`
+			}
+			if json.Unmarshal(obj.Data, &envelope) == nil {
+				return envelope.Spec.Service
+			}
+			return ""
+		}
+		if svc := extract(prev); svc != "" {
+			services = append(services, svc)
+		}
+		if e.Type != store.EventDelete {
+			if svc := extract(e.Object); svc != "" {
+				services = append(services, svc)
+			}
+		}
+		if len(services) == 0 {
+			return nil, true
+		}
+		return services, false
+	default:
+		// PrincipalGroupKind, TrustBundleKind, etc. can affect any workload.
+		return nil, true
+	}
 }
 
 func groupChanged(events []store.Event, tenant string) bool {

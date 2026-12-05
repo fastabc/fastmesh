@@ -24,11 +24,42 @@ type projection struct {
 // ErrCapacity reports that all cold-build concurrency slots are occupied.
 var ErrCapacity = errors.New("plancache: pending capacity reached")
 
-type cacheKey struct {
-	tenant        string
+type recipientKey struct {
+	tenant    string
+	recipient model.NodeIdentity
+	cell      string
+}
+
+type recipientVersion struct {
 	topologyEpoch uint64
-	recipient     model.NodeIdentity
-	cell          string
+	exportEpoch   uint64
+}
+
+func (v recipientVersion) before(other recipientVersion) bool {
+	if v.topologyEpoch != other.topologyEpoch {
+		return v.topologyEpoch < other.topologyEpoch
+	}
+	return v.exportEpoch < other.exportEpoch
+}
+
+type cacheKey struct {
+	tenant         string
+	effectiveEpoch uint64
+	exportEpoch    uint64
+	recipient      model.NodeIdentity
+	cell           string
+}
+
+func (k cacheKey) recipientKey() recipientKey {
+	return recipientKey{tenant: k.tenant, recipient: k.recipient, cell: k.cell}
+}
+
+// ResourceOptions supplies optional cell and cross-tenant export views for
+// compiling or reusing a recipient plan projection.
+type ResourceOptions struct {
+	Cell         string
+	CrossExports []*index.TenantView
+	ExportEpoch  uint64
 }
 
 type cachedResource struct {
@@ -61,8 +92,8 @@ type Cache struct {
 	mu                                  sync.Mutex
 	entries                             map[cacheKey]*pendingProjection
 	lru                                 list.List
-	latestEpoch                         map[string]uint64
-	byTenant                            map[string]map[cacheKey]*list.Element
+	latestVersion                       map[recipientKey]recipientVersion
+	byRecipient                         map[recipientKey]*list.Element
 	slots                               chan struct{}
 	pending, running                    int
 	hits, misses, evictions             uint64
@@ -87,13 +118,8 @@ func (c *Cache) Stats() Stats {
 		QueueWait: c.queueWait, TopologyBytes: c.topologyBytes}
 }
 
-// Resource reuses compiled projections across heartbeats and lease-only
-// endpoint renewals within the same TopologyEpoch. On unchanged revisions the
-// serialized topology bytes are copied verbatim into each new body; on
-// lease-only renewals only the affected endpoint deadlines are refreshed.
-// Cancellation releases this caller; a shared build continues for other waiters.
-// Compilation itself is synchronous CPU work and finishes once admitted. The
-// observer must return promptly; it runs once, after publishing the result.
+// Resource reuses compiled projections across heartbeats, lease-only renewals,
+// and unrelated single-service topology updates via DepGraph-scoped effective epochs.
 func (c *Cache) Resource(ctx context.Context, s *index.TenantView, recipient model.NodeIdentity, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, error) {
 	res, plan, _, err := c.ResourceWithSignature(ctx, s, recipient, typeURL, now, validity, record)
 	return res, plan, err
@@ -108,15 +134,32 @@ func (c *Cache) ResourceWithSignature(ctx context.Context, s *index.TenantView, 
 // ResourceWithCellAndSignature compiles or reuses a plan projection scoped to
 // recipient and its authoritative control-plane cell.
 func (c *Cache) ResourceWithCellAndSignature(ctx context.Context, s *index.TenantView, recipient model.NodeIdentity, cell string, typeURL string, now time.Time, validity time.Duration, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, *atomic.Pointer[discoveryv1.SnapshotSignature], error) {
+	return c.ResourceWithOptions(ctx, s, recipient, typeURL, now, validity, ResourceOptions{Cell: cell}, record)
+}
+
+// ResourceWithOptions compiles or reuses a plan projection scoped to recipient,
+// cell, and any foreign cross-tenant exported service views.
+func (c *Cache) ResourceWithOptions(ctx context.Context, s *index.TenantView, recipient model.NodeIdentity, typeURL string, now time.Time, validity time.Duration, opts ResourceOptions, record func(time.Duration, error)) (*discoveryv1.Resource, model.Plan, *atomic.Pointer[discoveryv1.SnapshotSignature], error) {
 	if err := ctx.Err(); err != nil {
 		return nil, model.Plan{}, nil, err
 	}
-	key := cacheKey{tenant: s.Tenant, topologyEpoch: s.TopologyEpoch, recipient: recipient, cell: cell}
+	exportEpoch := uint64(0)
+	if len(opts.CrossExports) > 0 {
+		exportEpoch = opts.ExportEpoch
+	}
+	key := cacheKey{
+		tenant:         s.Tenant,
+		effectiveEpoch: s.EffectiveEpochFor(recipient.WorkloadID),
+		exportEpoch:    exportEpoch,
+		recipient:      recipient,
+		cell:           opts.Cell,
+	}
+	ver := recipientVersion{topologyEpoch: s.TopologyEpoch, exportEpoch: exportEpoch}
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = make(map[cacheKey]*pendingProjection)
-		c.latestEpoch = make(map[string]uint64)
-		c.byTenant = make(map[string]map[cacheKey]*list.Element)
+		c.latestVersion = make(map[recipientKey]recipientVersion)
+		c.byRecipient = make(map[recipientKey]*list.Element)
 		if c.MaxEntries <= 0 {
 			c.MaxEntries = 1024
 		}
@@ -143,7 +186,7 @@ func (c *Cache) ResourceWithCellAndSignature(ctx context.Context, s *index.Tenan
 		c.entries[key] = pending
 		c.pending++
 		c.misses++
-		go c.build(workCtx, key, s, pending, now, validity, record)
+		go c.build(workCtx, key, ver, s, opts.CrossExports, pending, now, validity, record)
 	} else {
 		c.hits++
 		if pending.retained != nil {
@@ -174,11 +217,16 @@ func (c *Cache) ResourceWithCellAndSignature(ctx context.Context, s *index.Tenan
 	if s != nil {
 		targetRev = s.Revision
 	}
+	for _, ext := range opts.CrossExports {
+		if ext != nil && ext.Revision > targetRev {
+			targetRev = ext.Revision
+		}
+	}
 	targetNotAfter := now.Add(validity).UTC()
 	if cached := pending.lastResource.Load(); cached != nil && cached.typeURL == typeURL && cached.inputRevision == targetRev && cached.notAfter.Equal(targetNotAfter) {
 		return cached.res, cached.plan, &cached.signature, nil
 	}
-	res, plan, err := resource(pending.value, s, typeURL, now, validity)
+	res, plan, err := resource(pending.value, s, opts.CrossExports, targetRev, typeURL, now, validity)
 	if err != nil {
 		return nil, plan, nil, err
 	}
@@ -205,7 +253,7 @@ func (c *Cache) release(key cacheKey, p *pendingProjection) {
 	}
 }
 
-func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView, pending *pendingProjection, now time.Time, validity time.Duration, record func(time.Duration, error)) {
+func (c *Cache) build(ctx context.Context, key cacheKey, ver recipientVersion, view *index.TenantView, crossViews []*index.TenantView, pending *pendingProjection, now time.Time, validity time.Duration, record func(time.Duration, error)) {
 	started := time.Now()
 	var compileElapsed time.Duration
 	var p projection
@@ -226,10 +274,36 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 				compiled = true
 				var decoded compiler.State
 				decoded, err = view.DecodedState()
+				var crossExports []compiler.CrossTenantExport
+				if err == nil && len(crossViews) > 0 {
+					crossExports = make([]compiler.CrossTenantExport, 0, len(crossViews))
+					for _, extView := range crossViews {
+						if extView == nil || extView.Tenant == view.Tenant {
+							continue
+						}
+						extState, extErr := extView.DecodedState()
+						if extErr != nil {
+							err = extErr
+							break
+						}
+						crossExports = append(crossExports, compiler.CrossTenantExport{
+							Tenant:   extView.Tenant,
+							State:    extState,
+							Deadline: extView.EndpointDeadline,
+						})
+					}
+				}
 				if err == nil {
-					p.plan, err = compiler.CompileWithOptions(decoded, view.Revision, key.recipient, now, validity, compiler.CompileOptions{
-						Cell:     key.cell,
-						Deadline: view.EndpointDeadline,
+					rev := view.Revision
+					for _, extView := range crossViews {
+						if extView != nil && extView.Revision > rev {
+							rev = extView.Revision
+						}
+					}
+					p.plan, err = compiler.CompileWithOptions(decoded, rev, key.recipient, now, validity, compiler.CompileOptions{
+						Cell:               key.cell,
+						Deadline:           view.EndpointDeadline,
+						CrossTenantExports: crossExports,
 					})
 				}
 				if err == nil {
@@ -251,20 +325,20 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 		if err != nil || pending.waiters == 0 {
 			delete(c.entries, key)
 		} else {
-			// Keep only the newest completed topology epoch of each tenant. An
-			// old captured view can finish, but must not evict current projections.
-			latest := c.latestEpoch[key.tenant]
-			if key.topologyEpoch < latest {
+			// Retain only the newest projection per (tenant, recipient, cell),
+			// leaving unaffected nodes in the same tenant cached across
+			// single-service topology updates.
+			rkey := key.recipientKey()
+			latest := c.latestVersion[rkey]
+			if ver.before(latest) {
 				delete(c.entries, key)
 			} else {
-				if key.topologyEpoch > latest {
-					for _, e := range c.byTenant[key.tenant] {
-						c.evict(e)
-					}
-					c.latestEpoch[key.tenant] = key.topologyEpoch
+				if prevElem := c.byRecipient[rkey]; prevElem != nil {
+					c.evict(prevElem)
 				}
+				c.latestVersion[rkey] = ver
 				pending.retained = c.lru.PushFront(key)
-				c.indexRetained(key, pending.retained)
+				c.byRecipient[rkey] = pending.retained
 				c.topologyBytes += len(p.topology)
 			}
 			for c.lru.Len() > c.MaxEntries || c.topologyBytes > c.MaxTopologyBytes {
@@ -280,15 +354,6 @@ func (c *Cache) build(ctx context.Context, key cacheKey, view *index.TenantView,
 	close(pending.observed)
 }
 
-func (c *Cache) indexRetained(key cacheKey, e *list.Element) {
-	m := c.byTenant[key.tenant]
-	if m == nil {
-		m = make(map[cacheKey]*list.Element)
-		c.byTenant[key.tenant] = m
-	}
-	m[key] = e
-}
-
 // evict runs under mu; existing waiters keep their completed projection.
 func (c *Cache) evict(e *list.Element) {
 	key := e.Value.(cacheKey)
@@ -296,11 +361,9 @@ func (c *Cache) evict(e *list.Element) {
 	c.topologyBytes -= len(p.value.topology)
 	p.retained = nil
 	delete(c.entries, key)
-	if m := c.byTenant[key.tenant]; m != nil {
-		delete(m, key)
-		if len(m) == 0 {
-			delete(c.byTenant, key.tenant)
-		}
+	rkey := key.recipientKey()
+	if c.byRecipient[rkey] == e {
+		delete(c.byRecipient, rkey)
 	}
 	c.lru.Remove(e)
 	c.evictions++

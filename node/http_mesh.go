@@ -112,6 +112,10 @@ func (m *meshRoundTripper) CloseIdleConnections() {
 	}
 }
 
+func isLocalOutbound(out *model.OutboundService, localTenant string) bool {
+	return out.Tenant == "" || out.Tenant == localTenant
+}
+
 func resolveMeshHost(p *model.Plan, rawHost string) (ServiceRef, error) {
 	if p == nil || strings.TrimSpace(rawHost) == "" {
 		return ServiceRef{}, ErrServiceUnavailable
@@ -147,7 +151,7 @@ func resolveMeshHost(p *model.Plan, rawHost string) (ServiceRef, error) {
 			var matches []ServiceRef
 			for i := range p.Outbound {
 				out := &p.Outbound[i]
-				if out.Service == svc && out.Port.Number == portNum {
+				if isLocalOutbound(out, p.Tenant) && out.Service == svc && out.Port.Number == portNum {
 					matches = append(matches, ServiceRef{Service: out.Service, Port: out.Port.Name})
 				}
 			}
@@ -162,7 +166,7 @@ func resolveMeshHost(p *model.Plan, rawHost string) (ServiceRef, error) {
 		var matches []ServiceRef
 		for i := range p.Outbound {
 			out := &p.Outbound[i]
-			if out.Service == svc && (out.Port.Protocol == model.ProtocolHTTP || out.Port.Protocol == model.ProtocolGRPC) {
+			if isLocalOutbound(out, p.Tenant) && out.Service == svc && (out.Port.Protocol == model.ProtocolHTTP || out.Port.Protocol == model.ProtocolGRPC) {
 				matches = append(matches, ServiceRef{Service: out.Service, Port: out.Port.Name})
 			}
 		}
@@ -174,14 +178,58 @@ func resolveMeshHost(p *model.Plan, rawHost string) (ServiceRef, error) {
 		}
 		return ServiceRef{}, ErrServiceUnavailable
 	case 2:
+		first, second := parts[0], parts[1]
+		if !model.ExactName(first) || !model.ExactName(second) {
+			return ServiceRef{}, ErrServiceUnavailable
+		}
+		if hasPortNum {
+			// <service>.<tenant>.mesh:<num>
+			var matches []ServiceRef
+			for i := range p.Outbound {
+				out := &p.Outbound[i]
+				if out.Tenant == second && out.Service == first && out.Port.Number == portNum {
+					matches = append(matches, ServiceRef{Tenant: out.Tenant, Service: out.Service, Port: out.Port.Name})
+				}
+			}
+			if len(matches) == 1 {
+				return matches[0], nil
+			}
+			if len(matches) > 1 {
+				return ServiceRef{}, fmt.Errorf("node: ambiguous port number %d for service %q.%q: %w", portNum, first, second, ErrServiceUnavailable)
+			}
+			return ServiceRef{}, fmt.Errorf("node: cannot combine named port and numeric port in %q: %w", rawHost, ErrServiceUnavailable)
+		}
+		// Prefer local <port>.<service>.mesh when present in outbound plan.
+		for i := range p.Outbound {
+			out := &p.Outbound[i]
+			if isLocalOutbound(out, p.Tenant) && out.Service == second && out.Port.Name == first {
+				return ServiceRef{Service: second, Port: first}, nil
+			}
+		}
+		// Otherwise match cross-tenant <service>.<tenant>.mesh.
+		var crossMatches []ServiceRef
+		for i := range p.Outbound {
+			out := &p.Outbound[i]
+			if out.Tenant == second && out.Service == first && (out.Port.Protocol == model.ProtocolHTTP || out.Port.Protocol == model.ProtocolGRPC) {
+				crossMatches = append(crossMatches, ServiceRef{Tenant: out.Tenant, Service: out.Service, Port: out.Port.Name})
+			}
+		}
+		if len(crossMatches) == 1 {
+			return crossMatches[0], nil
+		}
+		if len(crossMatches) > 1 {
+			return ServiceRef{}, fmt.Errorf("node: ambiguous port for cross-tenant service %q.%q; specify <port>.%s.%s.mesh: %w", first, second, first, second, ErrServiceUnavailable)
+		}
+		return ServiceRef{Service: second, Port: first}, nil
+	case 3:
 		if hasPortNum {
 			return ServiceRef{}, fmt.Errorf("node: cannot combine named port and numeric port in %q: %w", rawHost, ErrServiceUnavailable)
 		}
-		port, svc := parts[0], parts[1]
-		if !model.ExactName(port) || !model.ExactName(svc) {
+		port, svc, tenant := parts[0], parts[1], parts[2]
+		if !model.ExactName(port) || !model.ExactName(svc) || !model.ExactName(tenant) {
 			return ServiceRef{}, ErrServiceUnavailable
 		}
-		return ServiceRef{Service: svc, Port: port}, nil
+		return ServiceRef{Tenant: tenant, Service: svc, Port: port}, nil
 	default:
 		return ServiceRef{}, fmt.Errorf("node: unsupported mesh host %q: %w", rawHost, ErrServiceUnavailable)
 	}

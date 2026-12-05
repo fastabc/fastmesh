@@ -407,7 +407,7 @@ func TestCacheCanceledWaiterDoesNotCancelOtherWaiters(t *testing.T) {
 	waitCache(t, c, func(Stats) bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.entries[cacheKey{tenant: s.Tenant, topologyEpoch: s.TopologyEpoch, recipient: recipient}].waiters == 2
+		return c.entries[cacheKey{tenant: s.Tenant, effectiveEpoch: s.EffectiveEpochFor(recipient.WorkloadID), recipient: recipient}].waiters == 2
 	})
 	cancel()
 	select {
@@ -532,5 +532,94 @@ func TestPlanBodyBudget(t *testing.T) {
 				t.Fatal("retained oversized plan")
 			}
 		}
+	}
+}
+
+func TestDepGraphSingleServiceChangeSkipsUnaffectedWorkloads(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s := memory.New()
+	now := time.Now().UTC()
+	wA := spiffeid.RequireFromString("spiffe://test/workload-a")
+	wB := spiffeid.RequireFromString("spiffe://test/workload-b")
+	put := func(kind, name string, data any) int64 {
+		t.Helper()
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj, err := s.PutObject(ctx, store.Object{Key: store.ObjectKey{Tenant: "default", Kind: kind, Name: name}, Data: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obj.ResourceVersion
+	}
+	for _, pair := range []struct {
+		svc string
+		id  spiffeid.ID
+	}{
+		{"svc-a", wA},
+		{"svc-b", wB},
+	} {
+		put(model.ServiceKind, pair.svc, map[string]any{"spec": model.Service{Tenant: "default", Name: pair.svc, Ports: []model.ServicePort{{Name: "tcp", Protocol: "tcp"}}}})
+		put(model.BindPolicyKind, pair.svc, map[string]any{"spec": model.BindPolicy{Tenant: "default", Service: pair.svc, Principal: model.Principal{ID: pair.id}}})
+		put(model.AuthorizationPolicyKind, pair.svc, map[string]any{"spec": model.AuthorizationPolicy{Tenant: "default", Service: pair.svc, Source: model.Principal{ID: pair.id}}})
+		ep := model.Endpoint{Tenant: "default", Service: pair.svc, Port: "tcp", InstanceID: "one", Owner: pair.id, Address: netip.MustParseAddrPort("127.0.0.1:8080"), Generation: 1, Ready: true, Serving: true, LeaseExpiresAt: now.Add(time.Hour)}
+		put(model.EndpointKind, storekeys.Endpoint("default", pair.svc, pair.id, "one").Name, endpoint.Record{Endpoint: ep})
+	}
+	idx := index.New(s, s)
+	done := make(chan error, 1)
+	go func() { done <- idx.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	view1, err := idx.TenantView(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cache Cache
+	compiles := 0
+	record := func(time.Duration, error) { compiles++ }
+	recA := model.NodeIdentity{Tenant: "default", NodeID: "node-a", WorkloadID: wA}
+	recB := model.NodeIdentity{Tenant: "default", NodeID: "node-b", WorkloadID: wB}
+	if _, _, err := cache.Resource(ctx, view1, recA, model.PlanTypeURL, now, time.Minute, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cache.Resource(ctx, view1, recB, model.PlanTypeURL, now, time.Minute, record); err != nil {
+		t.Fatal(err)
+	}
+	if compiles != 2 {
+		t.Fatalf("initial compiles = %d, want 2", compiles)
+	}
+
+	// Mutate svc-a only (new endpoint address).
+	epA2 := model.Endpoint{Tenant: "default", Service: "svc-a", Port: "tcp", InstanceID: "one", Owner: wA, Address: netip.MustParseAddrPort("127.0.0.1:9090"), Generation: 2, Ready: true, Serving: true, LeaseExpiresAt: now.Add(time.Hour)}
+	rev := put(model.EndpointKind, storekeys.Endpoint("default", "svc-a", wA, "one").Name, endpoint.Record{Endpoint: epA2})
+	var view2 *index.TenantView
+	for {
+		view2, err = idx.TenantView(ctx, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view2.Revision >= rev {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// recB (depends only on svc-b) must hit cache with ZERO recompiles.
+	if _, _, err := cache.Resource(ctx, view2, recB, model.PlanTypeURL, now, time.Minute, record); err != nil {
+		t.Fatal(err)
+	}
+	if compiles != 2 {
+		t.Fatalf("unaffected workload B recompiled: compiles=%d, want 2", compiles)
+	}
+	// recA (depends on svc-a) must recompile once.
+	if _, pA, err := cache.Resource(ctx, view2, recA, model.PlanTypeURL, now, time.Minute, record); err != nil {
+		t.Fatal(err)
+	} else if pA.Outbound[0].Endpoints[0].Address.Port() != 9090 {
+		t.Fatalf("affected workload A did not pick up updated endpoint: %+v", pA.Outbound[0].Endpoints)
+	}
+	if compiles != 3 {
+		t.Fatalf("affected workload A compiles=%d, want 3", compiles)
 	}
 }

@@ -23,6 +23,9 @@ const defaultGRPCServiceConfig = `{"loadBalancingConfig":[{"round_robin":{}}]}`
 // GRPCTarget formats a gRPC client target URI for service suitable for
 // grpc.NewClient(n.GRPCTarget(ref), n.GRPCDialOptions(ref)...).
 func (n *Node) GRPCTarget(service ServiceRef) string {
+	if service.Tenant != "" {
+		return GRPCScheme + ":///" + service.Tenant + "/" + service.Service + "/" + service.Port
+	}
 	return GRPCScheme + ":///" + service.Service + "/" + service.Port
 }
 
@@ -68,11 +71,21 @@ func (b *meshResolverBuilder) Scheme() string { return GRPCScheme }
 func (b *meshResolverBuilder) Build(target resolver.Target, cc resolver.ClientConn, _ resolver.BuildOptions) (resolver.Resolver, error) {
 	ref := b.fallback
 	if path := strings.TrimPrefix(target.Endpoint(), "/"); path != "" {
-		svc, port, ok := strings.Cut(path, "/")
-		if !ok || svc == "" || port == "" {
+		parts := strings.Split(path, "/")
+		switch len(parts) {
+		case 2:
+			if parts[0] == "" || parts[1] == "" {
+				return nil, fmt.Errorf("node: invalid fastmesh gRPC target %q", target.Endpoint())
+			}
+			ref = ServiceRef{Service: parts[0], Port: parts[1]}
+		case 3:
+			if parts[0] == "" || parts[1] == "" || parts[2] == "" {
+				return nil, fmt.Errorf("node: invalid fastmesh gRPC target %q", target.Endpoint())
+			}
+			ref = ServiceRef{Tenant: parts[0], Service: parts[1], Port: parts[2]}
+		default:
 			return nil, fmt.Errorf("node: invalid fastmesh gRPC target %q", target.Endpoint())
 		}
-		ref = ServiceRef{Service: svc, Port: port}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &meshResolver{
