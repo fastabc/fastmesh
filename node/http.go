@@ -1,8 +1,10 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -136,6 +138,41 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		})
 		return nil, ErrRateLimited
 	}
+	if traffic != nil && traffic.Fault != nil {
+		aborted, abortCode, faultErr := dataplane.EvaluateFault(req.Context(), traffic.Fault)
+		if faultErr != nil {
+			t.node.runtime.RecordTraffic(req.Context(), TrafficEvent{
+				Direction:     Outbound,
+				Protocol:      protocol,
+				Service:       t.ref,
+				Attempts:      0,
+				Duration:      time.Since(started),
+				Err:           faultErr,
+				FaultInjected: true,
+			})
+			return nil, faultErr
+		}
+		if aborted {
+			t.node.runtime.RecordTraffic(req.Context(), TrafficEvent{
+				Direction:     Outbound,
+				Protocol:      protocol,
+				Service:       t.ref,
+				Attempts:      0,
+				Duration:      time.Since(started),
+				FaultInjected: true,
+			})
+			return &http.Response{
+				StatusCode: abortCode,
+				Status:     fmt.Sprintf("%d %s", abortCode, http.StatusText(abortCode)),
+				Header:     http.Header{"X-Fastmesh-Fault": []string{"injected"}},
+				Body:       io.NopCloser(strings.NewReader("fault injected by fastmesh")),
+				Request:    req,
+			}, nil
+		}
+	}
+	if traffic != nil && traffic.Mirror != nil {
+		t.maybeMirrorHTTP(req, traffic.Mirror)
+	}
 	var tr *http.Transport
 	switch protocol {
 	case model.ProtocolHTTP:
@@ -182,6 +219,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	var lastEPID string
+	var lastViaRelay bool
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		tryCtx := baseCtx
 		var cancelTry context.CancelFunc
@@ -208,6 +246,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 					Attempts:    attempt,
 					Duration:    time.Since(started),
 					Err:         err,
+					ViaRelay:    lastViaRelay,
 				})
 				return nil, err
 			}
@@ -216,12 +255,14 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 		var epMu sync.Mutex
 		var usedEP model.Endpoint
+		var usedRelay bool
 		var hasEP atomic.Bool
 		trace := &httptrace.ClientTrace{
 			GotConn: func(info httptrace.GotConnInfo) {
 				if mc, ok := info.Conn.(*dataplane.Conn); ok {
 					epMu.Lock()
 					usedEP = mc.Endpoint()
+					usedRelay = mc.ViaRelay()
 					epMu.Unlock()
 					hasEP.Store(true)
 				}
@@ -233,6 +274,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if hasEP.Load() {
 			epMu.Lock()
 			ep := usedEP
+			lastViaRelay = usedRelay
 			epMu.Unlock()
 			lastEPID = ep.InstanceID
 			if err != nil || resp.StatusCode >= http.StatusInternalServerError {
@@ -264,6 +306,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 					Attempts:    attempt,
 					Duration:    time.Since(started),
 					Err:         waitErr,
+					ViaRelay:    lastViaRelay,
 				})
 				return nil, waitErr
 			}
@@ -286,6 +329,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				Attempts:    attempt,
 				Duration:    time.Since(started),
 				Err:         err,
+				ViaRelay:    lastViaRelay,
 			})
 			return nil, err
 		}
@@ -297,6 +341,7 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			HeaderRoute: headerRouteName,
 			Attempts:    attempt,
 			Duration:    time.Since(started),
+			ViaRelay:    lastViaRelay,
 		})
 		if resp != nil && (cancelTry != nil || cancelReq != nil) {
 			resp.Body = &cancelOnCloseReadCloser{
@@ -319,8 +364,61 @@ func (t *autoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		Attempts:    maxAttempts,
 		Duration:    time.Since(started),
 		Err:         baseCtx.Err(),
+		ViaRelay:    lastViaRelay,
 	})
 	return nil, baseCtx.Err()
+}
+
+func (t *autoTransport) maybeMirrorHTTP(req *http.Request, mirror *model.MirrorPolicy) {
+	if mirror == nil || mirror.Percentage <= 0 {
+		return
+	}
+	if req.Header.Get("X-Fastmesh-Shadow") == "true" {
+		return
+	}
+	if mirror.Percentage < 100 && rand.Float64()*100 >= mirror.Percentage {
+		return
+	}
+	if t.node.mirrorSem == nil {
+		return
+	}
+	select {
+	case t.node.mirrorSem <- struct{}{}: 
+	default:
+		return
+	}
+	timeout := mirror.Timeout
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	var bodyBytes []byte
+	if req.Body != nil && req.Body != http.NoBody && req.GetBody != nil {
+		if rc, err := req.GetBody(); err == nil {
+			bodyBytes, _ = io.ReadAll(io.LimitReader(rc, 64<<10))
+			_ = rc.Close()
+		}
+	}
+	shadowTarget := mirror.Service
+	go func() {
+		defer func() { <-t.node.mirrorSem }()
+		mctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		shadowReq := req.Clone(mctx)
+		shadowReq.RequestURI = ""
+		shadowReq.Header.Set("X-Fastmesh-Shadow", "true")
+		if len(bodyBytes) > 0 {
+			shadowReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			shadowReq.ContentLength = int64(len(bodyBytes))
+		} else {
+			shadowReq.Body = http.NoBody
+			shadowReq.ContentLength = 0
+		}
+		resp, err := t.node.HTTPClient(shadowTarget).Do(shadowReq)
+		if err == nil && resp != nil && resp.Body != nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}()
 }
 
 type cancelOnCloseReadCloser struct {

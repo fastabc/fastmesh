@@ -98,6 +98,10 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 	dialStarted := time.Now()
 	attempts := 0
 	ejected := false
+	var slowStart *model.SlowStartPolicy
+	if out.Traffic != nil {
+		slowStart = out.Traffic.SlowStart
+	}
 	for _, tier := range tiers {
 		if len(tier) > 0 {
 			start := rand.IntN(len(tier))
@@ -107,7 +111,7 @@ func (r *Runtime) dialPlanFiltered(ctx context.Context, ref model.ServiceRef, p 
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			choice := r.selectCandidate(tier[i:])
+			choice := r.selectCandidateWithSlowStart(tier[i:], slowStart, time.Now())
 			tier[i], tier[i+choice] = tier[i+choice], tier[i]
 			candidate := tier[i]
 			endpoint, circuit := candidate.Endpoint, candidate.Circuit

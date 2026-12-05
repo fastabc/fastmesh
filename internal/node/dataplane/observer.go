@@ -30,17 +30,18 @@ type AuditObserver interface {
 // TrafficEvent captures per-request or per-connection data-plane telemetry
 // emitted after internal runtime locks are released.
 type TrafficEvent struct {
-	Direction   model.Direction
-	Protocol    string // "tcp" | "http" | "grpc"
-	Service     model.ServiceRef
-	EndpointID  string
-	HeaderRoute string
-	Attempts    int
-	Duration    time.Duration
-	Err         error
-	RateLimited bool
-	Ejected     bool
-	ViaRelay    bool
+	Direction     model.Direction
+	Protocol      string // "tcp" | "http" | "grpc"
+	Service       model.ServiceRef
+	EndpointID    string
+	HeaderRoute   string
+	Attempts      int
+	Duration      time.Duration
+	Err           error
+	RateLimited   bool
+	Ejected       bool
+	ViaRelay      bool
+	FaultInjected bool
 }
 
 // TrafficObserver receives per-request/connection data-plane telemetry events.

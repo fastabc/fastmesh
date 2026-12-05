@@ -84,24 +84,29 @@ func (n *Node) Start(ctx context.Context) (err error) {
 		n.mu.Unlock()
 		return net.ErrClosed
 	}
+	runDone := n.runDone
 	n.recipient = recipient
 	n.starting = false
 	n.started = true
 	n.controlStarted = true
 	n.meshPlanActive = true
 	n.meshPlanReady = ready
+	startHealth := n.cfg.HealthCheck != nil && !n.healthStarted
+	if startHealth {
+		n.healthStarted = true
+	}
 	n.mu.Unlock()
 	launched = true
-	go n.runControl(cfg)
+	go n.runControl(cfg, runDone)
 	if n.autoRenewEnabled() {
 		renewLaunched = true
 		go n.runAutoRenew()
 	}
-	if n.cfg.HealthCheck != nil {
+	if startHealth {
 		go n.runHealthCheck(n.ctx)
 	}
 	go func() { <-n.ctx.Done(); _ = n.Close() }()
-	return n.awaitUsablePlan(ctx, ready)
+	return n.awaitUsablePlan(ctx, ready, runDone)
 }
 
 // Run synchronizes until cancellation or a terminal control-stream failure.
@@ -292,7 +297,7 @@ func (n *Node) newControlConfig(recipient model.NodeIdentity, ready chan<- struc
 	}}
 	return adsConfig, nil
 }
-func (n *Node) runControl(cfg control.Config) {
+func (n *Node) runControl(cfg control.Config, runDone chan struct{}) {
 	err := control.New(cfg).Run(n.ctx, n.controllerAddrs())
 	n.mu.Lock()
 	n.runErr = err
@@ -300,14 +305,14 @@ func (n *Node) runControl(cfg control.Config) {
 		n.lastApplyFailure = Reason(err)
 	}
 	n.mu.Unlock()
-	close(n.runDone)
+	close(runDone)
 	n.cancel()
 }
-func (n *Node) awaitUsablePlan(waitCtx context.Context, ready <-chan struct{}) error {
+func (n *Node) awaitUsablePlan(waitCtx context.Context, ready <-chan struct{}, runDone <-chan struct{}) error {
 	for !dataplane.Fresh(n.runtime.CurrentPlan()) {
 		select {
 		case <-ready:
-		case <-n.runDone:
+		case <-runDone:
 			n.mu.Lock()
 			err := n.runErr
 			n.mu.Unlock()

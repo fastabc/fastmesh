@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fastabc/fastmesh/identity/spiffe"
@@ -71,8 +72,11 @@ type Node struct {
 	starting          bool
 	started, closed   bool
 	controlStarted    bool
+	healthStarted     bool
+	healthReady       atomic.Bool
 	meshPlanActive    bool
 	meshPlanReady     chan struct{}
+	mirrorSem         chan struct{}
 	recipient         model.NodeIdentity
 	ctx               context.Context
 	cancel            context.CancelFunc
@@ -186,12 +190,14 @@ func New(cfg Config, options ...Option) (*Node, error) {
 		baseCancel:     baseCancel,
 		ownedTransport: ownedTransport,
 		runtime:        r,
+		mirrorSem:      make(chan struct{}, 64),
 		initDone:       make(chan struct{}),
 		runDone:        make(chan struct{}),
 		renewDone:      make(chan struct{}),
 		bindings:       map[ServiceRef]*Listener{},
 		tunnels:        map[*Tunnel]struct{}{},
 	}
+	n.healthReady.Store(true)
 	return n, nil
 }
 

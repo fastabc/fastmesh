@@ -121,6 +121,7 @@ func (o *NodeObserver) ObserveTraffic(ctx context.Context, ev node.TrafficEvent)
 		attribute.String("fastmesh.service", ev.Service.Service),
 		attribute.String("fastmesh.port", ev.Service.Port),
 		attribute.Bool("fastmesh.via_relay", ev.ViaRelay),
+		attribute.Bool("fastmesh.fault_injected", ev.FaultInjected),
 		attribute.Bool("fastmesh.error", ev.Err != nil),
 	}
 	if ev.HeaderRoute != "" {

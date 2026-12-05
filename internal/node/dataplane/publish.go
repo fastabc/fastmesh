@@ -60,6 +60,8 @@ func (r *Runtime) Reconcile() error {
 	}
 	circuits := map[endpointKey]*breaker.Breaker{}
 	outlierConfigured := map[endpointKey]bool{}
+	firstSeen := map[endpointKey]time.Time{}
+	now := time.Now()
 	if p != nil {
 		for i := range p.Outbound {
 			out := &p.Outbound[i]
@@ -81,11 +83,19 @@ func (r *Runtime) Reconcile() error {
 					outlierConfigured[key] = true
 				}
 				circuits[key] = circuit
+				if endpoint.Serving {
+					if seen, ok := r.endpointFirstSeen[key]; ok {
+						firstSeen[key] = seen
+					} else {
+						firstSeen[key] = now
+					}
+				}
 			}
 		}
 	}
 	r.circuits = circuits
 	r.outlierConfigured = outlierConfigured
+	r.endpointFirstSeen = firstSeen
 	r.signalAvailability()
 	var revoked []*Conn
 	for c := range r.active {

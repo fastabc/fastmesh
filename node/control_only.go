@@ -37,9 +37,13 @@ func (n *Node) EnableMeshPlan(ctx context.Context) error {
 		return errors.New("node: not started")
 	}
 	if n.meshPlanActive {
-		ready := n.meshPlanReady
+		ready, runDone := n.meshPlanReady, n.runDone
 		n.mu.Unlock()
-		return n.awaitUsablePlan(ctx, ready)
+		return n.awaitUsablePlan(ctx, ready, runDone)
+	}
+	if err := validateListenConfig(&n.cfg); err != nil {
+		n.mu.Unlock()
+		return err
 	}
 	recipient := n.recipient
 	ready := make(chan struct{}, 1)
@@ -48,12 +52,20 @@ func (n *Node) EnableMeshPlan(ctx context.Context) error {
 		n.mu.Unlock()
 		return err
 	}
+	runDone := make(chan struct{})
 	n.meshPlanActive = true
 	n.meshPlanReady = ready
 	n.controlStarted = true
-	n.runDone = make(chan struct{})
+	n.runDone = runDone
+	startHealth := n.cfg.HealthCheck != nil && !n.healthStarted
+	if startHealth {
+		n.healthStarted = true
+	}
 	n.mu.Unlock()
 
-	go n.runControl(cfg)
-	return n.awaitUsablePlan(ctx, ready)
+	go n.runControl(cfg, runDone)
+	if startHealth {
+		go n.runHealthCheck(n.ctx)
+	}
+	return n.awaitUsablePlan(ctx, ready, runDone)
 }

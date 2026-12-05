@@ -31,6 +31,54 @@ func (r *Runtime) selectCandidate(candidates []dialCandidate) int {
 	return 0
 }
 
+// selectCandidateWithSlowStart applies linear slow-start weight ramping when
+// ss is configured and any candidate is still within its warm-up window;
+// otherwise it falls back to standard P2C active-connection selection.
+func (r *Runtime) selectCandidateWithSlowStart(candidates []dialCandidate, ss *model.SlowStartPolicy, now time.Time) int {
+	if len(candidates) < 2 {
+		return 0
+	}
+	if ss == nil || ss.Window <= 0 {
+		return r.selectCandidate(candidates)
+	}
+	r.mu.Lock()
+	weights := make([]float64, len(candidates))
+	var total float64
+	inSlowStart := false
+	minW := float64(ss.MinWeightPercent)
+	if minW < 1 {
+		minW = 1
+	}
+	for i, c := range candidates {
+		w := 100.0
+		if seen, ok := r.endpointFirstSeen[keyOf(c.Endpoint)]; ok {
+			elapsed := now.Sub(seen)
+			if elapsed < ss.Window {
+				inSlowStart = true
+				if elapsed < 0 {
+					elapsed = 0
+				}
+				w = minW + (100.0-minW)*(float64(elapsed)/float64(ss.Window))
+			}
+		}
+		weights[i] = w
+		total += w
+	}
+	r.mu.Unlock()
+	if !inSlowStart || total <= 0 {
+		return r.selectCandidate(candidates)
+	}
+	pick := rand.Float64() * total
+	var acc float64
+	for i, w := range weights {
+		acc += w
+		if pick < acc {
+			return i
+		}
+	}
+	return len(candidates) - 1
+}
+
 // usable is the single availability predicate shared by Dial, admit and DialableCounts.
 func usable(e model.Endpoint, circuit *breaker.Breaker, now time.Time) bool {
 	return e.Serving && now.Before(e.LeaseExpiresAt) && (circuit == nil || circuit.CanAttempt())

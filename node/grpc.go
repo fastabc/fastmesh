@@ -101,12 +101,58 @@ func (n *Node) recordGRPCEndpointOutcome(service ServiceRef, parentCtx context.C
 	}
 }
 
+func grpcFaultStatus(abortCode int) error {
+	if abortCode > 0 && abortCode <= int(codes.Unauthenticated) {
+		return status.Error(codes.Code(abortCode), "fault injected by fastmesh")
+	}
+	return status.Error(codes.Unavailable, "fault injected by fastmesh")
+}
+
 func (n *Node) grpcStreamClientInterceptor(service ServiceRef) grpc.StreamClientInterceptor {
 	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		started := time.Now()
 		p := n.runtime.CurrentPlan()
 		out := n.runtime.Outbound(p, service)
 		if out != nil && out.Traffic != nil && out.Traffic.RateLimit != nil && !n.runtime.AllowRequest(service, out.Traffic.RateLimit) {
-			return nil, status.Error(codes.ResourceExhausted, ErrRateLimited.Error())
+			err := status.Error(codes.ResourceExhausted, ErrRateLimited.Error())
+			n.runtime.RecordTraffic(ctx, TrafficEvent{
+				Direction:   Outbound,
+				Protocol:    model.ProtocolGRPC,
+				Service:     service,
+				Attempts:    0,
+				Duration:    time.Since(started),
+				Err:         err,
+				RateLimited: true,
+			})
+			return nil, err
+		}
+		if out != nil && out.Traffic != nil && out.Traffic.Fault != nil {
+			aborted, abortCode, faultErr := dataplane.EvaluateFault(ctx, out.Traffic.Fault)
+			if faultErr != nil {
+				n.runtime.RecordTraffic(ctx, TrafficEvent{
+					Direction:     Outbound,
+					Protocol:      model.ProtocolGRPC,
+					Service:       service,
+					Attempts:      0,
+					Duration:      time.Since(started),
+					Err:           faultErr,
+					FaultInjected: true,
+				})
+				return nil, faultErr
+			}
+			if aborted {
+				err := grpcFaultStatus(abortCode)
+				n.runtime.RecordTraffic(ctx, TrafficEvent{
+					Direction:     Outbound,
+					Protocol:      model.ProtocolGRPC,
+					Service:       service,
+					Attempts:      0,
+					Duration:      time.Since(started),
+					Err:           err,
+					FaultInjected: true,
+				})
+				return nil, err
+			}
 		}
 		var reqTimeout time.Duration
 		if out != nil && out.Traffic != nil && out.Traffic.Timeout != nil {
@@ -127,6 +173,22 @@ func (n *Node) grpcStreamClientInterceptor(service ServiceRef) grpc.StreamClient
 				cancel()
 			}
 			n.recordGRPCEndpointOutcome(service, ctx, &pr, err)
+			var epID string
+			var viaRelay bool
+			if info, ok := pr.AuthInfo.(dataplane.AuthInfo); ok {
+				epID = info.Endpoint.InstanceID
+				viaRelay = info.ViaRelay
+			}
+			n.runtime.RecordTraffic(ctx, TrafficEvent{
+				Direction:  Outbound,
+				Protocol:   model.ProtocolGRPC,
+				Service:    service,
+				EndpointID: epID,
+				Attempts:   1,
+				Duration:   time.Since(started),
+				Err:        err,
+				ViaRelay:   viaRelay,
+			})
 			return nil, err
 		}
 		return &governedClientStream{
@@ -136,6 +198,7 @@ func (n *Node) grpcStreamClientInterceptor(service ServiceRef) grpc.StreamClient
 			parentCtx:    ctx,
 			peer:         &pr,
 			cancel:       cancel,
+			started:      started,
 		}, nil
 	}
 }
@@ -147,6 +210,7 @@ type governedClientStream struct {
 	parentCtx context.Context
 	peer      *peer.Peer
 	cancel    context.CancelFunc
+	started   time.Time
 	once      sync.Once
 }
 
@@ -156,6 +220,28 @@ func (s *governedClientStream) finish(err error) {
 			s.cancel()
 		}
 		s.node.recordGRPCEndpointOutcome(s.service, s.parentCtx, s.peer, err)
+		var epID string
+		var viaRelay bool
+		if s.peer != nil {
+			if info, ok := s.peer.AuthInfo.(dataplane.AuthInfo); ok {
+				epID = info.Endpoint.InstanceID
+				viaRelay = info.ViaRelay
+			}
+		}
+		recordErr := err
+		if errors.Is(recordErr, io.EOF) {
+			recordErr = nil
+		}
+		s.node.runtime.RecordTraffic(s.parentCtx, TrafficEvent{
+			Direction:  Outbound,
+			Protocol:   model.ProtocolGRPC,
+			Service:    s.service,
+			EndpointID: epID,
+			Attempts:   1,
+			Duration:   time.Since(s.started),
+			Err:        recordErr,
+			ViaRelay:   viaRelay,
+		})
 	})
 }
 
@@ -197,6 +283,34 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 			})
 			return err
 		}
+		if traffic != nil && traffic.Fault != nil {
+			aborted, abortCode, faultErr := dataplane.EvaluateFault(ctx, traffic.Fault)
+			if faultErr != nil {
+				n.runtime.RecordTraffic(ctx, TrafficEvent{
+					Direction:     Outbound,
+					Protocol:      model.ProtocolGRPC,
+					Service:       service,
+					Attempts:      0,
+					Duration:      time.Since(started),
+					Err:           faultErr,
+					FaultInjected: true,
+				})
+				return faultErr
+			}
+			if aborted {
+				err := grpcFaultStatus(abortCode)
+				n.runtime.RecordTraffic(ctx, TrafficEvent{
+					Direction:     Outbound,
+					Protocol:      model.ProtocolGRPC,
+					Service:       service,
+					Attempts:      0,
+					Duration:      time.Since(started),
+					Err:           err,
+					FaultInjected: true,
+				})
+				return err
+			}
+		}
 		var reqTimeout, perTryTimeout time.Duration
 		if traffic != nil && traffic.Timeout != nil {
 			reqTimeout = traffic.Timeout.Request
@@ -218,6 +332,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 
 		var lastErr error
 		var lastEPID string
+		var lastViaRelay bool
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			tryCtx := baseCtx
 			var cancelTry context.CancelFunc
@@ -237,6 +352,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 
 			if info, ok := pr.AuthInfo.(dataplane.AuthInfo); ok && info.Endpoint.InstanceID != "" {
 				lastEPID = info.Endpoint.InstanceID
+				lastViaRelay = info.ViaRelay
 				if err == nil {
 					n.runtime.RecordEndpointResult(service, info.Endpoint, true)
 				} else if ctx.Err() == nil {
@@ -257,6 +373,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 					EndpointID: lastEPID,
 					Attempts:   attempt,
 					Duration:   time.Since(started),
+					ViaRelay:   lastViaRelay,
 				})
 				return nil
 			}
@@ -271,6 +388,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 						Attempts:   attempt,
 						Duration:   time.Since(started),
 						Err:        lastErr,
+						ViaRelay:   lastViaRelay,
 					})
 					return lastErr
 				}
@@ -284,6 +402,7 @@ func (n *Node) grpcUnaryClientInterceptor(service ServiceRef) grpc.UnaryClientIn
 				Attempts:   attempt,
 				Duration:   time.Since(started),
 				Err:        lastErr,
+				ViaRelay:   lastViaRelay,
 			})
 			return lastErr
 		}

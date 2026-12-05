@@ -53,6 +53,7 @@ func (n *Node) runHealthCheck(ctx context.Context) {
 			continue
 		}
 		healthy = nextHealthy
+		n.healthReady.Store(healthy)
 		n.mu.Lock()
 		listeners := make([]*Listener, 0, len(n.bindings))
 		for _, b := range n.bindings {

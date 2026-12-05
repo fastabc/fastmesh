@@ -72,8 +72,9 @@ func (n *Node) listen(ctx context.Context, ref ServiceRef, httpMode bool) (*List
 	if err != nil {
 		return nil, err
 	}
-	b := &Listener{listener: l, node: n, instance: instanceID, relaySlot: relaySlot, serving: true, done: make(chan struct{})}
-	lease, err := b.register(ctx, true)
+	initialServing := n.healthReady.Load()
+	b := &Listener{listener: l, node: n, instance: instanceID, relaySlot: relaySlot, serving: initialServing, done: make(chan struct{})}
+	lease, err := b.register(ctx, initialServing)
 	if err != nil {
 		_ = l.Close()
 		if b.generation > 0 {
