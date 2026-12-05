@@ -109,6 +109,21 @@ func WithTransport(t Transport) Option {
 	}
 }
 
+// WithRelay configures relay server addresses advertised alongside (or instead
+// of) direct addresses for NAT-behind workloads.
+func WithRelay(addrs ...string) Option {
+	return func(c *Config) error {
+		for _, addr := range addrs {
+			trimmed := strings.TrimSpace(addr)
+			if trimmed == "" {
+				return errors.New("node: relay address must not be empty")
+			}
+			c.RelayAddrs = append(c.RelayAddrs, trimmed)
+		}
+		return nil
+	}
+}
+
 // Open constructs and starts a Node using convention-over-configuration:
 // TrustDomain is derived from identity if omitted, Tenant defaults to "default",
 // and registration token files are read automatically. Call Close when finished.
